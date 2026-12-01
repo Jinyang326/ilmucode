@@ -1,10 +1,12 @@
 /**
  * ILMU API integration.
- * - One model call extracts terms and their status together (judging-driven refinement)
+ * - One model call per window extracts terms and their status together
+ * - Long chats are read in windows: 40 new messages plus the 10 before them
+ *   for context, so no call sends more than 50 messages
  * - ilmu-glm-5.3-flash is the primary model; ilmu-v3.1 is the fallback
  * - Every call sends X-ILMU-No-Capture so ILMU does not store chat text
  * - Output is JSON, validated with Zod, then quote-checked in code
- * - Limits: <= 50 messages per call; 60 req/min per model
+ * - Out-of-credit errors stop at once; a rate-limit error is retried once
  */
 
 import { z } from "zod";
@@ -12,7 +14,13 @@ import { checkQuote } from "./quoteCheck";
 
 export const MODEL_PRIMARY = process.env.ILMU_MODEL_PRIMARY ?? "ilmu-glm-5.3-flash";
 export const MODEL_FALLBACK = process.env.ILMU_MODEL_FALLBACK ?? "ilmu-v3.1";
+export const DEFAULT_BASE_URL = "https://api.ilmu.ai/v1";
 export const MAX_MESSAGES_PER_CALL = 50;
+/** New messages read per call; the rest of the call is earlier messages for context. */
+export const WINDOW_NEW = 40;
+export const WINDOW_CONTEXT = MAX_MESSAGES_PER_CALL - WINDOW_NEW;
+const MAX_PARALLEL_CALLS = 3;
+const MAX_RETRY_WAIT_MS = 20_000;
 
 const ExtractionSchema = z.object({
   terms: z.array(
@@ -35,7 +43,8 @@ const ExtractionSchema = z.object({
   ),
 });
 
-export type ExtractedTerm = z.infer<typeof ExtractionSchema>["terms"][number];
+export type Extraction = z.infer<typeof ExtractionSchema>;
+export type ExtractedTerm = Extraction["terms"][number];
 
 export type LedgerMessage = { index: number; sender: "creator" | "client"; body: string };
 
@@ -43,6 +52,7 @@ const EXTRACTION_SYSTEM_PROMPT = `You extract the agreed terms of a freelance/co
 The chat may mix English, Chinese and Malay (Manglish/rojak). Judge intent in context:
 - "ok can lah" replies to a proposal usually mean AGREED.
 - A client asking "can you also..." is PROPOSED (asked), not agreed, unless the creator said yes.
+Each message starts with its number in square brackets. Put that number in "sourceMessageIndex".
 For every term you find, you MUST copy the exact words it came from into "quote".
 The quote must be words that literally appear in the cited message. If you are unsure, set status to "unclear".
 Do not invent terms. Do not merge separate asks into one term. Reply with JSON only, no code fences, matching:
@@ -52,9 +62,26 @@ export type IlmuConfig = { apiKey: string; baseUrl: string };
 
 export function getIlmuConfig(): IlmuConfig {
   const apiKey = process.env.ILMU_API_KEY;
-  const baseUrl = process.env.ILMU_BASE_URL ?? "https://api.ilmu.my/v1";
+  const baseUrl = process.env.ILMU_BASE_URL ?? DEFAULT_BASE_URL;
   if (!apiKey) throw new Error("ILMU_API_KEY is not set");
   return { apiKey, baseUrl };
+}
+
+/** An error response from the ILMU API, with its HTTP status and x-ilmu-error-code. */
+export class IlmuError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+    readonly code: string | null
+  ) {
+    super(message);
+    this.name = "IlmuError";
+  }
+
+  /** Out of credit or quota: retrying or switching model will not help. */
+  get isBilling(): boolean {
+    return this.status === 402 || (this.code ?? "").startsWith("billing.");
+  }
 }
 
 /** Strip code fences the model may add despite instructions. */
@@ -63,37 +90,77 @@ export function stripCodeFences(text: string): string {
   return (fenced ? fenced[1] : text).trim();
 }
 
+/** Parse the model's reply into terms. Returns null when it is not valid JSON or not the expected shape. */
+export function parseExtraction(raw: string): Extraction | null {
+  let json: unknown;
+  try {
+    json = JSON.parse(stripCodeFences(raw));
+  } catch {
+    return null;
+  }
+  const parsed = ExtractionSchema.safeParse(json);
+  return parsed.success ? parsed.data : null;
+}
+
+/** JSON mode is documented for the GLM models and ilmu-mini; it is not sent to other models. */
+export function supportsJsonMode(model: string): boolean {
+  return model.startsWith("ilmu-glm-") || model.startsWith("ilmu-mini-");
+}
+
+type ContentPart =
+  | { type: "text"; text: string }
+  | { type: "image_url"; image_url: { url: string } };
+
+type CallOptions = { maxTokens?: number; json?: boolean };
+
 async function callIlmu(
   cfg: IlmuConfig,
   model: string,
   system: string,
-  user: string,
-  maxTokens = 2000
+  user: string | ContentPart[],
+  opts: CallOptions = {}
 ): Promise<string> {
-  const res = await fetch(`${cfg.baseUrl}/chat/completions`, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${cfg.apiKey}`,
-      "X-ILMU-No-Capture": "true",
-    },
-    body: JSON.stringify({
-      model,
-      messages: [
-        { role: "system", content: system },
-        { role: "user", content: user },
-      ],
-      temperature: 0.1,
-      max_tokens: maxTokens,
-    }),
-    // extraction of a 50-message thread must fit the ~110s non-streaming budget
-    signal: AbortSignal.timeout(110_000),
-  });
-  if (!res.ok) {
-    throw new Error(`ILMU ${model} HTTP ${res.status}: ${await res.text()}`);
+  const body: Record<string, unknown> = {
+    model,
+    messages: [
+      { role: "system", content: system },
+      { role: "user", content: user },
+    ],
+    temperature: 0.1,
+    max_tokens: opts.maxTokens ?? 2000,
+  };
+  if (opts.json && supportsJsonMode(model)) body.response_format = { type: "json_object" };
+
+  for (let attempt = 0; ; attempt++) {
+    const res = await fetch(`${cfg.baseUrl}/chat/completions`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${cfg.apiKey}`,
+        "X-ILMU-No-Capture": "true",
+      },
+      body: JSON.stringify(body),
+      // a 50-message window must fit the ~110s non-streaming budget
+      signal: AbortSignal.timeout(110_000),
+    });
+    if (res.ok) {
+      const data = (await res.json()) as { choices?: { message?: { content?: string } }[] };
+      return data.choices?.[0]?.message?.content ?? "";
+    }
+    const code = res.headers.get("x-ilmu-error-code");
+    // retry only a rate-limit error, once, after the wait the API asks for
+    if (res.status === 429 && code === "rate_limit.exceeded" && attempt === 0) {
+      const seconds = Number(res.headers.get("retry-after") ?? "1");
+      const waitMs = Number.isFinite(seconds) ? Math.min(seconds * 1000, MAX_RETRY_WAIT_MS) : 1000;
+      await new Promise((resolve) => setTimeout(resolve, waitMs));
+      continue;
+    }
+    throw new IlmuError(
+      `ILMU ${model} HTTP ${res.status}${code ? ` (${code})` : ""}: ${await res.text()}`,
+      res.status,
+      code
+    );
   }
-  const data = (await res.json()) as { choices?: { message?: { content?: string } }[] };
-  return data.choices?.[0]?.message?.content ?? "";
 }
 
 export type ExtractionResult = {
@@ -102,43 +169,84 @@ export type ExtractionResult = {
   droppedByQuoteCheck: number;
 };
 
+/** Split a thread into windows of at most MAX_MESSAGES_PER_CALL messages. */
+export function extractionWindows(count: number): { contextStart: number; start: number; end: number }[] {
+  const windows: { contextStart: number; start: number; end: number }[] = [];
+  for (let start = 0; start < count; start += WINDOW_NEW) {
+    windows.push({
+      contextStart: Math.max(0, start - WINDOW_CONTEXT),
+      start,
+      end: Math.min(count, start + WINDOW_NEW),
+    });
+  }
+  return windows;
+}
+
+async function mapLimit<T, R>(items: T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
+  const out: R[] = new Array(items.length);
+  let next = 0;
+  const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
+    while (next < items.length) {
+      const i = next++;
+      out[i] = await fn(items[i]);
+    }
+  });
+  await Promise.all(workers);
+  return out;
+}
+
+/** One model call on one window; falls back to the second model when the first fails or returns bad JSON. */
+async function extractWindow(
+  cfg: IlmuConfig,
+  window: LedgerMessage[]
+): Promise<{ terms: ExtractedTerm[]; model: string }> {
+  const thread = window
+    .map((m) => `[${m.index}] ${m.sender === "creator" ? "CREATOR" : "CLIENT"}: ${m.body}`)
+    .join("\n");
+  let lastError: Error | null = null;
+  for (const model of [MODEL_PRIMARY, MODEL_FALLBACK]) {
+    try {
+      const raw = await callIlmu(cfg, model, EXTRACTION_SYSTEM_PROMPT, thread, { json: true });
+      const parsed = parseExtraction(raw);
+      if (parsed) return { terms: parsed.terms, model };
+      lastError = new Error(`${model} did not return valid JSON terms`);
+    } catch (e) {
+      if (e instanceof IlmuError && e.isBilling) throw e;
+      lastError = e as Error;
+    }
+  }
+  throw new Error(`extraction failed on both models: ${lastError?.message ?? "unknown error"}`);
+}
+
 /**
- * Extract terms from a thread. Messages must already be redacted.
+ * Extract terms from a thread of any length. Messages must already be redacted.
  * Returns only terms that pass the quote check — a term whose quoted words
- * are not found in its cited message is dropped.
+ * are not found in its cited message is dropped. Messages are looked up by
+ * their number, not their position, so any slice of a thread works.
  */
 export async function extractTerms(
   cfg: IlmuConfig,
   messages: LedgerMessage[]
 ): Promise<ExtractionResult> {
-  if (messages.length > MAX_MESSAGES_PER_CALL) {
-    throw new Error(`too many messages: ${messages.length} > ${MAX_MESSAGES_PER_CALL}`);
-  }
-  const thread = messages
-    .map((m) => `[${m.index}] ${m.sender === "creator" ? "CREATOR" : "CLIENT"}: ${m.body}`)
-    .join("\n");
-
-  let model = MODEL_PRIMARY;
-  let raw = await callIlmu(cfg, model, EXTRACTION_SYSTEM_PROMPT, thread);
-  let parsed = ExtractionSchema.safeParse(JSON.parse(stripCodeFences(raw)));
-  if (!parsed.success) {
-    // one retry on the fallback model, per the proposal
-    model = MODEL_FALLBACK;
-    raw = await callIlmu(cfg, model, EXTRACTION_SYSTEM_PROMPT, thread);
-    parsed = ExtractionSchema.safeParse(JSON.parse(stripCodeFences(raw)));
-  }
-  if (!parsed.success) {
-    throw new Error(`extraction output failed schema validation: ${parsed.error.message}`);
-  }
-
-  const kept = parsed.data.terms.filter((t) => {
-    const msg = messages[t.sourceMessageIndex];
-    return msg ? checkQuote(msg.body, t.quote).ok : false;
+  const results = await mapLimit(extractionWindows(messages.length), MAX_PARALLEL_CALLS, async (w) => {
+    const own = new Map(messages.slice(w.start, w.end).map((m) => [m.index, m]));
+    const context = new Set(messages.slice(w.contextStart, w.start).map((m) => m.index));
+    const r = await extractWindow(cfg, messages.slice(w.contextStart, w.end));
+    let dropped = 0;
+    const kept = r.terms.filter((t) => {
+      // a term on a context message belongs to the window before; skip it here
+      if (context.has(t.sourceMessageIndex)) return false;
+      const msg = own.get(t.sourceMessageIndex);
+      const ok = msg ? checkQuote(msg.body, t.quote).ok : false;
+      if (!ok) dropped += 1;
+      return ok;
+    });
+    return { kept, dropped, model: r.model };
   });
   return {
-    terms: kept,
-    model,
-    droppedByQuoteCheck: parsed.data.terms.length - kept.length,
+    terms: results.flatMap((r) => r.kept),
+    model: [...new Set(results.map((r) => r.model))].join(", ") || MODEL_PRIMARY,
+    droppedByQuoteCheck: results.reduce((sum, r) => sum + r.dropped, 0),
   };
 }
 
@@ -159,17 +267,18 @@ export async function readScreenshot(
         [
           { type: "text", text: "Transcribe this chat screenshot." },
           { type: "image_url", image_url: { url: `data:${mimeType};base64,${base64Image}` } },
-        ] as unknown as string,
-        4000
+        ],
+        { maxTokens: 4000 }
       );
     } catch (e) {
+      if (e instanceof IlmuError && e.isBilling) throw e;
       lastErr = e as Error;
     }
   }
   throw lastErr ?? new Error("screenshot reading failed");
 }
 
-/** Draft one reply in the client's language mix. First feature to cut if time runs out. */
+/** Draft one reply in the client's language mix. First feature to cut if time runs out. Pass redacted text only. */
 export async function draftReply(
   cfg: IlmuConfig,
   clientMessage: string,
@@ -179,5 +288,9 @@ export async function draftReply(
   const system = `You draft ONE short chat reply for a Malaysian content creator to a client.
 Match the client's language mix (English/Chinese/Malay as used by the client). Tone: ${tone}.
 The reply must protect the creator's agreed terms and price. Output the reply text only.`;
-  return (await callIlmu(cfg, MODEL_PRIMARY, system, `Client message: ${clientMessage}\n\nDeal context:\n${context}`, 300)).trim();
+  return (
+    await callIlmu(cfg, MODEL_PRIMARY, system, `Client message: ${clientMessage}\n\nDeal context:\n${context}`, {
+      maxTokens: 300,
+    })
+  ).trim();
 }
