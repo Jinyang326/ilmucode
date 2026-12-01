@@ -195,6 +195,61 @@ describe("extractTerms", () => {
     expect(r.terms).toHaveLength(1);
   });
 
+  it("returns the fee as proposed when the model points the yes at the offer message itself", async () => {
+    // the 1 Dec field test: the model marked the fee agreed, citing the client's own offer
+    const msgs: LedgerMessage[] = [
+      { index: 0, sender: "client", body: "OK can lah, RM500 for 1 XHS video, due Fri 5 Dec" },
+      { index: 1, sender: "creator", body: "ok deal" },
+    ];
+    const reply = JSON.stringify({
+      terms: [
+        {
+          kind: "fee",
+          description: "fee",
+          quote: "RM500 for 1 XHS video",
+          status: "agreed",
+          amount: 500,
+          sourceMessageIndex: 0,
+          decidedInMessageIndex: 0,
+          decisionQuote: "RM500 for 1 XHS video",
+        },
+      ],
+    });
+    vi.stubGlobal("fetch", vi.fn(async () => ok(reply)));
+    const r = await extractTerms(cfg, msgs);
+    expect(r.terms).toHaveLength(1);
+    expect(r.terms[0].status).toBe("proposed");
+    expect(r.terms[0].decidedInMessageIndex).toBeNull();
+    expect(r.terms[0].decisionQuote).toBeNull();
+  });
+
+  it("returns the fee as agreed when the yes is in the later message from the other side", async () => {
+    const msgs: LedgerMessage[] = [
+      { index: 0, sender: "client", body: "OK can lah, RM500 for 1 XHS video, due Fri 5 Dec" },
+      { index: 1, sender: "creator", body: "ok deal" },
+    ];
+    const reply = JSON.stringify({
+      terms: [
+        {
+          kind: "fee",
+          description: "fee",
+          quote: "RM500 for 1 XHS video",
+          status: "agreed",
+          amount: 500,
+          sourceMessageIndex: 0,
+          decidedInMessageIndex: 1,
+          decisionQuote: "ok deal",
+        },
+      ],
+    });
+    vi.stubGlobal("fetch", vi.fn(async () => ok(reply)));
+    const r = await extractTerms(cfg, msgs);
+    expect(r.terms).toHaveLength(1);
+    expect(r.terms[0].status).toBe("agreed");
+    expect(r.terms[0].decidedInMessageIndex).toBe(1);
+    expect(r.terms[0].decisionQuote).toBe("ok deal");
+  });
+
   it("sends the no-capture header on every call", async () => {
     const msgs = thread(1);
     const fetchMock = vi.fn(async () => ok(termFor(msgs[0])));

@@ -11,6 +11,7 @@
 
 import { z } from "zod";
 import { checkQuote } from "./quoteCheck";
+import { settleStatus } from "./termStatus";
 
 export const MODEL_PRIMARY = process.env.ILMU_MODEL_PRIMARY ?? "ilmu-glm-5.3-flash";
 export const MODEL_FALLBACK = process.env.ILMU_MODEL_FALLBACK ?? "ilmu-v3.1";
@@ -39,6 +40,8 @@ const ExtractionSchema = z.object({
       status: z.enum(["proposed", "agreed", "rejected", "unclear"]),
       amount: z.number().nullable().optional(),
       sourceMessageIndex: z.number().int().nonnegative(),
+      decidedInMessageIndex: z.number().int().nonnegative().nullable().optional(),
+      decisionQuote: z.string().nullable().optional(),
     })
   ),
 });
@@ -56,8 +59,11 @@ Each message starts with its number in square brackets. Put that number in "sour
 For every term you find, you MUST copy the exact words it came from into "quote".
 The quote must be words that literally appear in the cited message. If you are unsure, set status to "unclear".
 IMPORTANT: a casual client ask like "can add one Douyin video? Thursday can?" or "one more thing..." IS a term — extract it as kind "deliverable", status "proposed", even though it is phrased as a question. Only reply with {"terms":[]} when the message is pure small talk (greetings, thanks, scheduling a call) with no request about work, price, timing or deliverables.
+Use status "agreed" or "rejected" only when a LATER message from the OTHER side says yes or no to that term. Put that message's number in "decidedInMessageIndex" and copy its exact words into "decisionQuote".
+"sourceMessageIndex" is the message where the term was first proposed, not where it was accepted.
+Otherwise use "proposed" or "unclear", with decidedInMessageIndex and decisionQuote set to null.
 Do not invent terms. Do not merge separate asks into one term. Reply with JSON only, no code fences, matching:
-{"terms":[{"kind":"deliverable|fee|deadline|revisions|usage_rights|payment_date|other","description":"...","quote":"...","status":"proposed|agreed|rejected|unclear","amount":number|null,"sourceMessageIndex":0}]}`;
+{"terms":[{"kind":"deliverable|fee|deadline|revisions|usage_rights|payment_date|other","description":"...","quote":"...","status":"proposed|agreed|rejected|unclear","amount":number|null,"sourceMessageIndex":0,"decidedInMessageIndex":number|null,"decisionQuote":"..."}]}`;
 
 export type IlmuConfig = { apiKey: string; baseUrl: string };
 
@@ -242,6 +248,8 @@ export async function extractTerms(
   const results = await mapLimit(extractionWindows(messages.length), MAX_PARALLEL_CALLS, async (w) => {
     const own = new Map(messages.slice(w.start, w.end).map((m) => [m.index, m]));
     const context = new Set(messages.slice(w.contextStart, w.start).map((m) => m.index));
+    // the whole window (context included) can hold the yes to an earlier term
+    const windowMessages = new Map(messages.slice(w.contextStart, w.end).map((m) => [m.index, m]));
     const r = await extractWindow(cfg, messages.slice(w.contextStart, w.end));
     let dropped = 0;
     const kept = r.terms.filter((t) => {
@@ -252,7 +260,9 @@ export async function extractTerms(
       if (!ok) dropped += 1;
       return ok;
     });
-    return { kept, dropped, model: r.model };
+    // a yes in a later window is not seen here, so that term stays "proposed"
+    const settled = kept.map((t) => settleStatus(t, windowMessages));
+    return { kept: settled, dropped, model: r.model };
   });
   return {
     terms: results.flatMap((r) => r.kept),
