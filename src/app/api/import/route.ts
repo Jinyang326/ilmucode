@@ -4,7 +4,8 @@ import { redactMessages } from "@/lib/redact";
 import { extractTerms, getIlmuConfig, type LedgerMessage } from "@/lib/ilmu";
 import { supabaseAdmin } from "@/lib/supabase";
 
-export const maxDuration = 120;
+// long chats are read in several model calls; 300 s is the Vercel Hobby limit
+export const maxDuration = 300;
 
 type ImportBody = {
   clientName: string;

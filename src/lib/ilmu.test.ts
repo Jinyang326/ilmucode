@@ -1,5 +1,63 @@
-import { describe, it, expect } from "vitest";
-import { stripCodeFences } from "./ilmu";
+import { describe, it, expect, vi, afterEach } from "vitest";
+import {
+  DEFAULT_BASE_URL,
+  MAX_MESSAGES_PER_CALL,
+  MODEL_FALLBACK,
+  MODEL_PRIMARY,
+  IlmuError,
+  extractTerms,
+  extractionWindows,
+  getIlmuConfig,
+  parseExtraction,
+  stripCodeFences,
+  type LedgerMessage,
+} from "./ilmu";
+
+const cfg = { apiKey: "test-key", baseUrl: "https://example.invalid/v1" };
+
+function ok(content: string): Response {
+  return new Response(JSON.stringify({ choices: [{ message: { content } }] }), { status: 200 });
+}
+
+function fail(status: number, code: string | null, retryAfter?: string): Response {
+  const headers: Record<string, string> = {};
+  if (code) headers["x-ilmu-error-code"] = code;
+  if (retryAfter) headers["retry-after"] = retryAfter;
+  return new Response("error", { status, headers });
+}
+
+type SentBody = { model: string; messages: { content: string }[]; response_format?: unknown };
+
+function sent(call: unknown[]): SentBody {
+  return JSON.parse((call[1] as RequestInit).body as string) as SentBody;
+}
+
+/** Labels of the messages a call sent, read from the "[n] SENDER:" prefixes. */
+function labelsSent(call: unknown[]): number[] {
+  return [...sent(call).messages[1].content.matchAll(/^\[(\d+)\]/gm)].map((m) => Number(m[1]));
+}
+
+function thread(count: number, firstLabel = 0): LedgerMessage[] {
+  return Array.from({ length: count }, (_, i) => ({
+    index: firstLabel + i,
+    sender: "client" as const,
+    body: `can you do video number ${firstLabel + i}`,
+  }));
+}
+
+/** A model reply with one term citing the given message, quoting it exactly. */
+function termFor(m: LedgerMessage): string {
+  return JSON.stringify({
+    terms: [
+      { kind: "deliverable", description: "video", quote: m.body, status: "proposed", amount: null, sourceMessageIndex: m.index },
+    ],
+  });
+}
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  delete process.env.ILMU_BASE_URL;
+});
 
 describe("stripCodeFences", () => {
   it("removes json code fences", () => {
@@ -7,5 +65,142 @@ describe("stripCodeFences", () => {
   });
   it("leaves plain json untouched", () => {
     expect(stripCodeFences('{"terms":[]}')).toBe('{"terms":[]}');
+  });
+});
+
+describe("getIlmuConfig", () => {
+  it("defaults to the documented ILMU API address", () => {
+    process.env.ILMU_API_KEY = "x";
+    expect(getIlmuConfig().baseUrl).toBe(DEFAULT_BASE_URL);
+    expect(DEFAULT_BASE_URL).toBe("https://api.ilmu.ai/v1");
+  });
+});
+
+describe("parseExtraction", () => {
+  it("returns null for text that is not JSON", () => {
+    expect(parseExtraction("Sure! Here are the terms: ...")).toBeNull();
+  });
+  it("returns null for JSON of the wrong shape", () => {
+    expect(parseExtraction('{"items":[]}')).toBeNull();
+  });
+  it("reads fenced JSON", () => {
+    expect(parseExtraction('```json\n{"terms":[]}\n```')).toEqual({ terms: [] });
+  });
+});
+
+describe("extractionWindows", () => {
+  it("never sends more than the per-call limit and covers every message once", () => {
+    const windows = extractionWindows(120);
+    expect(windows).toEqual([
+      { contextStart: 0, start: 0, end: 40 },
+      { contextStart: 30, start: 40, end: 80 },
+      { contextStart: 70, start: 80, end: 120 },
+    ]);
+    for (const w of windows) expect(w.end - w.contextStart).toBeLessThanOrEqual(MAX_MESSAGES_PER_CALL);
+  });
+  it("uses one window for a short chat", () => {
+    expect(extractionWindows(12)).toEqual([{ contextStart: 0, start: 0, end: 12 }]);
+  });
+});
+
+describe("extractTerms", () => {
+  it("reads a 120-message chat in windows of at most 50 and keeps one term per window", async () => {
+    const msgs = thread(120);
+    const fetchMock = vi.fn(async (...args: unknown[]) => {
+      const labels = labelsSent(args);
+      return ok(termFor(msgs[labels[labels.length - 1]]));
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const r = await extractTerms(cfg, msgs);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    for (const call of fetchMock.mock.calls) expect(labelsSent(call).length).toBeLessThanOrEqual(MAX_MESSAGES_PER_CALL);
+    expect(r.terms.map((t) => t.sourceMessageIndex).sort((a, b) => a - b)).toEqual([39, 79, 119]);
+    expect(r.droppedByQuoteCheck).toBe(0);
+  });
+
+  it("looks messages up by their number, not their position", async () => {
+    const msgs = thread(50, 10); // numbers 10..59, as after slice(-50)
+    vi.stubGlobal("fetch", vi.fn(async () => ok(termFor(msgs[49]))));
+    const r = await extractTerms(cfg, msgs);
+    expect(r.terms).toHaveLength(1);
+    expect(r.terms[0].sourceMessageIndex).toBe(59);
+  });
+
+  it("skips a term on a context message instead of counting it twice", async () => {
+    const msgs = thread(60);
+    // every window answers with a term on message 35, which is context for the second window
+    vi.stubGlobal("fetch", vi.fn(async () => ok(termFor(msgs[35]))));
+    const r = await extractTerms(cfg, msgs);
+    expect(r.terms.map((t) => t.sourceMessageIndex)).toEqual([35]);
+    expect(r.droppedByQuoteCheck).toBe(0); // the second window's copy is skipped, not counted as a failed quote
+  });
+
+  it("drops a term whose quote is not in its message", async () => {
+    const msgs = thread(3);
+    const reply = JSON.stringify({
+      terms: [{ kind: "fee", description: "fee", quote: "RM9000 upfront", status: "agreed", amount: 9000, sourceMessageIndex: 1 }],
+    });
+    vi.stubGlobal("fetch", vi.fn(async () => ok(reply)));
+    const r = await extractTerms(cfg, msgs);
+    expect(r.terms).toHaveLength(0);
+    expect(r.droppedByQuoteCheck).toBe(1);
+  });
+
+  it("falls back to the second model when the first replies with text instead of JSON", async () => {
+    const msgs = thread(2);
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(ok("Sure! Here are the terms: ..."))
+      .mockResolvedValueOnce(ok(termFor(msgs[0])));
+    vi.stubGlobal("fetch", fetchMock);
+    const r = await extractTerms(cfg, msgs);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(sent(fetchMock.mock.calls[0]).model).toBe(MODEL_PRIMARY);
+    expect(sent(fetchMock.mock.calls[1]).model).toBe(MODEL_FALLBACK);
+    expect(r.model).toBe(MODEL_FALLBACK);
+    expect(r.terms).toHaveLength(1);
+  });
+
+  it("asks for JSON mode only from models that document it", async () => {
+    const msgs = thread(1);
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(ok("not json"))
+      .mockResolvedValueOnce(ok(termFor(msgs[0])));
+    vi.stubGlobal("fetch", fetchMock);
+    await extractTerms(cfg, msgs);
+    expect(sent(fetchMock.mock.calls[0]).response_format).toEqual({ type: "json_object" }); // ilmu-glm-5.3-flash
+    expect(sent(fetchMock.mock.calls[1]).response_format).toBeUndefined(); // ilmu-v3.1
+  });
+
+  it("stops at once when ILMU says the quota or credit is used up", async () => {
+    const fetchMock = vi.fn(async () => fail(429, "billing.token_quota_exhausted"));
+    vi.stubGlobal("fetch", fetchMock);
+    const err = await extractTerms(cfg, thread(2)).catch((e) => e);
+    expect(err).toBeInstanceOf(IlmuError);
+    expect((err as IlmuError).isBilling).toBe(true);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("retries a rate-limit error once, then succeeds", async () => {
+    const msgs = thread(1);
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(fail(429, "rate_limit.exceeded", "0"))
+      .mockResolvedValueOnce(ok(termFor(msgs[0])));
+    vi.stubGlobal("fetch", fetchMock);
+    const r = await extractTerms(cfg, msgs);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(sent(fetchMock.mock.calls[1]).model).toBe(MODEL_PRIMARY);
+    expect(r.terms).toHaveLength(1);
+  });
+
+  it("sends the no-capture header on every call", async () => {
+    const msgs = thread(1);
+    const fetchMock = vi.fn(async () => ok(termFor(msgs[0])));
+    vi.stubGlobal("fetch", fetchMock);
+    await extractTerms(cfg, msgs);
+    const headers = (fetchMock.mock.calls[0] as unknown[])[1] as RequestInit;
+    expect((headers.headers as Record<string, string>)["X-ILMU-No-Capture"]).toBe("true");
   });
 });

@@ -69,7 +69,8 @@ export async function POST(req: NextRequest) {
     let reply: string | null = null;
     if (scopeChanged) {
       const context = JSON.stringify(verdict.changes);
-      reply = await draftReply(cfg, newMessage, context, "polite");
+      // the model only ever sees the masked text
+      reply = await draftReply(cfg, redacted, context, "polite");
     }
 
     return NextResponse.json({ ...verdict, suggestedReply: reply });
