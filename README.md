@@ -16,6 +16,17 @@ BriefCheck turns a messy client chat into a live record of what was actually agr
 8. **Demo deal** — labelled sample data, opens without login.
 9. **Outcome log** — pushed back / re-priced / accepted; "RM protected" is counted from these taps.
 
+## Channels (main, 1 Dec)
+
+| App | How chats get in | Works today |
+|---|---|---|
+| WhatsApp | Export chat, then paste the text or upload the .txt | Paste: yes. Upload: not yet |
+| Instagram DMs | Official API sync of her own professional account | Not yet |
+| Xiaohongshu | Screenshots, read by ILMU | Not yet |
+| Any other app | Paste plain text | Not yet (today the text needs WhatsApp date lines) |
+
+BriefCheck only reads chats the creator gives it and only drafts replies; she always sends. Routes, limits and sources: [docs/integrations.md](docs/integrations.md).
+
 ## Design guarantees
 
 - **Redaction before AI**: phone numbers, emails, IC numbers and bank details are masked in code before any model call.
