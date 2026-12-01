@@ -1,8 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
+import { randomUUID } from "crypto";
 import { parseWhatsApp } from "@/lib/chatImport";
 import { redactMessages } from "@/lib/redact";
-import { extractTerms, getIlmuConfig, type LedgerMessage } from "@/lib/ilmu";
-import { supabaseAdmin } from "@/lib/supabase";
+import { extractTerms, getIlmuConfig, IlmuError, type LedgerMessage } from "@/lib/ilmu";
+import { currentUserId, supabaseAdmin } from "@/lib/supabase";
 
 // long chats are read in several model calls; 300 s is the Vercel Hobby limit
 export const maxDuration = 300;
@@ -12,16 +13,24 @@ type ImportBody = {
   appSource: "whatsapp" | "instagram" | "xiaohongshu" | "paste";
   creatorName?: string;
   chatText?: string;
-  isDemo?: boolean;
 };
 
 /**
- * POST /api/import
- * Body: { clientName, appSource, creatorName?, chatText, isDemo? }
- * Flow: parse -> redact (code) -> ILMU extraction (one call) -> quote check
- * (code) -> store deal/messages/terms. Every stored term cites a real message.
+ * POST /api/import — signed-in creators only.
+ * Body: { clientName, appSource, creatorName?, chatText }
+ * Flow: parse -> redact (code) -> ILMU extraction -> quote check (code)
+ * -> store deal/messages/terms under the creator's account. Nothing is
+ * saved until extraction succeeds, so a failed import leaves no half deal.
+ * Demo deals are made only by scripts/seed-demo.mjs.
  */
 export async function POST(req: NextRequest) {
+  const userId = await currentUserId();
+  if (!userId) {
+    return NextResponse.json({ error: "Sign in to import a chat." }, { status: 401 });
+  }
+
+  const db = supabaseAdmin();
+  let dealId: string | null = null;
   try {
     const body = (await req.json()) as ImportBody;
     if (!body.clientName || !body.appSource || !body.chatText) {
@@ -37,64 +46,68 @@ export async function POST(req: NextRequest) {
     }
 
     // redaction before the AI sees anything
-    const redacted = redactMessages(messages);
-
-    const db = supabaseAdmin();
-    const { data: deal, error: dealErr } = await db
-      .from("deals")
-      .insert({
-        client_name: body.clientName,
-        app_source: body.appSource,
-        is_demo: body.isDemo ?? false,
-      })
-      .select()
-      .single();
-    if (dealErr) throw new Error(dealErr.message);
-
-    const { data: stored, error: msgErr } = await db
-      .from("messages")
-      .insert(
-        redacted.map((m) => ({
-          deal_id: deal.id,
-          sender: m.sender,
-          sent_at: m.sentAt.toISOString(),
-          body: m.body,
-        }))
-      )
-      .select("id");
-    if (msgErr) throw new Error(msgErr.message);
-
+    const redacted = redactMessages(messages).map((m) => ({ ...m, id: randomUUID() }));
     const ledgerMessages: LedgerMessage[] = redacted.map((m, i) => ({
       index: i,
       sender: m.sender,
       body: m.body,
     }));
 
-    const cfg = getIlmuConfig();
-    const result = await extractTerms(cfg, ledgerMessages);
+    // extract first: if the model call fails, nothing has been saved
+    const result = await extractTerms(getIlmuConfig(), ledgerMessages);
 
-    const { error: termErr } = await db.from("terms").insert(
-      result.terms.map((t) => ({
-        deal_id: deal.id,
-        kind: t.kind,
-        description: t.description,
-        quote: t.quote,
-        source_message_id: stored[t.sourceMessageIndex]?.id ?? stored[0].id,
-        status: t.status,
-        amount: t.amount ?? null,
-        updated_by: "ai",
+    const { data: deal, error: dealErr } = await db
+      .from("deals")
+      .insert({ owner_id: userId, client_name: body.clientName, app_source: body.appSource, is_demo: false })
+      .select("id")
+      .single();
+    if (dealErr) throw new Error(dealErr.message);
+    dealId = deal.id as string;
+
+    // message ids are set here, so each term points at the right message without relying on insert order
+    const { error: msgErr } = await db.from("messages").insert(
+      redacted.map((m) => ({
+        id: m.id,
+        deal_id: dealId,
+        sender: m.sender,
+        sent_at: m.sentAt.toISOString(),
+        body: m.body,
       }))
     );
-    if (termErr) throw new Error(termErr.message);
+    if (msgErr) throw new Error(msgErr.message);
+
+    if (result.terms.length > 0) {
+      const { error: termErr } = await db.from("terms").insert(
+        result.terms.map((t) => ({
+          deal_id: dealId,
+          kind: t.kind,
+          description: t.description,
+          quote: t.quote,
+          source_message_id: redacted[t.sourceMessageIndex].id,
+          status: t.status,
+          amount: t.amount ?? null,
+          updated_by: "ai",
+        }))
+      );
+      if (termErr) throw new Error(termErr.message);
+    }
 
     return NextResponse.json({
-      dealId: deal.id,
+      dealId,
       messageCount: redacted.length,
       termCount: result.terms.length,
       droppedByQuoteCheck: result.droppedByQuoteCheck,
       model: result.model,
     });
   } catch (e) {
+    // remove a half-saved deal; messages and terms go with it (on delete cascade)
+    if (dealId) await db.from("deals").delete().eq("id", dealId);
+    if (e instanceof IlmuError && e.isBilling) {
+      return NextResponse.json(
+        { error: "The AI quota or credit is used up, so this chat could not be read. Try again later." },
+        { status: 503 }
+      );
+    }
     return NextResponse.json({ error: (e as Error).message }, { status: 500 });
   }
 }

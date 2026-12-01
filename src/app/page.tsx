@@ -2,12 +2,14 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
+import { supabaseBrowser } from "@/lib/supabaseBrowser";
 
 type Deal = { id: string; client_name: string; app_source: string; created_at: string; is_demo: boolean };
 
 export default function Home() {
   const [deals, setDeals] = useState<Deal[]>([]);
   const [demoDeal, setDemoDeal] = useState<Deal | null>(null);
+  const [signedIn, setSignedIn] = useState<boolean | null>(null);
 
   useEffect(() => {
     fetch("/api/deals")
@@ -15,13 +17,27 @@ export default function Home() {
       .then((d) => {
         setDeals((d.deals ?? []).filter((x: Deal) => !x.is_demo));
         setDemoDeal((d.deals ?? []).find((x: Deal) => x.is_demo) ?? null);
+        setSignedIn(Boolean(d.signedIn));
       })
       .catch(() => {});
   }, []);
 
+  async function signOut() {
+    await supabaseBrowser().auth.signOut();
+    window.location.reload();
+  }
+
   return (
     <main className="mx-auto min-h-dvh max-w-md px-4 pb-16 pt-10">
-      <h1 className="text-2xl font-bold">BriefCheck</h1>
+      <div className="flex items-center justify-between">
+        <h1 className="text-2xl font-bold">BriefCheck</h1>
+        {signedIn === true && (
+          <button onClick={signOut} className="text-sm text-neutral-500 underline">Sign out</button>
+        )}
+        {signedIn === false && (
+          <Link href="/login" className="text-sm text-neutral-900 underline">Sign in</Link>
+        )}
+      </div>
       <p className="mt-1 text-sm text-neutral-500">
         No contract? Your chat IS the contract.
       </p>
@@ -42,7 +58,10 @@ export default function Home() {
       <section className="mt-8">
         <div className="flex items-center justify-between">
           <h2 className="text-lg font-semibold">Your deals</h2>
-          <Link href="/import" className="rounded-lg bg-neutral-900 px-3 py-1.5 text-sm text-white">
+          <Link
+            href={signedIn === false ? "/login" : "/import"}
+            className="rounded-lg bg-neutral-900 px-3 py-1.5 text-sm text-white"
+          >
             + Import chat
           </Link>
         </div>

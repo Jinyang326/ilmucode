@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { supabaseAdmin } from "@/lib/supabase";
+import { loadDeal } from "@/lib/dealAccess";
 
 type RateCardBody = { dealId: string; items: { item: string; amount: number }[] };
 
@@ -10,7 +10,10 @@ export async function POST(req: NextRequest) {
     if (!dealId || !Array.isArray(items)) {
       return NextResponse.json({ error: "dealId and items are required" }, { status: 400 });
     }
-    const db = supabaseAdmin();
+    // owner only; the demo deal is read-only
+    const access = await loadDeal(dealId, "write");
+    if (!access.ok) return access.response;
+    const { db } = access;
     const { error: delErr } = await db.from("rate_cards").delete().eq("deal_id", dealId);
     if (delErr) throw new Error(delErr.message);
     if (items.length > 0) {

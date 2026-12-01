@@ -31,7 +31,9 @@ yarn-error.log*
 .pnpm-debug.log*
 
 # env files (can opt-in for committing if needed)
-.env.local
+.env*
+# the example holds variable names only, no values
+!.env.local.example
 
 # vercel
 .vercel

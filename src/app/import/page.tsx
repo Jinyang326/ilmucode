@@ -22,6 +22,10 @@ export default function ImportPage() {
         body: JSON.stringify({ clientName, appSource, creatorName, chatText }),
       });
       const data = await res.json();
+      if (res.status === 401) {
+        router.push("/login");
+        return;
+      }
       if (!res.ok) throw new Error(data.error);
       router.push(`/deal/${data.dealId}`);
     } catch (e) {

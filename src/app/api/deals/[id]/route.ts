@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { coverageGaps } from "@/lib/chatImport";
-import { supabaseAdmin } from "@/lib/supabase";
+import { loadDeal } from "@/lib/dealAccess";
 
 /**
  * GET /api/deals/:id — full deal payload for the ledger screen:
@@ -13,9 +13,10 @@ export async function GET(
 ) {
   try {
     const { id } = await params;
-    const db = supabaseAdmin();
-    const { data: deal } = await db.from("deals").select().eq("id", id).single();
-    if (!deal) return NextResponse.json({ error: "deal not found" }, { status: 404 });
+    // the owner, or anyone for the demo deal
+    const access = await loadDeal(id, "read");
+    if (!access.ok) return access.response;
+    const { db, deal } = access;
 
     const [messages, terms, card, outcomes] = await Promise.all([
       db.from("messages").select().eq("deal_id", id).order("sent_at"),
