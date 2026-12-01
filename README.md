@@ -6,7 +6,7 @@ BriefCheck turns a messy client chat into a live record of what was actually agr
 
 ## Core features (all 9 run by 7 Dec)
 
-1. **Chat import** — WhatsApp .txt export, pasted text, Xiaohongshu screenshots (Instagram DM sync per plan).
+1. **Chat import** — works today: a pasted WhatsApp chat export (the text must keep WhatsApp's date lines). Planned: .txt upload, plain pasted text from any app, Xiaohongshu screenshots, Instagram DM sync. Routes, limits and owners: [docs/integrations.md](docs/integrations.md).
 2. **Deal ledger** — every term tagged Proposed / Agreed / Rejected / Unclear, linked to its source message. A term whose quote is not found in its message is dropped (quote check).
 3. **Money at risk** — creator's rate card; "Saying yes = RM650 of unpaid work".
 4. **Before-you-reply check** — paste the client's newest message for an instant verdict.
