@@ -205,10 +205,20 @@ async function extractWindow(
     .map((m) => `[${m.index}] ${m.sender === "creator" ? "CREATOR" : "CLIENT"}: ${m.body}`)
     .join("\n");
   let lastError: Error | null = null;
+  // The model occasionally under-extracts (returns [] for a real ask), so a
+  // window whose newest message clearly contains a request gets one retry.
+  const newest = window[window.length - 1];
+  const looksLikeRequest =
+    newest?.sender === "client" &&
+    /\b(add|also|extra|another|one more|can you|could you|please|make|edit|film|shoot|post|send|raw files?)\b/i.test(newest.body);
   for (const model of [MODEL_PRIMARY, MODEL_FALLBACK]) {
     try {
       const raw = await callIlmu(cfg, model, EXTRACTION_SYSTEM_PROMPT, thread, { json: true });
-      const parsed = parseExtraction(raw);
+      let parsed = parseExtraction(raw);
+      if (parsed && parsed.terms.length === 0 && looksLikeRequest) {
+        const retry = await callIlmu(cfg, model, EXTRACTION_SYSTEM_PROMPT, thread, { json: true });
+        parsed = parseExtraction(retry) ?? parsed;
+      }
       if (parsed) return { terms: parsed.terms, model };
       lastError = new Error(`${model} did not return valid JSON terms`);
     } catch (e) {

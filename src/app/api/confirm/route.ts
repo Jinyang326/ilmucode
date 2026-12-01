@@ -26,9 +26,8 @@ export async function POST(req: NextRequest) {
       .single();
     if (error) throw new Error(error.message);
 
-    // terms listed in the recap are now agreed by both sides
-    await db.from("terms").update({ status: "agreed", updated_by: "creator" }).eq("deal_id", dealId);
-
+    // The confirmation message is the written record. It does NOT change term
+    // statuses by itself — only the creator's outcome taps do.
     return NextResponse.json({ ok: true, messageId: msg.id });
   } catch (e) {
     return NextResponse.json({ error: (e as Error).message }, { status: 500 });

@@ -240,18 +240,23 @@ export default function DealPage() {
               )}
               {check.scopeChanged && (
                 <>
-                  {check.moneyAtRisk > 0 && (
-                    <div className="rounded-xl border-2 border-red-500 bg-red-50 p-4">
-                      <p className="text-2xl font-bold text-red-700">{check.moneyAtRiskLabel}</p>
-                      <ul className="mt-2 list-disc pl-5 text-sm text-red-800">
-                        {check.changes.map((c, i) => (
-                          <li key={i}>
-                            {c.description} {c.matchedItem ? `→ ${c.matchedItem} ${rm(c.amount)}` : "(not on your rate card yet)"}
-                          </li>
-                        ))}
-                      </ul>
-                    </div>
-                  )}
+                  <div className="rounded-xl border-2 border-red-500 bg-red-50 p-4">
+                    <p className="text-2xl font-bold text-red-700">
+                      {check.moneyAtRisk > 0 ? check.moneyAtRiskLabel : "New ask — price it before saying yes"}
+                    </p>
+                    {check.moneyAtRisk === 0 && (
+                      <p className="mt-1 text-sm text-red-800">
+                        None of these asks match your rate card yet — set the price in the Rate card tab, then check again.
+                      </p>
+                    )}
+                    <ul className="mt-2 list-disc pl-5 text-sm text-red-800">
+                      {check.changes.map((c, i) => (
+                        <li key={i}>
+                          {c.description} {c.matchedItem ? `→ ${c.matchedItem} ${rm(c.amount)}` : "(not on your rate card yet)"}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
                   {check.suggestedReply && (
                     <div className="rounded-xl border p-4">
                       <p className="text-xs uppercase text-neutral-400">Suggested reply (you always send it yourself)</p>
@@ -260,7 +265,7 @@ export default function DealPage() {
                         onClick={sendConfirmation}
                         className="mt-3 w-full rounded-lg bg-neutral-900 p-3 text-sm font-semibold text-white"
                       >
-                        Send as confirmation message
+                        Save as confirmation message (written record — you still send it in the chat yourself)
                       </button>
                     </div>
                   )}
