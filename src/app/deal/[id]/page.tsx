@@ -1,0 +1,365 @@
+"use client";
+
+import { useCallback, useEffect, useState } from "react";
+import Link from "next/link";
+import { useParams, useRouter } from "next/navigation";
+
+type Term = {
+  id: string;
+  kind: string;
+  description: string;
+  quote: string;
+  status: "proposed" | "agreed" | "rejected" | "unclear";
+  amount: number | null;
+  source_message_id: string;
+  messages: { body: string; sent_at: string; sender: string } | null;
+};
+
+type Message = { id: string; sender: string; sent_at: string; body: string };
+
+type Outcome = { id: string; flag_kind: string; amount_at_risk: number; outcome: string };
+
+type DealPayload = {
+  deal: { id: string; client_name: string; app_source: string; is_demo: boolean };
+  messages: Message[];
+  terms: Term[];
+  rateCard: { id: string; item: string; amount: number }[];
+  outcomes: Outcome[];
+  coverage: { app: string; dates: string[]; gaps: string[] };
+};
+
+type CheckResult = {
+  scopeChanged: boolean;
+  newTerms: { kind: string; description: string; status: string; amount: number | null }[];
+  moneyAtRisk: number;
+  moneyAtRiskLabel: string | null;
+  changes: { description: string; matchedItem: string | null; amount: number }[];
+  suggestedReply: string | null;
+  droppedByQuoteCheck: number;
+};
+
+const STATUS_STYLE: Record<string, string> = {
+  agreed: "bg-green-100 text-green-800",
+  proposed: "bg-amber-100 text-amber-800",
+  rejected: "bg-red-100 text-red-800",
+  unclear: "bg-neutral-200 text-neutral-700",
+};
+
+function rm(n: number) {
+  return "RM" + (Number.isInteger(n) ? n.toFixed(0) : n.toFixed(2));
+}
+
+export default function DealPage() {
+  const { id } = useParams<{ id: string }>();
+  const router = useRouter();
+  const [data, setData] = useState<DealPayload | null>(null);
+  const [newMsg, setNewMsg] = useState("");
+  const [checking, setChecking] = useState(false);
+  const [check, setCheck] = useState<CheckResult | null>(null);
+  const [tab, setTab] = useState<"ledger" | "check" | "rates">("ledger");
+
+  const load = useCallback(() => {
+    fetch(`/api/deals/${id}`)
+      .then((r) => r.json())
+      .then(setData)
+      .catch(() => {});
+  }, [id]);
+
+  useEffect(load, [load]);
+
+  async function runCheck() {
+    setChecking(true);
+    setCheck(null);
+    try {
+      const res = await fetch("/api/before-you-reply", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ dealId: id, newMessage: newMsg }),
+      });
+      const d = await res.json();
+      if (!res.ok) throw new Error(d.error);
+      setCheck(d);
+    } catch (e) {
+      alert((e as Error).message);
+    } finally {
+      setChecking(false);
+    }
+  }
+
+  async function logOutcome(outcome: "pushed_back" | "re_priced" | "accepted") {
+    if (!check) return;
+    await fetch("/api/outcome", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        dealId: id,
+        flagKind: check.changes.map((c) => c.description).join("; ") || "scope change",
+        amountAtRisk: check.moneyAtRisk,
+        outcome,
+      }),
+    });
+    setCheck(null);
+    setNewMsg("");
+    load();
+  }
+
+  async function sendConfirmation() {
+    if (!check?.suggestedReply) return;
+    const recap = check.suggestedReply;
+    await fetch("/api/confirm", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ dealId: id, recap }),
+    });
+    setCheck(null);
+    setNewMsg("");
+    load();
+  }
+
+  async function removeDeal() {
+    if (!confirm("Delete this deal and its chat? This cannot be undone.")) return;
+    await fetch(`/api/deals/${id}/delete`, { method: "DELETE" });
+    router.push("/");
+  }
+
+  if (!data) return <main className="mx-auto max-w-md p-6 text-neutral-400">Loading deal…</main>;
+
+  const rmProtected = data.outcomes
+    .filter((o) => o.outcome !== "accepted")
+    .reduce((s, o) => s + Number(o.amount_at_risk), 0);
+
+  return (
+    <main className="mx-auto min-h-dvh max-w-md px-4 pb-24 pt-8">
+      <Link href="/" className="text-sm text-neutral-400">← All deals</Link>
+      <div className="mt-2 flex items-start justify-between">
+        <div>
+          <h1 className="text-2xl font-bold">{data.deal.client_name}</h1>
+          <p className="text-sm text-neutral-500 capitalize">{data.deal.app_source} · {data.messages.length} messages</p>
+        </div>
+        <button onClick={removeDeal} className="rounded-lg border border-red-200 p-2 text-xs text-red-600">
+          Delete
+        </button>
+      </div>
+
+      {data.deal.is_demo && (
+        <p className="mt-3 rounded-lg bg-blue-50 p-3 text-xs text-blue-800">
+          Sample data — this demo deal is labelled as sample and needs no login.
+        </p>
+      )}
+
+      <div className="mt-4 rounded-xl bg-neutral-900 p-4 text-white">
+        <p className="text-xs uppercase tracking-wide text-neutral-400">RM protected on this deal</p>
+        <p className="text-3xl font-bold">{rm(rmProtected)}</p>
+        <p className="mt-1 text-xs text-neutral-400">
+          Counted from {data.outcomes.filter((o) => o.outcome !== "accepted").length} flag(s) you pushed back on or re-priced.
+        </p>
+      </div>
+
+      {data.coverage.gaps.length > 0 && (
+        <div className="mt-4 rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-900">
+          <p className="font-semibold">Coverage check</p>
+          <ul className="mt-1 list-disc pl-5 text-xs">
+            {data.coverage.gaps.map((g) => <li key={g}>{g}</li>)}
+          </ul>
+          <p className="mt-1 text-xs">Ask the client: is part of this deal on another app?</p>
+        </div>
+      )}
+
+      <div className="mt-6 flex gap-2">
+        {(["ledger", "check", "rates"] as const).map((t) => (
+          <button
+            key={t}
+            onClick={() => setTab(t)}
+            className={`flex-1 rounded-lg p-2 text-sm font-medium ${tab === t ? "bg-neutral-900 text-white" : "border"}`}
+          >
+            {t === "ledger" ? "Ledger" : t === "check" ? "Before you reply" : "Rate card"}
+          </button>
+        ))}
+      </div>
+
+      {tab === "ledger" && (
+        <section className="mt-4 space-y-3">
+          <p className="text-xs text-neutral-400">
+            Every term links to its source message. Terms whose quote was not found in the message are dropped.
+          </p>
+          {data.terms.map((t) => (
+            <div key={t.id} className="rounded-xl border p-4">
+              <div className="flex items-center justify-between">
+                <span className="text-xs uppercase tracking-wide text-neutral-400">{t.kind.replace("_", " ")}</span>
+                <span className={`rounded px-2 py-0.5 text-xs font-medium ${STATUS_STYLE[t.status]}`}>{t.status}</span>
+              </div>
+              <p className="mt-2 text-sm">{t.description}</p>
+              {t.amount != null && <p className="mt-1 font-semibold">{rm(Number(t.amount))}</p>}
+              {t.messages && (
+                <details className="mt-2">
+                  <summary className="cursor-pointer text-xs text-blue-600">Show source message</summary>
+                  <blockquote className="mt-2 rounded bg-neutral-50 p-3 text-xs text-neutral-600">
+                    “{t.quote}”
+                    <br />
+                    <span className="text-neutral-400">
+                      {t.messages.sender} · {new Date(t.messages.sent_at).toLocaleString()}
+                    </span>
+                  </blockquote>
+                </details>
+              )}
+            </div>
+          ))}
+          {data.terms.length === 0 && (
+            <p className="rounded-xl border border-dashed p-6 text-center text-sm text-neutral-400">
+              No terms extracted yet.
+            </p>
+          )}
+        </section>
+      )}
+
+      {tab === "check" && (
+        <section className="mt-4 space-y-4">
+          <label className="block">
+            <span className="text-sm font-medium">Paste the client&apos;s newest message</span>
+            <textarea
+              className="mt-1 h-28 w-full rounded-lg border p-3"
+              value={newMsg}
+              onChange={(e) => setNewMsg(e.target.value)}
+              placeholder={'"Can add one Douyin video? Thursday can?"'}
+            />
+          </label>
+          <button
+            onClick={runCheck}
+            disabled={checking || !newMsg}
+            className="w-full rounded-xl bg-neutral-900 p-4 font-semibold text-white disabled:opacity-40"
+          >
+            {checking ? "Checking…" : "Check before you reply"}
+          </button>
+
+          {check && (
+            <div className="space-y-3">
+              {!check.scopeChanged && (
+                <p className="rounded-xl border border-green-200 bg-green-50 p-4 text-sm text-green-800">
+                  No scope change — logged to the ledger, nothing flagged.
+                </p>
+              )}
+              {check.scopeChanged && (
+                <>
+                  {check.moneyAtRisk > 0 && (
+                    <div className="rounded-xl border-2 border-red-500 bg-red-50 p-4">
+                      <p className="text-2xl font-bold text-red-700">{check.moneyAtRiskLabel}</p>
+                      <ul className="mt-2 list-disc pl-5 text-sm text-red-800">
+                        {check.changes.map((c, i) => (
+                          <li key={i}>
+                            {c.description} {c.matchedItem ? `→ ${c.matchedItem} ${rm(c.amount)}` : "(not on your rate card yet)"}
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+                  {check.suggestedReply && (
+                    <div className="rounded-xl border p-4">
+                      <p className="text-xs uppercase text-neutral-400">Suggested reply (you always send it yourself)</p>
+                      <p className="mt-2 text-sm">{check.suggestedReply}</p>
+                      <button
+                        onClick={sendConfirmation}
+                        className="mt-3 w-full rounded-lg bg-neutral-900 p-3 text-sm font-semibold text-white"
+                      >
+                        Send as confirmation message
+                      </button>
+                    </div>
+                  )}
+                  <div className="rounded-xl border p-4">
+                    <p className="text-sm font-medium">What happened after this flag?</p>
+                    <div className="mt-2 grid grid-cols-3 gap-2">
+                      {(["pushed_back", "re_priced", "accepted"] as const).map((o) => (
+                        <button
+                          key={o}
+                          onClick={() => logOutcome(o)}
+                          className="rounded-lg border p-2 text-xs capitalize hover:bg-neutral-50"
+                        >
+                          {o.replace("_", " ")}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </>
+              )}
+              {check.droppedByQuoteCheck > 0 && (
+                <p className="text-xs text-neutral-400">
+                  {check.droppedByQuoteCheck} extracted term(s) dropped — their quoted words were not found in the message.
+                </p>
+              )}
+            </div>
+          )}
+        </section>
+      )}
+
+      {tab === "rates" && <RateCardEditor dealId={id} initial={data.rateCard} onSaved={load} />}
+    </main>
+  );
+}
+
+function RateCardEditor({
+  dealId,
+  initial,
+  onSaved,
+}: {
+  dealId: string;
+  initial: { id: string; item: string; amount: number }[];
+  onSaved: () => void;
+}) {
+  const [rows, setRows] = useState(
+    initial.length > 0 ? initial.map((r) => ({ item: r.item, amount: String(r.amount) })) : [{ item: "", amount: "" }]
+  );
+  const [saving, setSaving] = useState(false);
+
+  async function save() {
+    setSaving(true);
+    await fetch("/api/rate-card", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        dealId,
+        items: rows
+          .filter((r) => r.item && r.amount)
+          .map((r) => ({ item: r.item, amount: Number(r.amount) })),
+      }),
+    });
+    setSaving(false);
+    onSaved();
+  }
+
+  return (
+    <section className="mt-4 space-y-3">
+      <p className="text-xs text-neutral-400">
+        Set your rate card once — money-at-risk banners use these numbers.
+      </p>
+      {rows.map((r, i) => (
+        <div key={i} className="flex gap-2">
+          <input
+            className="flex-1 rounded-lg border p-3"
+            placeholder="e.g. Douyin video"
+            value={r.item}
+            onChange={(e) => setRows(rows.map((x, j) => (j === i ? { ...x, item: e.target.value } : x)))}
+          />
+          <input
+            className="w-28 rounded-lg border p-3"
+            placeholder="RM"
+            inputMode="numeric"
+            value={r.amount}
+            onChange={(e) => setRows(rows.map((x, j) => (j === i ? { ...x, amount: e.target.value } : x)))}
+          />
+        </div>
+      ))}
+      <button
+        onClick={() => setRows([...rows, { item: "", amount: "" }])}
+        className="w-full rounded-lg border border-dashed p-2 text-sm"
+      >
+        + Add item
+      </button>
+      <button
+        onClick={save}
+        disabled={saving}
+        className="w-full rounded-xl bg-neutral-900 p-4 font-semibold text-white disabled:opacity-40"
+      >
+        {saving ? "Saving…" : "Save rate card"}
+      </button>
+    </section>
+  );
+}

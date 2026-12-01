@@ -1,0 +1,79 @@
+import { NextRequest, NextResponse } from "next/server";
+import { redact } from "@/lib/redact";
+import { extractTerms, getIlmuConfig, draftReply, type LedgerMessage } from "@/lib/ilmu";
+import { computeMoneyAtRisk, formatRM, type RateCardEntry } from "@/lib/money";
+import { supabaseAdmin } from "@/lib/supabase";
+
+export const maxDuration = 120;
+
+type CheckBody = { dealId: string; newMessage: string };
+
+/**
+ * POST /api/before-you-reply
+ * The before-you-reply check: paste the client's newest message, get an
+ * instant verdict — what changes, what it costs (RM at risk in code), and
+ * a ready reply. No scope change -> logged, no flag.
+ */
+export async function POST(req: NextRequest) {
+  try {
+    const { dealId, newMessage } = (await req.json()) as CheckBody;
+    if (!dealId || !newMessage) {
+      return NextResponse.json({ error: "dealId and newMessage are required" }, { status: 400 });
+    }
+    const db = supabaseAdmin();
+    const { data: deal } = await db.from("deals").select().eq("id", dealId).single();
+    if (!deal) return NextResponse.json({ error: "deal not found" }, { status: 404 });
+
+    const { data: existing } = await db
+      .from("messages")
+      .select()
+      .eq("deal_id", dealId)
+      .order("sent_at");
+    const { data: card } = await db.from("rate_cards").select().eq("deal_id", dealId);
+    const rateCard: RateCardEntry[] = (card ?? []).map((c) => ({ item: c.item, amount: Number(c.amount) }));
+
+    const redacted = redact(newMessage).text;
+    const messages: LedgerMessage[] = [
+      ...(existing ?? []).map((m, i) => ({
+        index: i,
+        sender: m.sender as "creator" | "client",
+        body: m.body,
+      })),
+      { index: (existing ?? []).length, sender: "client" as const, body: redacted },
+    ].slice(-50); // stay within the per-call message limit
+
+    const cfg = getIlmuConfig();
+    const result = await extractTerms(cfg, messages);
+    const newTerms = result.terms.filter((t) => t.sourceMessageIndex >= (existing ?? []).length);
+
+    const requests = newTerms
+      .filter((t) => t.kind !== "fee" || t.status === "proposed")
+      .map((t) => ({ description: t.description }));
+    const risk = computeMoneyAtRisk(requests, rateCard);
+
+    const scopeChanged = newTerms.some((t) => t.kind !== "other" || t.status !== "unclear");
+    const verdict = {
+      scopeChanged,
+      newTerms: newTerms.map((t) => ({
+        kind: t.kind,
+        description: t.description,
+        status: t.status,
+        amount: t.amount ?? null,
+      })),
+      moneyAtRisk: risk.total,
+      moneyAtRiskLabel: risk.total > 0 ? `${formatRM(risk.total)} of unpaid work` : null,
+      changes: risk.changes,
+      droppedByQuoteCheck: result.droppedByQuoteCheck,
+    };
+
+    let reply: string | null = null;
+    if (scopeChanged) {
+      const context = JSON.stringify(verdict.changes);
+      reply = await draftReply(cfg, newMessage, context, "polite");
+    }
+
+    return NextResponse.json({ ...verdict, suggestedReply: reply });
+  } catch (e) {
+    return NextResponse.json({ error: (e as Error).message }, { status: 500 });
+  }
+}

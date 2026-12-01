@@ -1,0 +1,95 @@
+/**
+ * Chat import parsers. WhatsApp .txt export and pasted text both come through
+ * parseWhatsApp; screenshots go through the vision path in ilmu.ts.
+ * Export formats differ slightly between iOS/Android and WhatsApp Business,
+ * so the date-line regex accepts several separators.
+ */
+
+export type ParsedMessage = {
+  sender: "creator" | "client";
+  sentAt: Date;
+  body: string;
+};
+
+const DATE_LINE =
+  /^\[?(\d{1,4})[/.\-](\d{1,2})[/.\-](\d{1,4}),?\s+(\d{1,2}):(\d{2})(?::(\d{2}))?\s*([AP]M)?\]?\s*[-–]?\s*([^:]{1,60}?):\s*/;
+
+// The creator's own WhatsApp display name is passed in by the importer UI;
+// everything from her is "creator", everything else is "client".
+export function parseWhatsApp(
+  raw: string,
+  creatorName: string,
+  yearHint = new Date().getFullYear()
+): { messages: ParsedMessage[]; systemLines: string[] } {
+  const lines = raw.replace(/\r/g, "").split("\n");
+  const messages: ParsedMessage[] = [];
+  const systemLines: string[] = [];
+  let current: ParsedMessage | null = null;
+
+  for (const line of lines) {
+    const m = line.match(DATE_LINE);
+    if (!m) {
+      // continuation of a multi-line message
+      if (current) current.body += "\n" + line;
+      else if (line.trim()) systemLines.push(line);
+      continue;
+    }
+    const [, d1, d2, d3, hh, mm, ss, ampm, sender] = m;
+    let day = parseInt(d1, 10);
+    let month = parseInt(d2, 10);
+    let year = parseInt(d3, 10);
+    // DD/MM/YY vs MM/DD/YY vs YYYY/MM/DD — Malaysian exports are DD/MM/YY
+    // but iOS exports MM/DD/YY; decide by which field can be a month
+    if (month > 12) {
+      // d2 was really the day (iOS exports MM/DD/YY)
+      const tmp = day; day = month; month = tmp;
+    }
+    if (year < 100) year += 2000;
+    if (year > 2100) {
+      year = parseInt(d1, 10);
+      day = parseInt(d2, 10);
+      month = parseInt(d3, 10);
+    } else if (d3.length <= 2) {
+      // ambiguous two-digit year order: d3 is the year, d1/d2 day-month (DD/MM for MY)
+      year = yearHint >= 2000 && parseInt(d3, 10) > 20 ? parseInt(d3, 10) + 2000 : yearHint;
+    }
+    let hour = parseInt(hh, 10);
+    if (ampm === "PM" && hour < 12) hour += 12;
+    if (ampm === "AM" && hour === 12) hour = 0;
+    const sentAt = new Date(year, month - 1, day, hour, parseInt(mm, 10), ss ? parseInt(ss, 10) : 0);
+
+    const isCreator = sender.trim().toLowerCase() === creatorName.trim().toLowerCase();
+    current = { sender: isCreator ? "creator" : "client", sentAt, body: line.slice(m[0].length) };
+    messages.push(current);
+  }
+  return { messages, systemLines };
+}
+
+/**
+ * Coverage check input: group messages by app and date so the deal page can
+ * ask "which apps and dates are loaded, what is missing?"
+ * Brands move between apps mid-deal — gaps in the timeline get flagged.
+ */
+export type CoverageGroup = { app: string; dates: string[]; count: number };
+
+export function coverageSummary(
+  messages: { sentAt: Date }[],
+  app: string
+): CoverageGroup {
+  const dates = [...new Set(messages.map((m) => m.sentAt.toISOString().slice(0, 10)))].sort();
+  return { app, dates, count: messages.length };
+}
+
+/** Find month-scale holes in a deal's timeline (no messages for > 14 days inside an active deal). */
+export function coverageGaps(dates: string[]): string[] {
+  const gaps: string[] = [];
+  for (let i = 1; i < dates.length; i++) {
+    const prev = new Date(dates[i - 1]);
+    const curr = new Date(dates[i]);
+    const days = (curr.getTime() - prev.getTime()) / 86400000;
+    if (days > 14) {
+      gaps.push(`${dates[i - 1]} → ${dates[i]} (${Math.round(days)} days with no messages)`);
+    }
+  }
+  return gaps;
+}
