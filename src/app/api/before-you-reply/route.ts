@@ -47,11 +47,17 @@ export async function POST(req: NextRequest) {
     const newTerms = result.terms.filter((t) => t.sourceMessageIndex >= (existing ?? []).length);
 
     const requests = newTerms
-      .filter((t) => t.kind !== "fee" || t.status === "proposed")
       .map((t) => ({ description: t.description }));
-    const risk = computeMoneyAtRisk(requests, rateCard);
 
-    const scopeChanged = newTerms.some((t) => t.kind !== "other" || t.status !== "unclear");
+    // A new client ask is always worth flagging: any new term from the client
+    // (even an unclear "other") is a potential scope change the creator must
+    // see before replying. Silence would be the worst failure mode here.
+    const scopeChanged = newTerms.length > 0;
+    // RM at risk is computed from proposed (unagreed) asks only
+    const risk = computeMoneyAtRisk(
+      newTerms.filter((t) => t.status !== "agreed" && t.status !== "rejected").map((t) => ({ description: t.description })),
+      rateCard
+    );
     const verdict = {
       scopeChanged,
       newTerms: newTerms.map((t) => ({
