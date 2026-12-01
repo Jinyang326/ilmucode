@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { randomUUID } from "crypto";
-import { parseWhatsApp } from "@/lib/chatImport";
+import { parseWhatsApp, parsePlainText } from "@/lib/chatImport";
 import { redactMessages } from "@/lib/redact";
 import { extractTerms, getIlmuConfig, IlmuError, type LedgerMessage } from "@/lib/ilmu";
 import { currentUserId, supabaseAdmin } from "@/lib/supabase";
@@ -37,7 +37,12 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "clientName, appSource and chatText are required" }, { status: 400 });
     }
 
-    const { messages } = parseWhatsApp(body.chatText, body.creatorName ?? "Me");
+    let parsed = parseWhatsApp(body.chatText, body.creatorName ?? "Me");
+    // no WhatsApp date lines at all: treat the text as plain lines from any app
+    if (parsed.messages.length === 0) {
+      parsed = { messages: parsePlainText(body.chatText, body.creatorName ?? "Me"), systemLines: [] };
+    }
+    const { messages } = parsed;
     if (messages.length === 0) {
       return NextResponse.json({ error: "no messages parsed — check the export format" }, { status: 400 });
     }

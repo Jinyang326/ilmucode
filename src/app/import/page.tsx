@@ -9,8 +9,27 @@ export default function ImportPage() {
   const [appSource, setAppSource] = useState<"whatsapp" | "paste" | "xiaohongshu" | "instagram">("whatsapp");
   const [creatorName, setCreatorName] = useState("");
   const [chatText, setChatText] = useState("");
+  const [fileName, setFileName] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  async function onFile(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (file.size > 4_500_000) {
+      setError("File too large — Vercel rejects uploads over 4.5 MB. Split the export.");
+      return;
+    }
+    setError(null);
+    setFileName(file.name);
+    const text = await file.text();
+    setChatText(text);
+    if (!clientName) {
+      // a WhatsApp export is named "WhatsApp Chat with <contact>" — prefill the client name
+      const m = file.name.match(/WhatsApp Chat with (.+?)(?:\.|$)/i);
+      if (m) setClientName(m[1]);
+    }
+  }
 
   async function submit() {
     setBusy(true);
@@ -78,17 +97,28 @@ export default function ImportPage() {
         </label>
 
         <label className="block">
-          <span className="text-sm font-medium">Chat text</span>
+          <span className="text-sm font-medium">Upload the export file (.txt)</span>
+          <input
+            type="file"
+            accept=".txt,text/plain"
+            onChange={onFile}
+            className="mt-1 w-full rounded-lg border border-dashed p-3 text-sm file:mr-3 file:rounded-md file:border-0 file:bg-neutral-900 file:px-3 file:py-1.5 file:text-white"
+          />
+          {fileName && <span className="mt-1 block text-xs text-green-700">Loaded {fileName}</span>}
+        </label>
+
+        <label className="block">
+          <span className="text-sm font-medium">Or paste the chat text</span>
           <textarea
-            className="mt-1 h-48 w-full rounded-lg border p-3 font-mono text-xs"
+            className="mt-1 h-40 w-full rounded-lg border p-3 font-mono text-xs"
             value={chatText}
-            onChange={(e) => setChatText(e.target.value)}
+            onChange={(e) => { setChatText(e.target.value); setFileName(null); }}
             placeholder={'12/28/25, 9:14 PM - Brand Manager: can you also do a Douyin video?'}
           />
           <span className="mt-1 block text-xs text-neutral-400">
             {appSource === "xiaohongshu"
               ? "Screenshot upload: paste the OCR text here for now; image import comes next."
-              : "WhatsApp: Settings → Chats → Chat history → Export chat → Without media."}
+              : "WhatsApp: Settings → Chats → Chat history → Export chat → Without media. Plain text without date lines also works — each line becomes one message."}
           </span>
         </label>
 

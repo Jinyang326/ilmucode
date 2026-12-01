@@ -212,26 +212,7 @@ export default function DealPage() {
             Every term links to its source message. Terms whose quote was not found in the message are dropped.
           </p>
           {data.terms.map((t) => (
-            <div key={t.id} className="rounded-xl border p-4">
-              <div className="flex items-center justify-between">
-                <span className="text-xs uppercase tracking-wide text-neutral-400">{t.kind.replace("_", " ")}</span>
-                <span className={`rounded px-2 py-0.5 text-xs font-medium ${STATUS_STYLE[t.status]}`}>{t.status}</span>
-              </div>
-              <p className="mt-2 text-sm">{t.description}</p>
-              {t.amount != null && <p className="mt-1 font-semibold">{rm(Number(t.amount))}</p>}
-              {t.messages && (
-                <details className="mt-2">
-                  <summary className="cursor-pointer text-xs text-blue-600">Show source message</summary>
-                  <blockquote className="mt-2 rounded bg-neutral-50 p-3 text-xs text-neutral-600">
-                    “{t.quote}”
-                    <br />
-                    <span className="text-neutral-400">
-                      {t.messages.sender} · {new Date(t.messages.sent_at).toLocaleString()}
-                    </span>
-                  </blockquote>
-                </details>
-              )}
-            </div>
+            <TermCard key={t.id} term={t} dealId={id} onSaved={load} demo={data.deal.is_demo} />
           ))}
           {data.terms.length === 0 && (
             <p className="rounded-xl border border-dashed p-6 text-center text-sm text-neutral-400">
@@ -401,5 +382,108 @@ function RateCardEditor({
         {saving ? "Saving…" : "Save rate card"}
       </button>
     </section>
+  );
+}
+
+const KINDS = ["deliverable", "fee", "deadline", "revisions", "usage_rights", "payment_date", "other"] as const;
+const STATUSES = ["proposed", "agreed", "rejected", "unclear"] as const;
+
+/** One ledger term with an edit form. Demo deals stay read-only. */
+function TermCard({ term, dealId, onSaved, demo }: { term: Term; dealId: string; onSaved: () => void; demo: boolean }) {
+  const [editing, setEditing] = useState(false);
+  const [kind, setKind] = useState(term.kind);
+  const [description, setDescription] = useState(term.description);
+  const [status, setStatus] = useState(term.status);
+  const [amount, setAmount] = useState(term.amount != null ? String(term.amount) : "");
+  const [saving, setSaving] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+
+  async function save() {
+    setSaving(true);
+    setErr(null);
+    const patch: Record<string, unknown> = { kind, status, description };
+    patch.amount = amount === "" ? null : Number(amount);
+    try {
+      const res = await fetch(`/api/deals/${dealId}/terms/${term.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(patch),
+      });
+      const d = await res.json();
+      if (!res.ok) throw new Error(d.error);
+      setEditing(false);
+      onSaved();
+    } catch (e) {
+      setErr((e as Error).message);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <div className="rounded-xl border p-4">
+      <div className="flex items-center justify-between">
+        <span className="text-xs uppercase tracking-wide text-neutral-400">{term.kind.replace("_", " ")}</span>
+        <span className="flex items-center gap-2">
+          <span className={`rounded px-2 py-0.5 text-xs font-medium ${STATUS_STYLE[term.status]}`}>{term.status}</span>
+          {!demo && !editing && (
+            <button onClick={() => setEditing(true)} className="text-xs text-blue-600 underline">Edit</button>
+          )}
+        </span>
+      </div>
+      {!editing ? (
+        <>
+          <p className="mt-2 text-sm">{term.description}</p>
+          {term.amount != null && <p className="mt-1 font-semibold">{rm(Number(term.amount))}</p>}
+          {term.messages && (
+            <details className="mt-2">
+              <summary className="cursor-pointer text-xs text-blue-600">Show source message</summary>
+              <blockquote className="mt-2 rounded bg-neutral-50 p-3 text-xs text-neutral-600">
+                “{term.quote}”
+                <br />
+                <span className="text-neutral-400">
+                  {term.messages.sender} · {new Date(term.messages.sent_at).toLocaleString()}
+                </span>
+              </blockquote>
+            </details>
+          )}
+        </>
+      ) : (
+        <div className="mt-3 space-y-2">
+          <select value={kind} onChange={(e) => setKind(e.target.value)} className="w-full rounded-lg border p-2 text-sm">
+            {KINDS.map((k) => <option key={k} value={k}>{k.replace("_", " ")}</option>)}
+          </select>
+          <input
+            value={description}
+            onChange={(e) => setDescription(e.target.value)}
+            className="w-full rounded-lg border p-2 text-sm"
+            placeholder="what was agreed"
+          />
+          <div className="flex gap-2">
+            <select value={status} onChange={(e) => setStatus(e.target.value as Term["status"])} className="flex-1 rounded-lg border p-2 text-sm">
+              {STATUSES.map((s) => <option key={s} value={s}>{s}</option>)}
+            </select>
+            <input
+              value={amount}
+              onChange={(e) => setAmount(e.target.value)}
+              inputMode="decimal"
+              className="w-32 rounded-lg border p-2 text-sm"
+              placeholder="RM (blank = none)"
+            />
+          </div>
+          {err && <p className="text-xs text-red-600">{err}</p>}
+          <div className="flex gap-2">
+            <button
+              onClick={save}
+              disabled={saving || !description}
+              className="flex-1 rounded-lg bg-neutral-900 p-2 text-sm font-medium text-white disabled:opacity-40"
+            >
+              {saving ? "Saving…" : "Save"}
+            </button>
+            <button onClick={() => setEditing(false)} className="rounded-lg border p-2 text-sm">Cancel</button>
+          </div>
+        </div>
+      )}
+    </div>
   );
 }

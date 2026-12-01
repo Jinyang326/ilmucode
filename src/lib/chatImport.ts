@@ -66,6 +66,43 @@ export function parseWhatsApp(
 }
 
 /**
+ * Plain-text fallback for chats without WhatsApp date lines (any other app,
+ * or a client who pasted fragments). Each non-empty line becomes one message.
+ * Lines starting with the creator's name (or a leading "Me:") are hers; the
+ * rest are the client's. Timestamps are synthetic — order is preserved, the
+ * clock just advances one minute per line so the timeline stays sorted.
+ */
+export function parsePlainText(
+  raw: string,
+  creatorName: string
+): ParsedMessage[] {
+  const lines = raw.replace(/\r/g, "").split("\n").filter((l) => l.trim());
+  const creator = creatorName.trim().toLowerCase();
+  const base = Date.now() - lines.length * 60_000;
+  let prevSender: "creator" | "client" | null = null;
+  return lines.map((line, i) => {
+    // "Me: hello" or "Sara Tan: hello" at line start marks the sender;
+    // otherwise a line continues the previous sender's message.
+    const m = line.match(/^(?:me|[^:]{1,40}?):\s*(.*)$/i);
+    let sender: "creator" | "client";
+    let body = line;
+    if (m && !/^\d{1,2}[:/]/.test(line)) {
+      body = m[1];
+      const named = line.slice(0, line.length - (m[1]?.length ?? 0) - 1).replace(/:\s*$/, "").trim().toLowerCase();
+      sender = named === creator || named === "me" ? "creator" : "client";
+      prevSender = sender;
+    } else {
+      sender = prevSender ?? "client";
+    }
+    return {
+      sender,
+      sentAt: new Date(base + i * 60_000),
+      body,
+    };
+  });
+}
+
+/**
  * Coverage check input: group messages by app and date so the deal page can
  * ask "which apps and dates are loaded, what is missing?"
  * Brands move between apps mid-deal — gaps in the timeline get flagged.
