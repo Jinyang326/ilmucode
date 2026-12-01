@@ -6,7 +6,7 @@ BriefCheck turns a messy client chat into a live record of what was actually agr
 
 ## Core features (all 9 run by 7 Dec)
 
-1. **Chat import** — WhatsApp .txt export, pasted text, Xiaohongshu screenshots (Instagram DM sync per plan).
+1. **Chat import** — works today: a pasted WhatsApp chat export (the text must keep WhatsApp's date lines). Planned: .txt upload, plain pasted text from any app, Xiaohongshu screenshots, Instagram DM sync. Routes, limits and owners: [docs/integrations.md](docs/integrations.md).
 2. **Deal ledger** — every term tagged Proposed / Agreed / Rejected / Unclear, linked to its source message. A term whose quote is not found in its message is dropped (quote check).
 3. **Money at risk** — creator's rate card; "Saying yes = RM650 of unpaid work".
 4. **Before-you-reply check** — paste the client's newest message for an instant verdict.
@@ -15,6 +15,17 @@ BriefCheck turns a messy client chat into a live record of what was actually agr
 7. **Coverage check** — which apps and dates are loaded per deal; timeline gaps flagged.
 8. **Demo deal** — labelled sample data, opens without login.
 9. **Outcome log** — pushed back / re-priced / accepted; "RM protected" is counted from these taps.
+
+## Channels (main, 1 Dec)
+
+| App | How chats get in | Works today |
+|---|---|---|
+| WhatsApp | Export chat, then paste the text or upload the .txt | Paste: yes. Upload: not yet |
+| Instagram DMs | Official API sync of her own professional account | Not yet |
+| Xiaohongshu | Screenshots, read by ILMU | Not yet |
+| Any other app | Paste plain text | Not yet (today the text needs WhatsApp date lines) |
+
+BriefCheck only reads chats the creator gives it and only drafts replies; she always sends. Routes, limits and sources: [docs/integrations.md](docs/integrations.md).
 
 ## Design guarantees
 
