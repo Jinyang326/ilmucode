@@ -58,11 +58,20 @@ export default function DealPage() {
   const [check, setCheck] = useState<CheckResult | null>(null);
   const [tab, setTab] = useState<"ledger" | "check" | "rates">("ledger");
 
+  const [loadError, setLoadError] = useState<string | null>(null);
+
   const load = useCallback(() => {
     fetch(`/api/deals/${id}`)
-      .then((r) => r.json())
-      .then(setData)
-      .catch(() => {});
+      .then(async (r) => {
+        const d = await r.json();
+        if (!r.ok) {
+          // someone else's deal, or a deal that no longer exists
+          setLoadError(r.status === 404 ? "This deal was not found, or it belongs to another account." : d.error);
+          return;
+        }
+        setData(d);
+      })
+      .catch(() => setLoadError("Could not load this deal."));
   }, [id]);
 
   useEffect(load, [load]);
@@ -86,9 +95,17 @@ export default function DealPage() {
     }
   }
 
+  /** Show the server's message (e.g. "the demo deal is read-only") instead of failing silently. */
+  async function reportError(res: Response): Promise<boolean> {
+    if (res.ok) return false;
+    const d = await res.json().catch(() => ({}));
+    alert(d.error ?? `Request failed (${res.status})`);
+    return true;
+  }
+
   async function logOutcome(outcome: "pushed_back" | "re_priced" | "accepted") {
     if (!check) return;
-    await fetch("/api/outcome", {
+    const res = await fetch("/api/outcome", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -98,6 +115,7 @@ export default function DealPage() {
         outcome,
       }),
     });
+    if (await reportError(res)) return;
     setCheck(null);
     setNewMsg("");
     load();
@@ -106,11 +124,12 @@ export default function DealPage() {
   async function sendConfirmation() {
     if (!check?.suggestedReply) return;
     const recap = check.suggestedReply;
-    await fetch("/api/confirm", {
+    const res = await fetch("/api/confirm", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ dealId: id, recap }),
     });
+    if (await reportError(res)) return;
     setCheck(null);
     setNewMsg("");
     load();
@@ -118,10 +137,18 @@ export default function DealPage() {
 
   async function removeDeal() {
     if (!confirm("Delete this deal and its chat? This cannot be undone.")) return;
-    await fetch(`/api/deals/${id}/delete`, { method: "DELETE" });
+    const res = await fetch(`/api/deals/${id}/delete`, { method: "DELETE" });
+    if (await reportError(res)) return;
     router.push("/");
   }
 
+  if (loadError)
+    return (
+      <main className="mx-auto max-w-md p-6 text-sm text-neutral-500">
+        <Link href="/" className="text-neutral-400">← All deals</Link>
+        <p className="mt-4">{loadError}</p>
+      </main>
+    );
   if (!data) return <main className="mx-auto max-w-md p-6 text-neutral-400">Loading deal…</main>;
 
   const rmProtected = data.outcomes
@@ -136,9 +163,11 @@ export default function DealPage() {
           <h1 className="text-2xl font-bold">{data.deal.client_name}</h1>
           <p className="text-sm text-neutral-500 capitalize">{data.deal.app_source} · {data.messages.length} messages</p>
         </div>
-        <button onClick={removeDeal} className="rounded-lg border border-red-200 p-2 text-xs text-red-600">
-          Delete
-        </button>
+        {!data.deal.is_demo && (
+          <button onClick={removeDeal} className="rounded-lg border border-red-200 p-2 text-xs text-red-600">
+            Delete
+          </button>
+        )}
       </div>
 
       {data.deal.is_demo && (
@@ -311,7 +340,7 @@ function RateCardEditor({
 
   async function save() {
     setSaving(true);
-    await fetch("/api/rate-card", {
+    const res = await fetch("/api/rate-card", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -322,6 +351,12 @@ function RateCardEditor({
       }),
     });
     setSaving(false);
+    if (!res.ok) {
+      // e.g. the demo deal is read-only
+      const d = await res.json().catch(() => ({}));
+      alert(d.error ?? `Could not save (${res.status})`);
+      return;
+    }
     onSaved();
   }
 

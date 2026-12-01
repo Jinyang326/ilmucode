@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { computeRmProtected } from "@/lib/money";
-import { supabaseAdmin } from "@/lib/supabase";
+import { loadDeal } from "@/lib/dealAccess";
 
 type OutcomeBody = {
   dealId: string;
@@ -20,7 +20,10 @@ export async function POST(req: NextRequest) {
     if (!body.dealId || !body.outcome || typeof body.amountAtRisk !== "number") {
       return NextResponse.json({ error: "dealId, amountAtRisk and outcome are required" }, { status: 400 });
     }
-    const db = supabaseAdmin();
+    // owner only; the demo deal is read-only
+    const access = await loadDeal(body.dealId, "write");
+    if (!access.ok) return access.response;
+    const { db } = access;
     const { error } = await db.from("outcome_log").insert({
       deal_id: body.dealId,
       flag_kind: body.flagKind ?? "scope change",

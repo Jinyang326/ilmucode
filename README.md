@@ -38,7 +38,10 @@ npm test                           # unit tests (redaction, quote check, RM math
 npm run dev
 node scripts/seed-demo.mjs         # seed the labelled demo deal
 supabase/schema.sql                # run in the Supabase SQL editor
+supabase/migrations/0002_owner_only_writes.sql   # then run this once
 ```
+
+Login: email and password through Supabase Auth. Supabase's built-in email reaches project team members only, so turn off email confirmation in Supabase Auth before pilot users sign up. Each creator sees only their own deals; the demo deal is read-only and opens without login.
 
 ## Deploy
 

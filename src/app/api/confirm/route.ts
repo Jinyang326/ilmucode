@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { supabaseAdmin } from "@/lib/supabase";
+import { loadDeal } from "@/lib/dealAccess";
 
 type ConfirmBody = { dealId: string; recap: string };
 
@@ -14,9 +14,10 @@ export async function POST(req: NextRequest) {
     if (!dealId || !recap) {
       return NextResponse.json({ error: "dealId and recap are required" }, { status: 400 });
     }
-    const db = supabaseAdmin();
-    const { data: deal } = await db.from("deals").select().eq("id", dealId).single();
-    if (!deal) return NextResponse.json({ error: "deal not found" }, { status: 404 });
+    // owner only; the demo deal is read-only
+    const access = await loadDeal(dealId, "write");
+    if (!access.ok) return access.response;
+    const { db } = access;
 
     const sentAt = new Date();
     const { data: msg, error } = await db

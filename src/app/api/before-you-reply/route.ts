@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { redact } from "@/lib/redact";
 import { extractTerms, getIlmuConfig, draftReply, type LedgerMessage } from "@/lib/ilmu";
 import { computeMoneyAtRisk, formatRM, type RateCardEntry } from "@/lib/money";
-import { supabaseAdmin } from "@/lib/supabase";
+import { loadDeal } from "@/lib/dealAccess";
 
 export const maxDuration = 120;
 
@@ -20,9 +20,10 @@ export async function POST(req: NextRequest) {
     if (!dealId || !newMessage) {
       return NextResponse.json({ error: "dealId and newMessage are required" }, { status: 400 });
     }
-    const db = supabaseAdmin();
-    const { data: deal } = await db.from("deals").select().eq("id", dealId).single();
-    if (!deal) return NextResponse.json({ error: "deal not found" }, { status: 404 });
+    // read access: the owner, or anyone trying the demo deal (this route saves nothing)
+    const access = await loadDeal(dealId, "read");
+    if (!access.ok) return access.response;
+    const { db } = access;
 
     const { data: existing } = await db
       .from("messages")

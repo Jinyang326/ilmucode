@@ -1,15 +1,16 @@
 import { NextRequest, NextResponse } from "next/server";
-import { supabaseAdmin } from "@/lib/supabase";
+import { loadDeal } from "@/lib/dealAccess";
 
-/** DELETE /api/deals/:id — delete anytime: removes the deal and its chat. */
+/** DELETE /api/deals/:id — delete anytime: removes the deal and its chat. Owner only; the demo deal cannot be deleted. */
 export async function DELETE(
   _req: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
     const { id } = await params;
-    const db = supabaseAdmin();
-    const { error } = await db.from("deals").delete().eq("id", id);
+    const access = await loadDeal(id, "write");
+    if (!access.ok) return access.response;
+    const { error } = await access.db.from("deals").delete().eq("id", id);
     if (error) throw new Error(error.message);
     return NextResponse.json({ ok: true });
   } catch (e) {
