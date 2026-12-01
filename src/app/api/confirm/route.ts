@@ -6,7 +6,7 @@ type ConfirmBody = { dealId: string; recap: string };
 /**
  * POST /api/confirm
  * Stores the confirmation message the creator sends (the written record that
- * locks terms) and marks the confirmed terms as Agreed.
+ * locks terms). It does not change term statuses.
  */
 export async function POST(req: NextRequest) {
   try {
@@ -28,7 +28,7 @@ export async function POST(req: NextRequest) {
     if (error) throw new Error(error.message);
 
     // The confirmation message is the written record. It does NOT change term
-    // statuses by itself — only the creator's outcome taps do.
+    // statuses; no route does yet (term editing is planned).
     return NextResponse.json({ ok: true, messageId: msg.id });
   } catch (e) {
     return NextResponse.json({ error: (e as Error).message }, { status: 500 });
