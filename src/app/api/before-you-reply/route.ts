@@ -3,6 +3,7 @@ import { redact } from "@/lib/redact";
 import { extractTerms, getIlmuConfig, draftReply, type LedgerMessage } from "@/lib/ilmu";
 import { computeMoneyAtRisk, formatRM, type RateCardEntry } from "@/lib/money";
 import { loadDeal } from "@/lib/dealAccess";
+import { compareToLedger, rmRequests, scopeChanged, CONTEXT_MESSAGES, type LedgerTerm, type Flag } from "@/lib/compare";
 
 export const maxDuration = 120;
 
@@ -11,8 +12,9 @@ type CheckBody = { dealId: string; newMessage: string };
 /**
  * POST /api/before-you-reply
  * The before-you-reply check: paste the client's newest message, get an
- * instant verdict — what changes, what it costs (RM at risk in code), and
- * a ready reply. No scope change -> logged, no flag.
+ * instant verdict — what changes versus the saved ledger, what it costs
+ * (RM at risk in code), and a ready reply. One model call: the last few
+ * messages for context plus the new message. No scope change -> no draft.
  */
 export async function POST(req: NextRequest) {
   try {
@@ -25,42 +27,44 @@ export async function POST(req: NextRequest) {
     if (!access.ok) return access.response;
     const { db } = access;
 
-    const { data: existing } = await db
-      .from("messages")
-      .select()
-      .eq("deal_id", dealId)
-      .order("sent_at");
-    const { data: card } = await db.from("rate_cards").select().eq("deal_id", dealId);
-    const rateCard: RateCardEntry[] = (card ?? []).map((c) => ({ item: c.item, amount: Number(c.amount) }));
+    const [recent, savedTerms, card] = await Promise.all([
+      // newest messages first, only as many as the context window needs
+      db.from("messages").select().eq("deal_id", dealId).order("sent_at", { ascending: false }).limit(CONTEXT_MESSAGES),
+      db.from("terms").select("id, kind, description, status, amount").eq("deal_id", dealId),
+      db.from("rate_cards").select().eq("deal_id", dealId),
+    ]);
+    const rateCard: RateCardEntry[] = (card.data ?? []).map((c) => ({ item: c.item, amount: Number(c.amount) }));
+    const ledger: LedgerTerm[] = (savedTerms.data ?? []).map((t) => ({
+      id: t.id,
+      kind: t.kind,
+      description: t.description,
+      status: t.status,
+      amount: t.amount == null ? null : Number(t.amount),
+    }));
 
     const redacted = redact(newMessage).text;
+    // put the context messages back in time order, then the new message last
+    const contextRows = (recent.data ?? []).slice().reverse();
     const messages: LedgerMessage[] = [
-      ...(existing ?? []).map((m, i) => ({
+      ...contextRows.map((m, i) => ({
         index: i,
         sender: m.sender as "creator" | "client",
         body: m.body,
       })),
-      { index: (existing ?? []).length, sender: "client" as const, body: redacted },
-    ].slice(-50); // stay within the per-call message limit
+      { index: contextRows.length, sender: "client" as const, body: redacted },
+    ];
+    const newIndex = contextRows.length;
 
     const cfg = getIlmuConfig();
     const result = await extractTerms(cfg, messages);
-    const newTerms = result.terms.filter((t) => t.sourceMessageIndex >= (existing ?? []).length);
+    const flags = compareToLedger(result.terms, newIndex, ledger);
+    const changed = scopeChanged(flags);
 
-    const requests = newTerms
-      .map((t) => ({ description: t.description }));
-
-    // A new client ask is always worth flagging: any new term from the client
-    // (even an unclear "other") is a potential scope change the creator must
-    // see before replying. Silence would be the worst failure mode here.
-    const scopeChanged = newTerms.length > 0;
+    const newTerms = result.terms.filter((t) => t.sourceMessageIndex === newIndex);
     // RM at risk is computed from proposed (unagreed) asks only
-    const risk = computeMoneyAtRisk(
-      newTerms.filter((t) => t.status !== "agreed" && t.status !== "rejected").map((t) => ({ description: t.description })),
-      rateCard
-    );
+    const risk = computeMoneyAtRisk(rmRequests(flags), rateCard);
     const verdict = {
-      scopeChanged,
+      scopeChanged: changed,
       newTerms: newTerms.map((t) => ({
         kind: t.kind,
         description: t.description,
@@ -71,13 +75,13 @@ export async function POST(req: NextRequest) {
       moneyAtRiskLabel: risk.total > 0 ? `${formatRM(risk.total)} of unpaid work` : null,
       changes: risk.changes,
       droppedByQuoteCheck: result.droppedByQuoteCheck,
+      flags,
     };
 
     let reply: string | null = null;
-    if (scopeChanged) {
-      const context = JSON.stringify(verdict.changes);
-      // the model only ever sees the masked text
-      reply = await draftReply(cfg, redacted, context, "polite");
+    if (changed) {
+      // the flags say what changed versus the ledger; the model only ever sees the masked text
+      reply = await draftReply(cfg, redacted, JSON.stringify(flags satisfies Flag[]), "polite");
     }
 
     return NextResponse.json({ ...verdict, suggestedReply: reply });
