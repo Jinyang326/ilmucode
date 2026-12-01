@@ -60,6 +60,10 @@ create table if not exists outcome_log (
   created_at timestamptz not null default now()
 );
 
+-- Explicit grants (some new Supabase projects do not grant table privileges
+-- to the service role by default; without this the API gets 42501).
+grant all on public.deals, public.messages, public.terms, public.rate_cards, public.outcome_log to service_role, anon, authenticated;
+
 -- Row-level security: a deal is visible to its owner; demo deals (owner null)
 -- are readable by anyone through the anon key.
 alter table deals enable row level security;

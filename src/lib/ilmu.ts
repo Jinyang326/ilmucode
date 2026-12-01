@@ -55,6 +55,7 @@ The chat may mix English, Chinese and Malay (Manglish/rojak). Judge intent in co
 Each message starts with its number in square brackets. Put that number in "sourceMessageIndex".
 For every term you find, you MUST copy the exact words it came from into "quote".
 The quote must be words that literally appear in the cited message. If you are unsure, set status to "unclear".
+IMPORTANT: a casual client ask like "can add one Douyin video? Thursday can?" or "one more thing..." IS a term — extract it as kind "deliverable", status "proposed", even though it is phrased as a question. Only reply with {"terms":[]} when the message is pure small talk (greetings, thanks, scheduling a call) with no request about work, price, timing or deliverables.
 Do not invent terms. Do not merge separate asks into one term. Reply with JSON only, no code fences, matching:
 {"terms":[{"kind":"deliverable|fee|deadline|revisions|usage_rights|payment_date|other","description":"...","quote":"...","status":"proposed|agreed|rejected|unclear","amount":number|null,"sourceMessageIndex":0}]}`;
 
