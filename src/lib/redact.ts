@@ -42,20 +42,36 @@ const FORM_RULES = FORM_FIELDS.map((f) => ({ pattern: formPattern(f.labels), pla
 
 function maskFormLines(text: string): { text: string; maskedCount: number } {
   let maskedCount = 0;
-  const lines = text.split("\n").map((line) => {
+  const lines = text.split("\n");
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
     for (const rule of FORM_RULES) {
       const m = line.match(rule.pattern);
       if (!m) continue;
       const value = m[6].trim();
-      // nothing after the colon, or already a placeholder: leave the line alone
-      if (!value || /^\[[^\]]*\]$/.test(value)) return line;
+      // already a placeholder: leave the line alone
+      if (/^\[[^\]]*\]$/.test(value)) {
+        lines[i] = line;
+        break;
+      }
+      if (value) {
+        maskedCount += 1;
+        // ASCII colon keeps a space before the placeholder, full-width does not
+        const space = m[5] === ":" ? " " : "";
+        lines[i] = m[1] + (m[2] ?? "") + m[3] + (m[4] ?? "") + m[5] + space + rule.placeholder;
+        break;
+      }
+      // nothing after the colon: the value is on the next line — mask that
+      // line, unless it is empty, a form-label line itself, or a placeholder
+      const next = lines[i + 1];
+      if (next === undefined) break;
+      const nextTrim = next.trim();
+      if (!nextTrim || /^\[[^\]]*\]$/.test(nextTrim) || FORM_RULES.some((r) => r.pattern.test(next))) break;
       maskedCount += 1;
-      // ASCII colon keeps a space before the placeholder, full-width does not
-      const space = m[5] === ":" ? " " : "";
-      return m[1] + (m[2] ?? "") + m[3] + (m[4] ?? "") + m[5] + space + rule.placeholder;
+      lines[i + 1] = rule.placeholder;
+      break;
     }
-    return line;
-  });
+  }
   return { text: lines.join("\n"), maskedCount };
 }
 
@@ -79,8 +95,19 @@ const PHONE: Rule = {
 };
 
 // 6) bank: digit groups joined by single spaces/dashes (or one solid run);
-// the digit-count check runs in the replace callback. RM prices are excluded.
+// the checks run in the replace callback. RM prices are excluded, and a
+// grouped candidate must look like an account number, not a date: first group
+// 3+ digits, and at most one group shorter than 3 (dates split 25-11-2026 fail).
 const BANK_CANDIDATE = /(?<!\brm\s?)(?<!\d)(?<!\d[- ])(?:(?:\d+[- ])+\d+|\d{10,16})(?!\d)/gi;
+
+const isBankCandidate = (match: string): boolean => {
+  const groups = match.split(/[- ]+/);
+  const digits = match.replace(/\D/g, "");
+  if (digits.length < 10 || digits.length > 16) return false;
+  if (groups.length === 1) return true;
+  if (!/^\d{3,}$/.test(groups[0])) return false;
+  return groups.filter((g) => g.length < 3).length <= 1;
+};
 
 const VALUE_RULES: Rule[] = [LINK, IC, EMAIL, PHONE];
 
@@ -95,8 +122,7 @@ export function redact(input: string): RedactionResult {
     });
   }
   text = text.replace(BANK_CANDIDATE, (match) => {
-    const digits = match.replace(/\D/g, "");
-    if (digits.length < 10 || digits.length > 16) return match;
+    if (!isBankCandidate(match)) return match;
     maskedCount += 1;
     return "[BANK]";
   });
@@ -114,7 +140,12 @@ export function redactNames(text: string, names: string[]): RedactionResult {
   let out = text;
   let maskedCount = 0;
   for (const name of usable) {
-    const parts = out.split(name);
+    // a name with Latin letters only matches as a whole word, so "Tan" does
+    // not eat "Tanjung"; scripts without spaces (Chinese etc.) match plainly
+    const pattern = /[A-Za-z]/.test(name)
+      ? new RegExp(`(?<![A-Za-z0-9])${escapeRegExp(name)}(?![A-Za-z0-9])`, "g")
+      : new RegExp(escapeRegExp(name), "g");
+    const parts = out.split(pattern);
     if (parts.length > 1) {
       maskedCount += parts.length - 1;
       out = parts.join("[NAME]");
@@ -122,6 +153,8 @@ export function redactNames(text: string, names: string[]): RedactionResult {
   }
   return { text: out, maskedCount };
 }
+
+const escapeRegExp = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 /** Redact every message body; returns new objects, never mutates the input. */
 export function redactMessages<T extends { body: string }>(messages: T[]): T[] {

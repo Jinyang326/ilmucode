@@ -16,14 +16,16 @@ export type ParsedMessage = {
 // invisible marks WhatsApp puts at line starts (LRM/RLM/BOM/directionality)
 const LEADING_MARKS = /^[\u200E\u200F\uFEFF\u202A-\u202E]+/;
 
-// date and time, then an optional "-" separator; the sender and body follow.
-// Chinese time markers sit right before the hour, AM/PM after it.
+// date and time at the start of the line, then an optional "-" separator;
+// the sender and body follow. Chinese time markers sit right before the hour,
+// AM/PM after it.
 const DATE_PREFIX =
-  /\[?(\d{1,4})[/.\-](\d{1,2})[/.\-](\d{1,4}),?\s+(上午|早上|凌晨|下午|晚上|中午)?\s*(\d{1,2}):(\d{2})(?::(\d{2}))?\s*([AP]M)?\]?\s*[-–]?\s*/i;
+  /^\[?(\d{1,4})[/.\-](\d{1,2})[/.\-](\d{1,4}),?\s+(上午|早上|凌晨|下午|晚上|中午)?\s*(\d{1,2}):(\d{2})(?::(\d{2}))?\s*([AP]M)?\]?\s*[-–]?\s*/i;
 
-// WhatsApp system notices: a "sender" part holding one of these is not a person
+// WhatsApp system notices: a "sender" part holding one of these is not a person.
+// English phrases are whole words so names like "Lefty Tan" or "Addie" don't match.
 const SYSTEM_NOTICE =
-  /joined using|added|removed|left|changed the group|changed the subject|changed this group|created group|changed their phone number|security code|end-to-end encrypted|加入|移除|退出|更改了|创建了群组|端到端加密/i;
+  /\b(?:joined using|added|removed|left|changed the group|changed the subject|changed this group|created group|changed their phone number|security code|end-to-end encrypted)\b|加入|移除|退出|更改了|创建了群组|端到端加密/i;
 
 const firstColon = (s: string): number => {
   const half = s.indexOf(":");

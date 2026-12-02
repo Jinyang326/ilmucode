@@ -120,6 +120,43 @@ describe("parseWhatsApp — system lines", () => {
     expect(systemLines).toHaveLength(1);
     expect(senders).toEqual([]);
   });
+
+  it("does not treat a sender name containing an English notice word as a system line", () => {
+    const chat = "04/11/2026, 5:04 PM - Lefty Tan: hi";
+    const { messages, systemLines, senders } = parseWhatsApp(chat, "Me");
+    expect(messages).toHaveLength(1);
+    expect(messages[0].body).toBe("hi");
+    expect(senders).toEqual(["Lefty Tan"]);
+    expect(systemLines).toHaveLength(0);
+  });
+
+  it("treats an 'added' notice as a system line even when it has a colon", () => {
+    const chat = "04/11/2026, 5:04 PM - Addie added 客户C";
+    const { messages, systemLines } = parseWhatsApp(chat, "Me");
+    expect(messages).toHaveLength(0);
+    expect(systemLines).toEqual(["04/11/2026, 5:04 PM - Addie added 客户C"]);
+  });
+
+  it("keeps a date mentioned mid-line inside the previous message", () => {
+    const chat = [
+      "04/11/2026, 5:04 PM - 客户B: Campaign brief",
+      "Draft due 27/11/2026, 10:00 please",
+      "Onsite 25/11/2026 11:00 - TBC: confirm later",
+      "Thanks!",
+      "04/11/2026, 5:30 PM - 我: ok",
+    ].join("\n");
+    const { messages, systemLines, senders } = parseWhatsApp(chat, "我");
+    expect(messages).toHaveLength(2);
+    expect(messages[0].sender).toBe("client");
+    expect(messages[0].body).toContain("Campaign brief");
+    expect(messages[0].body).toContain("Draft due 27/11/2026, 10:00 please");
+    expect(messages[0].body).toContain("Onsite 25/11/2026 11:00 - TBC: confirm later");
+    expect(messages[0].body).toContain("Thanks!");
+    expect(messages[1].sender).toBe("creator");
+    expect(messages[1].body).toBe("ok");
+    expect(senders).toEqual(["客户B", "我"]);
+    expect(systemLines).toHaveLength(0);
+  });
 });
 
 describe("parseWhatsApp — synthetic agency chat", () => {

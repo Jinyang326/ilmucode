@@ -29,6 +29,25 @@ describe("redact — form-field labels", () => {
     expect(text).toBe("4. Bank no:\n5. Address: [地址]");
     expect(maskedCount).toBe(0);
   });
+
+  it("masks a value that sits on the next line after the label", () => {
+    const { text } = redact("Shipping Address:\nNo 12, Jalan Contoh 1, 47300 Petaling Jaya");
+    expect(text).toBe("Shipping Address:\n[ADDRESS]");
+  });
+
+  it("keeps a blank request form exactly as it was", () => {
+    const form = [
+      "1. Full Name (As per IC):",
+      "2. Shipping Address:",
+      "3. Bank acc:",
+      "4. Bank no:",
+      "5. Contact num:",
+      "6. IC number ( As per bank acc holder):",
+    ].join("\n");
+    const { text, maskedCount } = redact(form);
+    expect(text).toBe(form);
+    expect(maskedCount).toBe(0);
+  });
 });
 
 describe("redact — values", () => {
@@ -74,6 +93,20 @@ describe("redact — values", () => {
     expect(maskedCount).toBe(0);
     expect(text).toContain("RM 1234 5678 9012");
     expect(text).toContain("rm 162-123-456789");
+  });
+
+  it("does not mask dates with a time", () => {
+    const { text, maskedCount } = redact("Onsite: 25-11-2026 10am\nDate 2026-11-25 10:00\n25 11 2026 1100");
+    expect(text).toBe("Onsite: 25-11-2026 10am\nDate 2026-11-25 10:00\n25 11 2026 1100");
+    expect(maskedCount).toBe(0);
+  });
+
+  it("still masks grouped account numbers after the date check", () => {
+    const { text } = redact("transfer to 5123 4567 8901 or 162-123-456789 or 7012 3456 78 ok");
+    expect((text.match(/\[BANK\]/g) ?? []).length).toBe(3);
+    expect(text).not.toContain("5123 4567 8901");
+    expect(text).not.toContain("162-123-456789");
+    expect(text).not.toContain("7012 3456 78");
   });
 
   it("does not mask dates, times and quantities", () => {
@@ -141,5 +174,15 @@ describe("redactNames", () => {
     const { text, maskedCount } = redactNames("call B back", ["B"]);
     expect(text).toBe("call B back");
     expect(maskedCount).toBe(0);
+  });
+
+  it("masks Latin names only as whole words", () => {
+    const { text } = redactNames("Tanjung Malim, Announcement from Ann, Tan here", ["Ann", "Tan"]);
+    expect(text).toBe("Tanjung Malim, Announcement from [NAME], [NAME] here");
+  });
+
+  it("masks Chinese names inside a longer sentence", () => {
+    const { text } = redactNames("客户B说好", ["客户B"]);
+    expect(text).toBe("[NAME]说好");
   });
 });
