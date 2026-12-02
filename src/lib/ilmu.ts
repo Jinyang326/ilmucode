@@ -11,6 +11,7 @@
 
 import { z } from "zod";
 import { checkQuote } from "./quoteCheck";
+import { dedupeTerms } from "./termDedupe";
 import { settleStatus } from "./termStatus";
 
 export const MODEL_PRIMARY = process.env.ILMU_MODEL_PRIMARY ?? "ilmu-glm-5.3-flash";
@@ -295,8 +296,12 @@ export async function extractTerms(
     const settled = kept.map((t) => settleStatus(t, windowMessages));
     return { kept: settled, dropped, model: r.model };
   });
+  // the model extracts one real thing as several rows ("Raw files" proposed,
+  // "RM200 extra for raw files" agreed); measured on real chats this is the
+  // main source of an unstable-looking ledger. Merge duplicates after settle.
+  const merged = dedupeTerms(results.flatMap((r) => r.kept));
   return {
-    terms: results.flatMap((r) => r.kept),
+    terms: merged,
     model: [...new Set(results.map((r) => r.model))].join(", ") || MODEL_PRIMARY,
     droppedByQuoteCheck: results.reduce((sum, r) => sum + r.dropped, 0),
   };

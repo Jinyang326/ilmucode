@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { loadDeal } from "@/lib/dealAccess";
+import { textMentionsTerm, sameThing } from "@/lib/termDedupe";
 import { normalizeForQuoteCheck } from "@/lib/quoteCheck";
 import { extractTerms, getIlmuConfig, type LedgerMessage } from "@/lib/ilmu";
 
@@ -33,7 +34,6 @@ export async function POST(req: NextRequest) {
     if (error) throw new Error(error.message);
 
     // ---- 1. lock open terms the recap names (word match in code) ----
-    const recapWords = new Set(normalizeForQuoteCheck(recap).split(" "));
     const { data: openTerms } = await db
       .from("terms")
       .select("id, description")
@@ -41,12 +41,7 @@ export async function POST(req: NextRequest) {
       .in("status", ["proposed", "unclear"]);
     const confirmed: string[] = [];
     for (const t of openTerms ?? []) {
-      const words = normalizeForQuoteCheck(t.description as string)
-        .split(" ")
-        .filter((w) => w.length > 2);
-      if (words.length === 0) continue;
-      const hits = words.filter((w) => recapWords.has(w)).length;
-      if (hits / words.length >= 0.6) confirmed.push(t.id as string);
+      if (textMentionsTerm(recap, t.description as string)) confirmed.push(t.id as string);
     }
     if (confirmed.length > 0) {
       await db
@@ -71,13 +66,7 @@ export async function POST(req: NextRequest) {
         const norm = normalizeForQuoteCheck(t.description);
         if (!norm) return false;
         // skip terms the ledger already has (same words, e.g. the old fee)
-        return !existingWords.some((e) => {
-          const a = new Set(e.split(" "));
-          const b = norm.split(" ").filter((w) => w.length > 2);
-          if (b.length === 0) return false;
-          const hits = b.filter((w) => a.has(w)).length;
-          return hits / b.length >= 0.6;
-        });
+        return !existingWords.some((e) => sameThing(e, norm));
       });
       if (fresh.length > 0) {
         const { error: termErr } = await db.from("terms").insert(

@@ -59,7 +59,10 @@ function thread(count: number, firstLabel = 0): LedgerMessage[] {
 function termFor(m: LedgerMessage): string {
   return JSON.stringify({
     terms: [
-      { kind: "deliverable", description: "video", quote: m.body, status: "proposed", amount: null, sourceMessageIndex: m.index },
+      // description is unique per message so dedup keeps one row per window;
+      // the dedup contract (same description = same thing) is tested in
+      // termDedupe.test.ts
+      { kind: "deliverable", description: m.index < 40 ? `makeup tutorial video` : m.index < 90 ? `skincare unboxing reel` : `customer testimonial compilation`, quote: m.body, status: "proposed", amount: null, sourceMessageIndex: m.index },
     ],
   });
 }

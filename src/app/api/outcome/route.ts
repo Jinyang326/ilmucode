@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { computeRmProtected } from "@/lib/money";
 import { loadDeal } from "@/lib/dealAccess";
-import { normalizeForQuoteCheck } from "@/lib/quoteCheck";
+import { textMentionsTerm } from "@/lib/termDedupe";
 
 type OutcomeBody = {
   dealId: string;
@@ -53,14 +53,8 @@ export async function POST(req: NextRequest) {
         .in("status", ["proposed", "unclear"]);
       const wanted: string[] = [];
       for (const t of openTerms ?? []) {
-        const words = normalizeForQuoteCheck(t.description as string)
-          .split(" ")
-          .filter((w) => w.length > 2);
-        if (words.length === 0) continue;
-        for (const d of descriptions) {
-          const flagWords = new Set(normalizeForQuoteCheck(d).split(" "));
-          const hits = words.filter((w) => flagWords.has(w)).length;
-          if (hits / words.length >= 0.6) { wanted.push(t.id as string); break; }
+        if (descriptions.some((d) => textMentionsTerm(d, t.description as string))) {
+          wanted.push(t.id as string);
         }
       }
       if (wanted.length > 0) {

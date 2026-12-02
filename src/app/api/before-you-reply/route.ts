@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { redact } from "@/lib/redact";
 import { extractTerms, getIlmuConfig, draftReply, type LedgerMessage } from "@/lib/ilmu";
 import { computeMoneyAtRisk, formatRM, type RateCardEntry } from "@/lib/money";
-import { normalizeForQuoteCheck } from "@/lib/quoteCheck";
+import { textMentionsTerm } from "@/lib/termDedupe";
 import { loadDeal } from "@/lib/dealAccess";
 import { compareToLedger, rmRequests, scopeChanged, CONTEXT_MESSAGES, type LedgerTerm, type Flag } from "@/lib/compare";
 
@@ -64,13 +64,9 @@ export async function POST(req: NextRequest) {
     // drop the new term — so a term outside the new index is still kept when
     // its words heavily overlap the NEW message text. compareToLedger then
     // judges everything against the saved ledger (repeats, fee changes, decisions).
-    const newMsgWords = new Set(normalizeForQuoteCheck(redacted).split(" "));
     const extracted = result.terms.filter((t) => {
       if (t.sourceMessageIndex >= newIndex) return true;
-      const words = normalizeForQuoteCheck(t.description).split(" ").filter((w) => w.length > 2);
-      if (words.length === 0) return false;
-      const hits = words.filter((w) => newMsgWords.has(w)).length;
-      return hits / words.length >= 0.6;
+      return textMentionsTerm(redacted, t.description);
     }).map((t) => (t.sourceMessageIndex < newIndex ? { ...t, sourceMessageIndex: newIndex } : t));
     const flags = compareToLedger(extracted, newIndex, ledger);
     const changed = scopeChanged(flags);

@@ -1,0 +1,9 @@
+[0] CLIENT: Hi! Love your content. We want 1 XHS video for our skincare launch, budget RM500, post by 12 Dec ok?
+[1] CREATOR: ok can! 1 XHS video, RM500, post by 12 Dec
+[2] CLIENT: Great, 2 rounds of revision included ya
+[3] CREATOR: sure. payment by 20 Dec fine?
+[4] CLIENT: yes can. payment 20 Dec
+[5] CLIENT: Oh one more thing, we need the raw files too
+[6] CREATOR: hmm raw files are extra, RM200
+[7] CLIENT: ok can, RM200 for raw files confirmed
+
