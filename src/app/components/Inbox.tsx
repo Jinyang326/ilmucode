@@ -32,6 +32,7 @@ const PROVIDERS = [
 export default function Inbox({ signedIn }: { signedIn: boolean }) {
   const [data, setData] = useState<InboxData | null>(null);
   const [busy, setBusy] = useState(false);
+  const [whatsappLink, setWhatsappLink] = useState<string | null>(null);
   const [decidingId, setDecidingId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [connectError, setConnectError] = useState<string | null>(null);
@@ -92,6 +93,22 @@ export default function Inbox({ signedIn }: { signedIn: boolean }) {
     }
   }
 
+  async function connectWhatsApp() {
+    setError(null);
+    setBusy(true);
+    try {
+      const res = await fetch("/api/connect/whatsapp-business", { method: "POST" });
+      if (!res.ok) {
+        setError(((await res.json().catch(() => ({}))) as { error?: string }).error ?? "could not start the WhatsApp setup");
+        return;
+      }
+      const r = (await res.json()) as { linkUrl: string };
+      setWhatsappLink(r.linkUrl);
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function assign(itemId: string, dealId: string) {
     setError(null);
     const res = await fetch("/api/inbox/assign", {
@@ -133,9 +150,27 @@ export default function Inbox({ signedIn }: { signedIn: boolean }) {
         </p>
       )}
 
+      {whatsappLink && (
+        <p className="mt-2 rounded-lg border p-2 text-sm">
+          Open this WhatsApp Business setup link to connect your number:{" "}
+          <a href={whatsappLink} className="underline" target="_blank" rel="noreferrer">
+            {whatsappLink}
+          </a>
+        </p>
+      )}
+
       <div className="mt-3 flex flex-wrap gap-2">
         {PROVIDERS.filter((p) => !connected.has(p.key)).map((p) =>
-          p.connect ? (
+          p.key === "whatsapp_business" ? (
+            <button
+              key={p.key}
+              onClick={connectWhatsApp}
+              disabled={busy}
+              className="rounded-lg border px-3 py-1.5 text-sm disabled:opacity-50"
+            >
+              Connect {p.label}
+            </button>
+          ) : p.connect ? (
             <a
               key={p.key}
               href={p.connect}

@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { currentUserId, supabaseAdmin } from "@/lib/supabase";
 import { decide, NotFoundError } from "@/lib/ingest/consent";
 import { loadInstagramHistory } from "@/lib/providers/instagram";
+import { loadWhatsAppHistoryFor } from "@/lib/providers/kapsoEvents";
 
 /**
  * POST /api/inbox/decide — signed-in creators only.
@@ -29,7 +30,7 @@ export async function POST(req: NextRequest) {
     const db = supabaseAdmin();
     const { data: conversation } = await db
       .from("conversations")
-      .select("id, user_id, connection_id, external_id")
+      .select("id, user_id, connection_id, external_id, provider_conversation_id")
       .eq("id", body.conversationId)
       .maybeSingle();
     if (!conversation || conversation.user_id !== userId) {
@@ -54,7 +55,10 @@ export async function POST(req: NextRequest) {
             conversationExternalId: conversation.external_id as string,
           });
         }
-        // later commits add whatsapp_business and wechat loaders
+        if (connection.provider === "whatsapp_business") {
+          return loadWhatsAppHistoryFor(db, connection, conversation);
+        }
+        // wechat arrives in a later commit
         return [];
       },
     });
