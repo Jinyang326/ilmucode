@@ -31,7 +31,7 @@ BriefCheck only reads chats the creator gives it and only drafts replies; she al
 
 ## Design guarantees
 
-- **Redaction before AI**: phone numbers, emails, IC numbers and bank details are masked in code before any model call.
+- **Masking before AI**: in pasted and exported chats, phone numbers, emails, IC numbers, bank account numbers (also with spaces or dashes), WhatsApp group links, sender names and the values of name/address/bank/IC/contact form fields are masked in code before any model call; prices and dates are kept. Screenshots are read by ILMU's vision model (sent with X-ILMU-No-Capture) and only the resulting text is masked.
 - **Quote check in code**: an extracted term whose quoted words do not appear in its cited message is dropped.
 - **RM figures computed in code, unit-tested** — never by the LLM. Run `npm test`.
 - **One model call** extracts terms + intent together. Default primary `ilmu-glm-5.3-flash`, fallback `ilmu-v3.1`; the primary is confirmed by the real-chat test before the prompts freeze on 3 Dec. JSON validated with Zod.

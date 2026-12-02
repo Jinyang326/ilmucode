@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { randomUUID } from "crypto";
 import { parseWhatsApp, parsePlainText } from "@/lib/chatImport";
-import { redactMessages } from "@/lib/redact";
+import { redactMessages, redactNames } from "@/lib/redact";
 import { extractTerms, getIlmuConfig, IlmuError, type LedgerMessage } from "@/lib/ilmu";
 import { currentUserId, supabaseAdmin } from "@/lib/supabase";
 
@@ -39,8 +39,9 @@ export async function POST(req: NextRequest) {
 
     let parsed = parseWhatsApp(body.chatText, body.creatorName ?? "Me");
     // no WhatsApp date lines at all: treat the text as plain lines from any app
-    if (parsed.messages.length === 0) {
-      parsed = { messages: parsePlainText(body.chatText, body.creatorName ?? "Me"), systemLines: [] };
+    const usedWhatsAppParser = parsed.messages.length > 0;
+    if (!usedWhatsAppParser) {
+      parsed = { messages: parsePlainText(body.chatText, body.creatorName ?? "Me"), systemLines: [], senders: [] };
     }
     const { messages } = parsed;
     if (messages.length === 0) {
@@ -50,8 +51,12 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "chat too long; split into chunks of 500 messages" }, { status: 400 });
     }
 
-    // redaction before the AI sees anything
-    const redacted = redactMessages(messages).map((m) => ({ ...m, id: randomUUID() }));
+    // redaction before the AI sees anything; sender display names too, but
+    // only when the WhatsApp parser read the chat (the plain-text fallback
+    // has no senders to mask)
+    const redacted = redactMessages(messages).map((m) =>
+      usedWhatsAppParser ? { ...m, body: redactNames(m.body, parsed.senders).text } : m
+    ).map((m) => ({ ...m, id: randomUUID() }));
     const ledgerMessages: LedgerMessage[] = redacted.map((m, i) => ({
       index: i,
       sender: m.sender,
