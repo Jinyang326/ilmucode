@@ -241,7 +241,7 @@ describe("decide", () => {
       connections: [{ id: "conn-ig", provider: "instagram" }],
     });
     const loadHistory = vi.fn(async () => [
-      { externalId: "m-1", sender: "client", sentAt: new Date(), body: "RM500 for a video" },
+      { externalId: "m-1", sender: "client" as const, sentAt: new Date(), body: "RM500 for a video" },
     ]);
     const r = await decide(db as never, "user-1", "conv-1", "yes", { loadHistory });
     expect(loadHistory).toHaveBeenCalledTimes(1);
@@ -274,6 +274,59 @@ describe("decide", () => {
     expect(insertedDeals).toHaveLength(1); // the loser's own insert
     expect(r.dealId).toBe("deal-winner"); // re-read after the failed link
     expect(conversations[0].deal_id).toBe("deal-winner"); // the loser did not overwrite the winner
+  });
+
+  it("a failed Yes resets the conversation to pending, keeps the deal link, and rethrows", async () => {
+    const { db, conversations } = fakeDb({
+      conversations: [pendingConv({ peer_name: "Brand Person" })],
+      connections: [{ id: "conn-ig", provider: "instagram" }],
+    });
+    const err = await decide(db as never, "user-1", "conv-1", "yes", {
+      loadHistory: async () => {
+        throw new Error("graph is down");
+      },
+    }).catch((e) => e);
+    expect((err as Error).message).toBe("graph is down");
+    // the card shows again, and the deal link is kept for the retry
+    expect(conversations[0].consent).toBe("pending");
+    expect(typeof conversations[0].deal_id).toBe("string");
+  });
+
+  it("a second Yes after a failed one reuses the linked deal", async () => {
+    const { db, conversations, insertedDeals } = fakeDb({
+      conversations: [pendingConv({ peer_name: "Brand Person" })],
+      connections: [{ id: "conn-ig", provider: "instagram" }],
+    });
+    // first Yes fails during the history load
+    await decide(db as never, "user-1", "conv-1", "yes", {
+      loadHistory: async () => {
+        throw new Error("graph is down");
+      },
+    }).catch(() => {});
+    expect(insertedDeals).toHaveLength(1); // one deal was created and linked
+    const linkedDealId = conversations[0].deal_id;
+    // retry: the existing-deal branch runs, no second deal
+    const r = await decide(db as never, "user-1", "conv-1", "yes", {
+      loadHistory: async () => [],
+    });
+    expect(insertedDeals).toHaveLength(1);
+    expect(r.dealId).toBe(linkedDealId);
+    expect(conversations[0].consent).toBe("yes");
+  });
+
+  it("a Yes whose appendToDeal fails also resets to pending and rethrows", async () => {
+    const { db, conversations } = fakeDb({
+      conversations: [pendingConv({ peer_name: "Brand Person" })],
+      connections: [{ id: "conn-ig", provider: "instagram" }],
+    });
+    // ILMU fails on both models → appendToDeal rejects
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("error", { status: 500 })));
+    const err = await decide(db as never, "user-1", "conv-1", "yes", {
+      loadHistory: async () => [{ externalId: "m-1", sender: "client" as const, sentAt: new Date(), body: "hi" }],
+    }).catch((e) => e);
+    expect((err as Error).message).toContain("extraction failed");
+    expect(conversations[0].consent).toBe("pending");
+    expect(typeof conversations[0].deal_id).toBe("string");
   });
 
   it("404s for a conversation of another user", async () => {

@@ -131,17 +131,28 @@ export async function decide(
     await db.from("conversations").update({ consent: "yes" }).eq("id", conversationId);
   }
 
-  const history = await opts.loadHistory();
+  const history = await opts.loadHistory().catch(async (e) => {
+    // a failed Yes (ILMU down, provider error) must not leave her with an
+    // empty deal and no card: back to pending, keep the deal link so a
+    // second Yes reuses this deal, and surface the error
+    await db.from("conversations").update({ consent: "pending" }).eq("id", conversationId);
+    throw e;
+  });
   const names = [conversation.peer_name, conversation.peer_handle].filter(
     (n): n is string => typeof n === "string" && n.length > 0
   );
-  const r = await appendToDeal(db, {
-    dealId,
-    ownerId: userId,
-    messages: history,
-    names,
-  });
-  return { dealId, added: r.added };
+  try {
+    await appendToDeal(db, {
+      dealId: dealId as string,
+      ownerId: userId,
+      messages: history,
+      names,
+    });
+  } catch (e) {
+    await db.from("conversations").update({ consent: "pending" }).eq("id", conversationId);
+    throw e;
+  }
+  return { dealId, added: 0 };
 }
 
 export class NotFoundError extends Error {

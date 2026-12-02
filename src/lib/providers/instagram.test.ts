@@ -95,12 +95,14 @@ function graphHandler(scenario: {
   fetchMock: ReturnType<typeof vi.fn>;
 } {
   const calls: { path: string; params: URLSearchParams }[] = [];
-  // the ILMU stub from beforeEach: extraction calls fall through to it
-  const ilmuFetch = globalThis.fetch;
-  const fetchMock = vi.fn(async (input: unknown, init?: RequestInit) => {
+  // the ILMU stub from beforeEach: extraction calls fall through to it.
+  // Routing is by host, because the ILMU default base path is /v1 and the
+  // Graph base path is /v26.0 — both start with "/v".
+  const graphHost = new URL(INSTAGRAM_API_URL).host;
+  const ilmuFetch = globalThis.fetch as (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
+  const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(String(input));
-    // only Graph API requests are answered here; ILMU goes to the model mock
-    if (!url.pathname.startsWith("/v")) return ilmuFetch(input, init);
+    if (url.host !== graphHost) return ilmuFetch(input, init);
     // strip the /v26.0 version prefix the real base URL carries
     const path = url.pathname.replace(/^\/v\d+\.\d+/, "");
     calls.push({ path, params: url.searchParams });
