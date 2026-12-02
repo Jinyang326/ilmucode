@@ -142,6 +142,7 @@ function json(body: unknown, status = 200): Response {
 
 const connection = (): ConnectionRow => ({
   id: "conn-1",
+  user_id: "user-1",
   provider: "instagram",
   display_name: "her_account",
   external_account_id: IG_ACCOUNT,

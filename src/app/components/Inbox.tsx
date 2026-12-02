@@ -34,6 +34,8 @@ export default function Inbox({ signedIn }: { signedIn: boolean }) {
   const [busy, setBusy] = useState(false);
   const [whatsappLink, setWhatsappLink] = useState<string | null>(null);
   const [connectedNote, setConnectedNote] = useState<string | null>(null);
+  const [wechatQr, setWechatQr] = useState<{ img: string } | null>(null);
+  const [wechatStatus, setWechatStatus] = useState<string | null>(null);
   const [decidingId, setDecidingId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [connectError, setConnectError] = useState<string | null>(null);
@@ -117,6 +119,50 @@ export default function Inbox({ signedIn }: { signedIn: boolean }) {
     }
   }
 
+  async function connectWeChat() {
+    setError(null);
+    setWechatStatus(null);
+    setBusy(true);
+    try {
+      const res = await fetch("/api/connect/wechat", { method: "POST" });
+      if (!res.ok) {
+        setError(((await res.json().catch(() => ({}))) as { error?: string }).error ?? "could not get a WeChat QR code");
+        return;
+      }
+      const r = (await res.json()) as { qrcode: string; qrcodeImgContent: string };
+      setWechatQr({ img: r.qrcodeImgContent });
+      // poll the QR status until confirmed or expired
+      pollWeChatStatus(r.qrcode);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function pollWeChatStatus(qrcode: string) {
+    for (;;) {
+      await new Promise((r) => setTimeout(r, 3_000));
+      let r: { status?: string; connectionStored?: boolean } | null = null;
+      try {
+        const res = await fetch(`/api/connect/wechat/status?qrcode=${encodeURIComponent(qrcode)}`);
+        if (res.ok) r = await res.json();
+      } catch {
+        // a poll failed; keep trying
+      }
+      if (r?.status === "confirmed") {
+        setWechatStatus("WeChat connected. Messages you send to your ClawBot will show up in your notes.");
+        setWechatQr(null);
+        await load();
+        return;
+      }
+      if (r?.status === "expired") {
+        setWechatStatus("The QR code expired. Try again.");
+        setWechatQr(null);
+        return;
+      }
+      if (r?.status) setWechatStatus(r.status === "scaned" ? "Scanned — confirm on your phone." : "Waiting for the scan…");
+    }
+  }
+
   async function assign(itemId: string, dealId: string) {
     setError(null);
     const res = await fetch("/api/inbox/assign", {
@@ -161,6 +207,15 @@ export default function Inbox({ signedIn }: { signedIn: boolean }) {
       {whatsappLink && (
         <p className="mt-2 rounded-lg border p-2 text-sm">Opening the WhatsApp Business setup link…</p>
       )}
+      {wechatQr && (
+        <div className="mt-2 rounded-lg border p-3 text-sm">
+          <p>Scan this in WeChat to connect your ClawBot:</p>
+          {/* a base64 data URL the QR endpoint returns; next/image cannot optimize it */}
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src={`data:image/png;base64,${wechatQr.img}`} alt="WeChat login QR code" className="mt-2 h-48 w-48" />
+        </div>
+      )}
+      {wechatStatus && <p className="mt-2 text-sm text-neutral-600">{wechatStatus}</p>}
       {connectedNote && <p className="mt-2 text-sm text-green-700">{connectedNote}</p>}
 
       <div className="mt-3 flex flex-wrap gap-2">
@@ -169,6 +224,15 @@ export default function Inbox({ signedIn }: { signedIn: boolean }) {
             <button
               key={p.key}
               onClick={connectWhatsApp}
+              disabled={busy}
+              className="rounded-lg border px-3 py-1.5 text-sm disabled:opacity-50"
+            >
+              Connect {p.label}
+            </button>
+          ) : p.key === "wechat" ? (
+            <button
+              key={p.key}
+              onClick={connectWeChat}
               disabled={busy}
               className="rounded-lg border px-3 py-1.5 text-sm disabled:opacity-50"
             >

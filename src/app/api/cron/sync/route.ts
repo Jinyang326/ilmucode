@@ -25,7 +25,7 @@ export async function GET(req: NextRequest) {
     const db = supabaseAdmin();
     const { data: connections, error } = await db
       .from("connections")
-      .select("id, provider, display_name, external_account_id, token_encrypted, sync_cursor, last_synced_at")
+      .select("id, user_id, provider, display_name, external_account_id, token_encrypted, sync_cursor, last_synced_at")
       .eq("status", "active");
     if (error) throw new Error(error.message);
     const results = await syncAll(db, (connections ?? []) as ConnectionRow[]);

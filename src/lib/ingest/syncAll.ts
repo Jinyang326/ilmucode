@@ -6,9 +6,11 @@
 
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { syncInstagram } from "../providers/instagram";
+import { syncWeChat } from "../providers/wechat";
 
 export type ConnectionRow = {
   id: string;
+  user_id: string;
   provider: string;
   display_name: string | null;
   external_account_id: string;
@@ -22,6 +24,7 @@ export type SyncResult = {
   ok: boolean;
   newConversations?: number;
   newMessages?: number;
+  newItems?: number;
   error?: string;
 };
 
@@ -44,8 +47,11 @@ export async function syncAll(db: SupabaseClient, connections: ConnectionRow[]):
           newConversations: r.newConversations,
           newMessages: r.newMessages,
         });
+      } else if (connection.provider === "wechat") {
+        const r = await syncWeChat(db, connection);
+        results.push({ provider: connection.provider, ok: true, newItems: r.newItems });
       } else {
-        // whatsapp_business and wechat arrive in later commits
+        // whatsapp_business syncs through webhooks, not polling
         results.push({ provider: connection.provider, ok: true });
       }
     } catch (e) {

@@ -21,7 +21,7 @@ export async function POST() {
     const db = supabaseAdmin();
     const { data: connections } = await db
       .from("connections")
-      .select("id, provider, display_name, external_account_id, token_encrypted, sync_cursor, last_synced_at")
+      .select("id, user_id, provider, display_name, external_account_id, token_encrypted, sync_cursor, last_synced_at")
       .eq("user_id", userId)
       .eq("status", "active");
     const results = await syncAll(db, connections ?? []);
