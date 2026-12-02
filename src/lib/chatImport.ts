@@ -18,9 +18,10 @@ const LEADING_MARKS = /^[\u200E\u200F\uFEFF\u202A-\u202E]+/;
 
 // date and time at the start of the line, then an optional "-" separator;
 // the sender and body follow. Chinese time markers sit right before the hour,
-// AM/PM after it.
+// AM/PM after it. Chinese-locale exports use 年/月/日 as separators
+// (2026年11月30日 下午2:08), with or without square brackets.
 const DATE_PREFIX =
-  /^\[?(\d{1,4})[/.\-](\d{1,2})[/.\-](\d{1,4}),?\s+(上午|早上|凌晨|下午|晚上|中午)?\s*(\d{1,2}):(\d{2})(?::(\d{2}))?\s*([AP]M)?\]?\s*[-–]?\s*/i;
+  /^\[?(\d{1,4})[/.\-年](\d{1,2})[/.\-月](\d{1,4})日?,?\s*(上午|早上|凌晨|中午|下午|傍晚|晚上)?\s*(\d{1,2}):(\d{2})(?::(\d{2}))?\s*([AP]M)?\]?\s*[-–]?\s*/i;
 
 // WhatsApp system notices: a "sender" part holding one of these is not a person.
 // English phrases are whole words so names like "Lefty Tan" or "Addie" don't match.
@@ -94,7 +95,7 @@ export function parseWhatsApp(
     }
     let hour = parseInt(hh, 10);
     const ap = (ampm ?? "").toUpperCase();
-    if (cn === "下午" || cn === "晚上" || ap === "PM") {
+    if (cn === "下午" || cn === "傍晚" || cn === "晚上" || ap === "PM") {
       if (hour < 12) hour += 12;
     } else if (cn === "中午") {
       // noon: 12:xx is already 12, 1:xx–4:xx are the afternoon
