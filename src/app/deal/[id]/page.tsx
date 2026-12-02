@@ -155,9 +155,12 @@ export default function DealPage() {
     setSavingRecord(false);
     setRecordSaved(true);
     const d2 = await res.json();
+    const parts: string[] = [];
+    if (d2.confirmedTerms > 0) parts.push(`${d2.confirmedTerms} existing term(s) now Agreed`);
+    if (d2.addedTerms > 0) parts.push(`${d2.addedTerms} new term(s) added to your ledger`);
     setRecordNote(
-      d2.confirmedTerms > 0
-        ? `Saved ✓ — ${d2.confirmedTerms} term(s) in your ledger are now Agreed, backed by this written record.`
+      parts.length > 0
+        ? `Saved ✓ — ${parts.join("; ")}, backed by this written record. See the Ledger tab.`
         : "Saved ✓ — the recap did not name any open term, so statuses are unchanged."
     );
     load();
