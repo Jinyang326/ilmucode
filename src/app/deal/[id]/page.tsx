@@ -57,6 +57,8 @@ export default function DealPage() {
   const [checking, setChecking] = useState(false);
   const [check, setCheck] = useState<CheckResult | null>(null);
   const [replyDraft, setReplyDraft] = useState("");
+  const [repriceAmount, setRepriceAmount] = useState<string | null>(null);
+  const [repriceError, setRepriceError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const [tab, setTab] = useState<"ledger" | "check" | "rates">("ledger");
 
@@ -106,7 +108,7 @@ export default function DealPage() {
     return true;
   }
 
-  async function logOutcome(outcome: "pushed_back" | "re_priced" | "accepted") {
+  async function logOutcome(outcome: "pushed_back" | "re_priced" | "accepted", amount?: number) {
     if (!check) return;
     const res = await fetch("/api/outcome", {
       method: "POST",
@@ -114,14 +116,26 @@ export default function DealPage() {
       body: JSON.stringify({
         dealId: id,
         flagKind: check.changes.map((c) => c.description).join("; ") || "scope change",
-        amountAtRisk: check.moneyAtRisk,
+        amountAtRisk: amount ?? check.moneyAtRisk,
         outcome,
       }),
     });
     if (await reportError(res)) return;
     setCheck(null);
     setNewMsg("");
+    setRepriceAmount(null);
     load();
+  }
+
+  /** Re-priced: ask what the new agreed price is, so RM protected stays exact. */
+  async function submitReprice() {
+    const n = Number(repriceAmount);
+    if (!repriceAmount || Number.isNaN(n) || n < 0) {
+      setRepriceError("Enter the new price you negotiated (0 if you dropped it).");
+      return;
+    }
+    setRepriceError(null);
+    await logOutcome("re_priced", n);
   }
 
   async function sendConfirmation() {
