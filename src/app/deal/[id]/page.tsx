@@ -153,9 +153,7 @@ export default function DealPage() {
     });
     if (await reportError(res)) { setSavingRecord(false); return; }
     setSavingRecord(false);
-    setRecordNote("Saved to this deal's timeline as your written record — copy the reply and send it in the chat yourself.");
-    setCheck(null);
-    setNewMsg("");
+    setRecordNote("Saved to this deal's timeline as your written record — now copy the reply and send it in the chat. Still log the outcome below.");
     load();
   }
 
