@@ -154,6 +154,12 @@ export default function DealPage() {
     if (await reportError(res)) { setSavingRecord(false); return; }
     setSavingRecord(false);
     setRecordSaved(true);
+    const d2 = await res.json();
+    setRecordNote(
+      d2.confirmedTerms > 0
+        ? `Saved ✓ — ${d2.confirmedTerms} term(s) in your ledger are now Agreed, backed by this written record.`
+        : "Saved ✓ — the recap did not name any open term, so statuses are unchanged."
+    );
     load();
   }
 
@@ -242,24 +248,6 @@ export default function DealPage() {
             </p>
           )}
 
-          <h3 className="pt-2 text-sm font-semibold">Written records (confirmation messages)</h3>
-          <p className="text-xs text-neutral-400">
-            Each record is what you chose to lock in writing, at that moment.
-          </p>
-          {data.messages.filter((m) => m.sender === "creator" && m.body.length > 0).length > 0 ? (
-            data.messages
-              .filter((m) => m.sender === "creator")
-              .map((m) => (
-                <div key={m.id} className="rounded-xl border border-green-200 bg-green-50 p-4">
-                  <p className="text-xs text-neutral-400">{new Date(m.sent_at).toLocaleString()}</p>
-                  <p className="mt-1 whitespace-pre-wrap text-sm">{m.body}</p>
-                </div>
-              ))
-          ) : (
-            <p className="rounded-xl border border-dashed p-4 text-center text-xs text-neutral-400">
-              No written records yet — save one after you agree terms with the client.
-            </p>
-          )}
         </section>
       )}
 
