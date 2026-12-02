@@ -17,7 +17,7 @@ export async function POST(req: NextRequest) {
     const senders = listSenders(chatText);
     let parsed = parseWhatsApp(chatText, creatorName ?? "Me");
     if (parsed.messages.length === 0) {
-      parsed = { messages: parsePlainText(chatText, creatorName ?? "Me"), systemLines: [] };
+      parsed = { messages: parsePlainText(chatText, creatorName ?? "Me"), systemLines: [], senders: [] };
     }
     const messages = parsed.messages;
     const creatorCount = messages.filter((m) => m.sender === "creator").length;

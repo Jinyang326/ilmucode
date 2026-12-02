@@ -188,17 +188,7 @@ export function coverageGaps(dates: string[]): string[] {
  * is you", so she never has to type her display name exactly right.
  */
 export function listSenders(raw: string): string[] {
-  const names: string[] = [];
-  for (const line of raw.replace(/\r/g, "").split("\n")) {
-    const m =
-      line.match(DATE_LINE_ZH)?.[7] ??
-      line.match(DATE_LINE)?.[8] ??
-      line.match(/^\[(\d{4})[/.\-年](\d{1,2})[/.\-月](\d{1,2})日?\s*(?:上午|下午|凌晨|傍晚)?\s*(\d{1,2}):(\d{2})(?::(\d{2}))?\]\s*([^:]{1,60}?):\s*/)?.[7] ??
-      null;
-    if (m) {
-      const name = m.trim();
-      if (name && !names.includes(name)) names.push(name);
-    }
-  }
-  return names;
+  // parseWhatsApp collects the sender names it sees; an impossible creator
+  // name makes sure nobody is classified but every speaker is listed.
+  return parseWhatsApp(raw, "\u0000never-matches").senders;
 }
