@@ -28,7 +28,7 @@ function fail(status: number, code: string | null, retryAfter?: string): Respons
   return new Response("error", { status, headers });
 }
 
-type SentBody = { model: string; messages: { content: string }[]; response_format?: unknown };
+type SentBody = { model: string; messages: { content: unknown }[]; response_format?: unknown };
 
 function sent(call: unknown[]): SentBody {
   return JSON.parse((call[1] as RequestInit).body as string) as SentBody;
@@ -36,7 +36,8 @@ function sent(call: unknown[]): SentBody {
 
 /** Labels of the messages a call sent, read from the "[n] SENDER:" prefixes. */
 function labelsSent(call: unknown[]): number[] {
-  return [...sent(call).messages[1].content.matchAll(/^\[(\d+)\]/gm)].map((m) => Number(m[1]));
+  const content = sent(call).messages[1].content as string;
+  return [...content.matchAll(/^\[(\d+)\]/gm)].map((m) => Number(m[1]));
 }
 
 function thread(count: number, firstLabel = 0): LedgerMessage[] {
