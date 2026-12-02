@@ -56,6 +56,8 @@ export default function DealPage() {
   const [newMsg, setNewMsg] = useState("");
   const [checking, setChecking] = useState(false);
   const [check, setCheck] = useState<CheckResult | null>(null);
+  const [replyDraft, setReplyDraft] = useState("");
+  const [copied, setCopied] = useState(false);
   const [tab, setTab] = useState<"ledger" | "check" | "rates">("ledger");
 
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -88,6 +90,7 @@ export default function DealPage() {
       const d = await res.json();
       if (!res.ok) throw new Error(d.error);
       setCheck(d);
+      setReplyDraft(d.suggestedReply ?? "");
     } catch (e) {
       alert((e as Error).message);
     } finally {
@@ -269,26 +272,53 @@ export default function DealPage() {
                   </div>
                   {check.suggestedReply && (
                     <div className="rounded-xl border p-4">
-                      <p className="text-xs uppercase text-neutral-400">Suggested reply (you always send it yourself)</p>
-                      <p className="mt-2 text-sm">{check.suggestedReply}</p>
-                      <button
-                        onClick={sendConfirmation}
-                        className="mt-3 w-full rounded-lg bg-neutral-900 p-3 text-sm font-semibold text-white"
-                      >
-                        Save as confirmation message (written record — you still send it in the chat yourself)
-                      </button>
+                      <p className="text-xs uppercase text-neutral-400">Suggested reply — edit it to say what you want, then copy and send it in the chat yourself</p>
+                      <textarea
+                        value={replyDraft}
+                        onChange={(e) => setReplyDraft(e.target.value)}
+                        className="mt-2 h-40 w-full rounded-lg border p-3 text-sm"
+                      />
+                      {copied && <p className="mt-1 text-xs text-green-700">Copied to clipboard ✓</p>}
+                      <div className="mt-3 grid grid-cols-2 gap-2">
+                        <button
+                          onClick={async () => {
+                            try { await navigator.clipboard.writeText(replyDraft); setCopied(true); setTimeout(() => setCopied(false), 2000); }
+                            catch { // clipboard API blocked: fall back to manual selection
+                              const ta = document.createElement("textarea");
+                              ta.value = replyDraft; document.body.appendChild(ta); ta.select();
+                              document.execCommand("copy"); document.body.removeChild(ta);
+                              setCopied(true); setTimeout(() => setCopied(false), 2000);
+                            }
+                          }}
+                          className="rounded-lg border-2 border-neutral-900 p-3 text-sm font-semibold"
+                        >
+                          Copy reply
+                        </button>
+                        <button
+                          onClick={sendConfirmation}
+                          className="rounded-lg bg-neutral-900 p-3 text-sm font-semibold text-white"
+                        >
+                          Save as written record
+                        </button>
+                      </div>
                     </div>
                   )}
                   <div className="rounded-xl border p-4">
                     <p className="text-sm font-medium">What happened after this flag?</p>
+                    <p className="mt-1 text-xs text-neutral-400">This decides your RM protected total.</p>
                     <div className="mt-2 grid grid-cols-3 gap-2">
-                      {(["pushed_back", "re_priced", "accepted"] as const).map((o) => (
+                      {([
+                        ["pushed_back", "I said no", "活没接,一分没亏"],
+                        ["re_priced", "Re-priced", "谈了新价格"],
+                        ["accepted", "I said yes", "接了(不算保护)"],
+                      ] as const).map(([o, label, hint]) => (
                         <button
                           key={o}
                           onClick={() => logOutcome(o)}
-                          className="rounded-lg border p-2 text-xs capitalize hover:bg-neutral-50"
+                          title={hint}
+                          className="rounded-lg border p-2 text-xs font-medium hover:bg-neutral-50"
                         >
-                          {o.replace("_", " ")}
+                          {label}
                         </button>
                       ))}
                     </div>
