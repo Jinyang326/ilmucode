@@ -72,7 +72,7 @@ test("c. before-you-reply flags the scope change and drafts a reply", async ({ p
   // can have gone to api.ilmu.ai: the dev server is started with
   // ILMU_BASE_URL pointing only at the mock, so every model call the app
   // made — counted here — went to the mock.
-  const calls = await mockCalls();
+  const calls = (await mockCalls()).counts;
   expect(calls.extract ?? 0).toBeGreaterThanOrEqual(1);
   expect(calls.reply ?? 0).toBeGreaterThanOrEqual(1);
 });

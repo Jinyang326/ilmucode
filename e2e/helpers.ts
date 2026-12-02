@@ -20,10 +20,16 @@ export async function signIn(page: Page) {
 
 /**
  * The ILMU mock's request log by kind (GET /__calls). Kinds: "extract" (term
- * extraction), "reply" (draft reply), "image" (screenshot reading).
+ * extraction), "reply" (draft reply), "image" (screenshot reading). Also
+ * returns graphRequests: the Instagram Graph API calls the app made, with the
+ * path and the fields each asked for, so a spec can prove message text was
+ * never requested for a pending conversation.
  */
-export async function mockCalls(): Promise<Record<string, number>> {
+export async function mockCalls(): Promise<{
+  counts: Record<string, number>;
+  graphRequests: { path: string; fields: string }[];
+}> {
   const res = await fetch("http://127.0.0.1:4010/__calls");
   if (!res.ok) throw new Error(`could not read the ILMU mock's call log: HTTP ${res.status}`);
-  return (await res.json()) as Record<string, number>;
+  return (await res.json()) as { counts: Record<string, number>; graphRequests: { path: string; fields: string }[] };
 }

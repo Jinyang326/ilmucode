@@ -1,0 +1,457 @@
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { createCipheriv } from "node:crypto";
+import { seal } from "../secretBox";
+import { checkQrStatus, isAllowedIlinkHost, syncWeChat, ILINK_API_URL } from "./wechat";
+
+/**
+ * WeChat ClawBot unit tests over a mocked fetch (a fake iLink server) and a
+ * fake db that enforces the inbox_items NOT NULL user_id from 0003. All ids,
+ * tokens, keys and texts are made up.
+ */
+
+const SECRET = Buffer.from(new Uint8Array(32).fill(11)).toString("base64");
+const MAX_FILE_BYTES = 10 * 1024 * 1024;
+
+// a made-up 16-byte AES key and plaintext image bytes
+const AES_KEY = Buffer.from(new Uint8Array(16).fill(0xab));
+const PLAINTEXT = Buffer.from("fake-png-bytes-not-a-real-image", "utf8");
+
+function encryptAesEcb(plaintext: Buffer, key: Buffer): Buffer {
+  const cipher = createCipheriv("aes-128-ecb", key, null);
+  return Buffer.concat([cipher.update(plaintext), cipher.final()]);
+}
+
+/** A fake db that enforces inbox_items.user_id NOT NULL (as 0003 does). */
+function fakeDb() {
+  const insertedItems: Record<string, unknown>[] = [];
+  const connectionsUpserts: Record<string, unknown>[] = [];
+  const connectionUpdates: { patch: Record<string, unknown> }[] = [];
+  const db = {
+    from: (table: string) => {
+      const filters: [string, unknown][] = [];
+      let pending: { data: unknown } | null = null;
+      const obj: Record<string, unknown> = {
+        select: vi.fn(() => obj),
+        eq: vi.fn((col: string, val: unknown) => (filters.push([col, val]), obj)),
+        is: vi.fn((col: string, val: unknown) => (filters.push([col, val]), obj)),
+        not: vi.fn(() => obj),
+        order: vi.fn(() => obj),
+        limit: vi.fn(() => obj),
+        maybeSingle: vi.fn(() => obj),
+        single: vi.fn(() => obj),
+        insert: vi.fn((rows: Record<string, unknown> | Record<string, unknown>[]) => {
+          const list = Array.isArray(rows) ? rows : [rows];
+          if (table === "inbox_items") {
+            for (const row of list) {
+              if (!row.user_id) {
+                return {
+                  then: (onOk: (v: unknown) => void) =>
+                    Promise.resolve({
+                      data: null,
+                      error: { message: "null value in column user_id", code: "23502" },
+                    }).then(onOk),
+                };
+              }
+            }
+            insertedItems.push(...list);
+          }
+          pending = { data: list };
+          return obj;
+        }),
+        upsert: vi.fn((row: Record<string, unknown>) => {
+          if (table === "connections") connectionsUpserts.push(row);
+          pending = { data: [row] };
+          return obj;
+        }),
+        update: vi.fn((patch: Record<string, unknown>) => {
+          if (table === "connections") connectionUpdates.push({ patch });
+          pending = null;
+          return obj;
+        }),
+        then: (onOk: (v: unknown) => void) =>
+          Promise.resolve({ data: pending ? pending.data : null, error: null }).then(onOk),
+      };
+      return obj;
+    },
+  };
+  return { db, insertedItems, connectionsUpserts, connectionUpdates };
+}
+
+beforeEach(() => {
+  process.env.CONNECTION_SECRET = SECRET;
+  vi.stubEnv("ILMU_API_KEY", "made-up");
+});
+
+afterEach(() => {
+  delete process.env.CONNECTION_SECRET;
+  vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
+});
+
+const connection = (overrides: Record<string, unknown> = {}) => ({
+  id: "conn-1",
+  user_id: "user-1",
+  provider: "wechat",
+  display_name: "WeChat ClawBot",
+  external_account_id: "ilink-bot-9",
+  token_encrypted: seal(JSON.stringify({ token: "made-up-bot-token", baseurl: "https://ilink.example.test" })),
+  sync_cursor: null,
+  last_synced_at: null,
+  ...overrides,
+});
+
+/** Record what a fetch mock saw (URL, method, body, headers). */
+type Seen = { method: string; url: URL; body?: string; headers: Record<string, string> };
+
+function seeingFetch(handle: (seen: Seen) => Response) {
+  const calls: Seen[] = [];
+  const mock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = new URL(String(input));
+    const seen: Seen = {
+      method: init?.method ?? "GET",
+      url,
+      body: init?.body as string | undefined,
+      headers: (init?.headers ?? {}) as Record<string, string>,
+    };
+    calls.push(seen);
+    return handle(seen);
+  });
+  return { calls, mock };
+}
+
+const getupdatesBody = (msgs: unknown[], cursor = "buf-next") =>
+  new Response(JSON.stringify({ ret: 0, msgs, get_updates_buf: cursor }));
+
+// fresh per call: a Response body is single-use and the OCR path can retry
+const ocrResponse = () =>
+  new Response(JSON.stringify({ choices: [{ message: { content: "Client: RM500 for 1 video" } }] }));
+
+describe("isAllowedIlinkHost", () => {
+  it("accepts Tencent https hosts and rejects everything else", () => {
+    expect(isAllowedIlinkHost("https://ilinkai.weixin.qq.com")).toBe(true);
+    expect(isAllowedIlinkHost("https://szextshort.weixin.qq.com")).toBe(true);
+    expect(isAllowedIlinkHost("https://foo.qq.com")).toBe(true);
+    expect(isAllowedIlinkHost("http://ilinkai.weixin.qq.com")).toBe(false); // not https
+    expect(isAllowedIlinkHost("https://evil.example.test")).toBe(false);
+    expect(isAllowedIlinkHost("https://weixin.qq.com.evil.example.test")).toBe(false); // not a subdomain
+    expect(isAllowedIlinkHost("not a url")).toBe(false);
+  });
+});
+
+describe("checkQrStatus", () => {
+  it("stores the connection sealed on confirmed, with the bot id and baseurl", async () => {
+    const { db, connectionsUpserts } = fakeDb();
+    vi.stubGlobal(
+      "fetch",
+      seeingFetch(() =>
+        new Response(
+          JSON.stringify({
+            status: "confirmed",
+            bot_token: "made-up-bot-token",
+            ilink_bot_id: "ilink-bot-1",
+            baseurl: "https://szextshort.weixin.qq.com",
+          })
+        )
+      ).mock
+    );
+    const r = await checkQrStatus(db as never, "user-1", "qr-made-up");
+    expect(r).toEqual({ status: "confirmed", connectionStored: true });
+    expect(connectionsUpserts[0]).toMatchObject({
+      user_id: "user-1",
+      provider: "wechat",
+      external_account_id: "ilink-bot-1",
+      status: "active",
+      sync_cursor: null,
+    });
+    // the token is sealed, not plaintext
+    const stored = connectionsUpserts[0].token_encrypted as string;
+    expect(stored.startsWith("v1.")).toBe(true);
+    expect(stored).not.toContain("made-up-bot-token");
+  });
+
+  it("reports scaned_but_redirect with the redirect host", async () => {
+    const { db } = fakeDb();
+    vi.stubGlobal(
+      "fetch",
+      seeingFetch(() =>
+        new Response(JSON.stringify({ status: "scaned_but_redirect", redirect_host: "szlong.weixin.qq.com" }))
+      ).mock
+    );
+    const r = await checkQrStatus(db as never, "user-1", "qr-made-up");
+    expect(r).toEqual({ status: "scaned_but_redirect", redirectHost: "https://szlong.weixin.qq.com" });
+  });
+
+  it("polls the given host and sends the verify code when asked", async () => {
+    const { db } = fakeDb();
+    const { calls, mock } = seeingFetch(() => new Response(JSON.stringify({ status: "wait" })));
+    vi.stubGlobal("fetch", mock);
+    await checkQrStatus(db as never, "user-1", "qr-made-up", {
+      host: "https://szlong.weixin.qq.com",
+      verifyCode: "123456",
+    });
+    expect(calls[0].url.host).toBe("szlong.weixin.qq.com");
+    expect(calls[0].url.searchParams.get("verify_code")).toBe("123456");
+  });
+
+  it("passes the blocked, expired and binded_redirect statuses through", async () => {
+    const { db } = fakeDb();
+    for (const status of ["verify_code_blocked", "expired", "binded_redirect"] as const) {
+      vi.stubGlobal("fetch", seeingFetch(() => new Response(JSON.stringify({ status }))).mock);
+      const r = await checkQrStatus(db as never, "user-1", "qr-made-up");
+      expect(r).toEqual({ status });
+    }
+  });
+});
+
+describe("syncWeChat", () => {
+  it("turns text items into masked inbox items with the connection's user id", async () => {
+    const { db, insertedItems, connectionUpdates } = fakeDb();
+    vi.stubGlobal(
+      "fetch",
+      seeingFetch(() =>
+        getupdatesBody([
+          {
+            message_id: "wx-mid-1",
+            create_time_ms: 1766000000000,
+            item_list: [{ type: 1, msg_id: "i-1", text_item: { text: "my IC is 900101-05-1234, call 012-345 6789" } }],
+          },
+        ])
+      ).mock
+    );
+    const r = await syncWeChat(db as never, connection());
+    expect(r).toEqual({ newItems: 1 });
+    expect(insertedItems).toHaveLength(1);
+    expect(insertedItems[0]).toMatchObject({ user_id: "user-1", connection_id: "conn-1", kind: "text" });
+    expect(insertedItems[0].masked_text).toBe("my IC is [IC], call [PHONE]");
+    expect(connectionUpdates.at(-1)?.patch).toMatchObject({ sync_cursor: "buf-next" });
+  });
+
+  it("sends getupdates to the bot's own stored baseurl with base_info", async () => {
+    const { db } = fakeDb();
+    const { calls, mock } = seeingFetch(() => getupdatesBody([]));
+    vi.stubGlobal("fetch", mock);
+    // a Tencent host in the sealed payload: the bot's own base
+    const conn = connection({ sync_cursor: "cursor-made-up" });
+    conn.token_encrypted = seal(
+      JSON.stringify({ token: "made-up-bot-token", baseurl: "https://szextshort.weixin.qq.com" })
+    );
+    await syncWeChat(db as never, conn);
+    expect(calls[0].url.host).toBe("szextshort.weixin.qq.com");
+    expect(calls[0].url.pathname).toContain("getupdates");
+    const body = JSON.parse(calls[0].body!);
+    expect(body).toMatchObject({
+      get_updates_buf: "cursor-made-up",
+      base_info: { channel_version: "2.4.10", bot_agent: "BriefCheck" },
+    });
+    expect(calls[0].headers.AuthorizationType).toBe("ilink_bot_token");
+    expect(calls[0].headers.Authorization).toContain("Bearer ");
+    expect(calls[0].headers["X-WECHAT-UIN"]).toBeTruthy();
+  });
+
+  it("falls back to the default host when the stored baseurl is not a Tencent host", async () => {
+    const { db } = fakeDb();
+    const { calls, mock } = seeingFetch(() => getupdatesBody([]));
+    vi.stubGlobal("fetch", mock);
+    const conn = connection();
+    // swap the sealed payload for one with a hostile baseurl
+    conn.token_encrypted = seal(JSON.stringify({ token: "made-up-bot-token", baseurl: "https://evil.example.test" }));
+    await syncWeChat(db as never, conn);
+    expect(calls[0].url.host).toBe(new URL(ILINK_API_URL).host);
+  });
+
+  it("treats a getupdates timeout as no new messages, cursor unchanged", async () => {
+    const { db, connectionUpdates } = fakeDb();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => {
+        throw new DOMException("The operation was aborted due to timeout", "TimeoutError");
+      })
+    );
+    const r = await syncWeChat(db as never, connection({ sync_cursor: "cursor-made-up" }));
+    expect(r).toEqual({ newItems: 0 });
+    expect(connectionUpdates).toHaveLength(0);
+  });
+
+  it("downloads, decrypts and OCRs image items into masked inbox items", async () => {
+    const { db, insertedItems } = fakeDb();
+    const cdnUrl = "https://cdn.example.test/img-made-up";
+    // PNG magic bytes so the MIME check picks image/png
+    const png = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47]), PLAINTEXT]);
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, _init?: RequestInit) => {
+      const url = new URL(String(input));
+      if (url.host === "cdn.example.test") {
+        return new Response(new Uint8Array(encryptAesEcb(png, AES_KEY)));
+      }
+      if (url.pathname.endsWith("/chat/completions")) {
+        return ocrResponse();
+      }
+      const body = JSON.stringify({
+        ret: 0,
+        msgs: [
+          {
+            message_id: "wx-mid-2",
+            item_list: [
+              { type: 2, msg_id: "i-2", image_item: { media: { full_url: cdnUrl, aes_key: AES_KEY.toString("base64") } } },
+            ],
+          },
+        ],
+        get_updates_buf: "buf-2",
+      });
+      return new Response(body, { status: 200 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const r = await syncWeChat(db as never, connection());
+    expect(r).toEqual({ newItems: 1 });
+    expect(insertedItems[0]).toMatchObject({ kind: "image", masked_text: "Client: RM500 for 1 video" });
+    // the OCR call carried the decrypted image with the PNG mime type
+    const ocrCall = fetchMock.mock.calls.find((c) =>
+      new URL(String(c[0])).pathname.endsWith("/chat/completions")
+    )!;
+    const ocrBody = JSON.parse((ocrCall[1] as RequestInit).body as string);
+    expect(ocrBody.messages[1].content[1].image_url.url).toBe(`data:image/png;base64,${png.toString("base64")}`);
+  });
+
+  it("uses the c2c download fallback and the plain bytes when there is no key", async () => {
+    const { db, insertedItems } = fakeDb();
+    const encryptedParam = "made-up-param";
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = new URL(String(input));
+      if (url.host === "novac2c.cdn.weixin.qq.com") {
+        expect(url.pathname).toBe("/c2c/download");
+        expect(url.searchParams.get("encrypted_query_param")).toBe(encryptedParam);
+        // no key: the CDN bytes are the plain image
+        return new Response(new Uint8Array(PLAINTEXT));
+      }
+      if (url.pathname.endsWith("/chat/completions")) {
+        return ocrResponse();
+      }
+      return getupdatesBody([
+        {
+          message_id: "wx-mid-4",
+          item_list: [{ type: 2, msg_id: "i-4", image_item: { media: { encrypt_query_param: encryptedParam } } }],
+        },
+      ]);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const r = await syncWeChat(db as never, connection());
+    expect(r).toEqual({ newItems: 1 });
+    expect(insertedItems[0].kind).toBe("image");
+  });
+
+  it("a .txt file item becomes text; another extension is skipped", async () => {
+    const { db, insertedItems } = fakeDb();
+    const txtUrl = "https://cdn.example.test/notes.txt";
+    const otherUrl = "https://cdn.example.test/contract.pdf";
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = new URL(String(input));
+        if (url.host === "cdn.example.test" && url.pathname.endsWith(".txt")) {
+          return new Response(new Uint8Array(encryptAesEcb(Buffer.from("price RM500", "utf8"), AES_KEY)));
+        }
+        if (url.host === "cdn.example.test") {
+          return new Response(new Uint8Array(encryptAesEcb(PLAINTEXT, AES_KEY)));
+        }
+        return getupdatesBody([
+          {
+            message_id: "wx-mid-3",
+            item_list: [
+              {
+                type: 4,
+                msg_id: "i-3",
+                file_item: { media: { full_url: txtUrl, aes_key: AES_KEY.toString("base64") }, file_name: "notes.txt" },
+              },
+              {
+                type: 4,
+                msg_id: "i-4",
+                file_item: { media: { full_url: otherUrl, aes_key: AES_KEY.toString("base64") }, file_name: "contract.pdf" },
+              },
+            ],
+          },
+        ]);
+      })
+    );
+    const r = await syncWeChat(db as never, connection());
+    expect(r).toEqual({ newItems: 1 });
+    expect(insertedItems[0]).toMatchObject({ kind: "file", masked_text: "price RM500" });
+  });
+
+  it("one broken item does not block the queue: good items stored, cursor saved", async () => {
+    const { db, insertedItems, connectionUpdates } = fakeDb();
+    const brokenUrl = "https://cdn.example.test/broken.png";
+    const goodText = "text item that works";
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = new URL(String(input));
+        if (url.host === "cdn.example.test") {
+          // the download itself fails for the image
+          return new Response("gone", { status: 404 });
+        }
+        return getupdatesBody([
+          {
+            message_id: "wx-mid-5",
+            item_list: [
+              // the broken image comes first; the text must still be stored
+              { type: 2, msg_id: "i-5", image_item: { media: { full_url: brokenUrl } } },
+              { type: 1, msg_id: "i-6", text_item: { text: goodText } },
+            ],
+          },
+        ]);
+      })
+    );
+    const r = await syncWeChat(db as never, connection());
+    expect(r).toEqual({ newItems: 1 });
+    expect(insertedItems[0]).toMatchObject({ kind: "text", masked_text: goodText });
+    expect(connectionUpdates.at(-1)?.patch).toMatchObject({ sync_cursor: "buf-next" });
+  });
+
+  it("a failed insert leaves the cursor unchanged (the batch retries)", async () => {
+    const { db, connectionUpdates } = fakeDb();
+    // the fake rejects rows without user_id; use a connection without one
+    const conn = connection();
+    (conn as Record<string, unknown>).user_id = undefined;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        getupdatesBody([{ message_id: "wx-mid-6", item_list: [{ type: 1, text_item: { text: "hi" } }] }])
+      )
+    );
+    const err = await syncWeChat(db as never, conn).catch((e) => e);
+    expect((err as Error).message).toContain("user_id");
+    expect(connectionUpdates).toHaveLength(0);
+  });
+
+  it("stores nothing and throws on an unknown token (session error)", async () => {
+    const { db, insertedItems } = fakeDb();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(JSON.stringify({ errcode: -14, errmsg: "session timeout" })))
+    );
+    const err = await syncWeChat(db as never, connection()).catch((e) => e);
+    expect((err as Error).message).toContain("getupdates");
+    expect(insertedItems).toHaveLength(0);
+  });
+
+  it("skips media over 10 MB", async () => {
+    const { db, insertedItems } = fakeDb();
+    const bigUrl = "https://cdn.example.test/big.png";
+    const big = Buffer.alloc(MAX_FILE_BYTES + 1, 0);
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = new URL(String(input));
+        if (url.host === "cdn.example.test") {
+          return new Response(new Uint8Array(big));
+        }
+        return getupdatesBody([
+          { message_id: "wx-mid-7", item_list: [{ type: 2, msg_id: "i-7", image_item: { media: { full_url: bigUrl } } }] },
+        ]);
+      })
+    );
+    const r = await syncWeChat(db as never, connection());
+    expect(r).toEqual({ newItems: 0 });
+    expect(insertedItems).toHaveLength(0);
+  });
+});

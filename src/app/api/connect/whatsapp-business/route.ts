@@ -1,0 +1,43 @@
+import { NextResponse } from "next/server";
+import { currentUserId, supabaseAdmin } from "@/lib/supabase";
+import {
+  connectPhoneNumber,
+  createWhatsAppSetupLink,
+  findCustomerPhoneNumber,
+  findKapsoCustomer,
+} from "@/lib/providers/kapso";
+
+/**
+ * POST /api/connect/whatsapp-business — signed-in creators only.
+ * First a repair: if the Kapso customer for this user already has a WhatsApp
+ * number (connected before the webhook route was live), the connection and
+ * the per-number message webhook are created right away — the same code the
+ * webhook runs — and { connected: true } is answered. Otherwise a coexistence
+ * setup link is returned.
+ */
+export async function POST() {
+  const userId = await currentUserId();
+  if (!userId) {
+    return NextResponse.json({ error: "Sign in to connect WhatsApp Business." }, { status: 401 });
+  }
+
+  try {
+    const db = supabaseAdmin();
+    // find (never create) the customer; a number connected before the webhook
+    // route existed is picked up here instead
+    const customerId = await findKapsoCustomer(userId);
+    if (customerId) {
+      const phoneNumberId = await findCustomerPhoneNumber(customerId);
+      if (phoneNumberId) {
+        await connectPhoneNumber(db, phoneNumberId, customerId);
+        return NextResponse.json({ connected: true });
+      }
+    }
+    const linkUrl = await createWhatsAppSetupLink(userId);
+    // the phone-number-created webhook maps Kapso's customer back to the
+    // user by external_customer_id, so nothing is stored here
+    return NextResponse.json({ linkUrl });
+  } catch (e) {
+    return NextResponse.json({ error: (e as Error).message }, { status: 500 });
+  }
+}

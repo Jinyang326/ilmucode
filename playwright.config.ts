@@ -56,6 +56,14 @@ export default defineConfig({
         NEXT_PUBLIC_SUPABASE_URL: supabaseUrl,
         NEXT_PUBLIC_SUPABASE_ANON_KEY: process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ?? "",
         SUPABASE_SERVICE_ROLE_KEY: process.env.SUPABASE_SERVICE_ROLE_KEY ?? "",
+        // channels: the mock serves the Instagram Graph API too; a fixed
+        // made-up 32-byte base64 secret for sealing and state signing
+        INSTAGRAM_API_URL: "http://127.0.0.1:4010/v26.0",
+        META_APP_ID: "e2e-app",
+        META_APP_SECRET: "e2e-secret",
+        INSTAGRAM_LOGIN_URL: "http://127.0.0.1:4010/insta-login",
+        CONNECTION_SECRET: "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHw=",
+        APP_BASE_URL: "http://127.0.0.1:3100",
       },
     },
   ],
