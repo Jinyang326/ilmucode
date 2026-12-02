@@ -10,6 +10,8 @@ export default function ImportPage() {
   const [clientName, setClientName] = useState("");
   const [appSource, setAppSource] = useState<"whatsapp" | "paste" | "xiaohongshu" | "instagram">("whatsapp");
   const [creatorName, setCreatorName] = useState("");
+  const [preview, setPreview] = useState<{ messageCount: number; senderNames: string[]; creatorCount: number; clientCount: number; warning: string | null } | null>(null);
+  const [checkingNames, setCheckingNames] = useState(false);
   const [chatText, setChatText] = useState("");
   const [fileName, setFileName] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -51,6 +53,7 @@ export default function ImportPage() {
     setFileName(file.name);
     const text = await file.text();
     setChatText(text);
+    setPreview(null);
     if (!clientName) {
       // a WhatsApp export is named "WhatsApp Chat with <contact>" — prefill the client name
       const m = file.name.match(/WhatsApp Chat with (.+?)(?:\.|$)/i);
@@ -105,9 +108,32 @@ export default function ImportPage() {
     }
   }
 
+  async function runPreview() {
+    if (!chatText.trim()) { setPreview(null); return; }
+    setCheckingNames(true);
+    try {
+      const res = await fetch("/api/import/preview", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ chatText, creatorName }),
+      });
+      const d = await res.json();
+      if (res.ok) setPreview(d);
+    } catch { /* preview is advisory only */ }
+    finally { setCheckingNames(false); }
+  }
+
   async function submit() {
     setBusy(true);
     setError(null);
+    // never extract on a one-sided chat: the AI cannot judge agreements
+    // without both sides, and extraction costs real credits
+    await runPreview();
+    if (preview?.warning) {
+      setBusy(false);
+      setError(preview.warning);
+      return;
+    }
     try {
       const res = await fetch("/api/import", {
         method: "POST",
@@ -159,15 +185,42 @@ export default function ImportPage() {
           </select>
         </label>
 
-        <label className="block">
-          <span className="text-sm font-medium">Your WhatsApp / chat display name</span>
-          <input
-            className="mt-1 w-full rounded-lg border p-3"
-            value={creatorName}
-            onChange={(e) => setCreatorName(e.target.value)}
-            placeholder="so we can tell your messages from the client's"
-          />
-        </label>
+        <div>
+          <label className="block">
+            <span className="text-sm font-medium">Your name in this chat</span>
+            <input
+              className="mt-1 w-full rounded-lg border p-3"
+              value={creatorName}
+              onChange={(e) => { setCreatorName(e.target.value); setPreview(null); }}
+              onBlur={runPreview}
+              placeholder="tap a name below, or type it exactly as it appears"
+            />
+          </label>
+          {checkingNames && <p className="mt-1 text-xs text-neutral-400">Checking the chat…</p>}
+          {preview && preview.senderNames.length > 0 && (
+            <div className="mt-2">
+              <p className="text-xs text-neutral-500">Who is you? Tap your name:</p>
+              <div className="mt-1 flex flex-wrap gap-2">
+                {preview.senderNames.map((n) => (
+                  <button
+                    key={n}
+                    type="button"
+                    onClick={() => { setCreatorName(n); setPreview(null); }}
+                    className={`rounded-full border px-3 py-1 text-xs ${creatorName === n ? "border-neutral-900 bg-neutral-900 text-white" : "hover:bg-neutral-50"}`}
+                  >
+                    {n}
+                  </button>
+                ))}
+              </div>
+              <p className="mt-1 text-xs text-neutral-400">
+                {preview.creatorCount} of {preview.messageCount} messages are yours.
+              </p>
+            </div>
+          )}
+          {preview?.warning && (
+            <p className="mt-2 rounded-lg bg-amber-50 p-3 text-xs text-amber-800">{preview.warning}</p>
+          )}
+        </div>
 
         {appSource === "xiaohongshu" ? (
           <div>
