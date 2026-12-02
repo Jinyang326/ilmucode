@@ -38,6 +38,14 @@ type CheckResult = {
   droppedByQuoteCheck: number;
 };
 
+/** left colour bar per status, so the group a term is in reads at a glance on a phone */
+const STATUS_BAR: Record<string, string> = {
+  agreed: "border-l-green-600",
+  proposed: "border-l-amber-500",
+  rejected: "border-l-red-500",
+  unclear: "border-l-neutral-400",
+};
+
 const STATUS_STYLE: Record<string, string> = {
   agreed: "bg-green-100 text-green-800",
   proposed: "bg-amber-100 text-amber-800",
@@ -196,51 +204,73 @@ export default function DealPage() {
     .filter((o) => o.outcome !== "accepted")
     .reduce((s, o) => s + Number(o.amount_at_risk), 0);
 
+  // What the chat never covered. The gaps matter as much as what was agreed:
+  // usage rights and payment date are the two that cost creators most often.
+  const missingKinds = (["deliverable", "fee", "deadline", "revisions", "usage_rights", "payment_date"] as const)
+    .filter((k) => !data.terms.some((t) => t.kind === k))
+    .map((k) => k.replace("_", " "));
+
   return (
-    <main className="mx-auto min-h-dvh max-w-md px-4 pb-24 pt-8">
-      <Link href="/" className="text-sm text-neutral-400">← All deals</Link>
-      <div className="mt-2 flex items-start justify-between">
-        <div>
-          <h1 className="text-2xl font-bold">{data.deal.client_name}</h1>
-          <p className="text-sm text-neutral-500 capitalize">{data.deal.app_source} · {data.messages.length} messages</p>
-        </div>
+    <main className="mx-auto min-h-dvh max-w-md bg-[#FBFAF8] px-4 pb-24">
+      <header className="sticky top-0 z-10 -mx-4 flex items-center gap-2.5 border-b border-neutral-200 bg-white px-4 py-3">
+        <Link href="/" aria-label="Back to all deals" className="shrink-0 text-neutral-900">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+            <path d="M15 18l-6-6 6-6" />
+          </svg>
+        </Link>
+        <span className="min-w-0 flex-grow">
+          <span className="block truncate text-[15px] font-semibold leading-tight">{data.deal.client_name}</span>
+          <span className="block truncate text-[11px] text-neutral-500">{data.messages.length} messages</span>
+        </span>
+        <span className="shrink-0 rounded bg-neutral-800 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wide text-white">
+          {data.deal.app_source}
+        </span>
         {!data.deal.is_demo && (
-          <button onClick={removeDeal} className="rounded-lg border border-red-200 p-2 text-xs text-red-600">
+          <button onClick={removeDeal} className="shrink-0 rounded border border-red-200 px-2 py-1 text-[11px] text-red-600">
             Delete
           </button>
         )}
-      </div>
+      </header>
 
       {data.deal.is_demo && (
-        <p className="mt-3 rounded-lg bg-blue-50 p-3 text-xs text-blue-800">
+        <p className="mt-3 rounded bg-blue-50 px-2.5 py-1.5 text-[11px] leading-snug text-blue-800">
           Sample data — this demo deal is labelled as sample and needs no login.
         </p>
       )}
 
-      <div className="mt-4 rounded-xl bg-neutral-900 p-4 text-white">
-        <p className="text-xs uppercase tracking-wide text-neutral-400">RM protected on this deal</p>
-        <p className="text-3xl font-bold">{rm(rmProtected)}</p>
-        <p className="mt-1 text-xs text-neutral-400">
-          Counted from {data.outcomes.filter((o) => o.outcome !== "accepted").length} flag(s) you pushed back on or re-priced.
+      <div className="mt-3 rounded-xl border border-neutral-200 bg-white px-4 py-3">
+        <p className="text-[10px] font-semibold uppercase tracking-wide text-neutral-500">RM protected on this deal</p>
+        <p className="mt-1 text-[28px] font-bold leading-none tracking-tight">{rm(rmProtected)}</p>
+        <p className="mt-1.5 text-[11px] leading-snug text-neutral-500">
+          {rmProtected > 0
+            ? `From ${data.outcomes.filter((o) => o.outcome !== "accepted").length} flag(s) you pushed back on or re-priced.`
+            : "Counts up when you push back on or re-price a flagged ask."}
         </p>
       </div>
 
       {data.coverage.gaps.length > 0 && (
-        <div className="mt-4 rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-900">
-          <p className="font-semibold">Coverage check</p>
-          <ul className="mt-1 list-disc pl-5 text-xs">
-            {data.coverage.gaps.map((g) => <li key={g}>{g}</li>)}
-          </ul>
-          <p className="mt-1 text-xs">Ask the client: is part of this deal on another app?</p>
+        <div className="mt-2.5 flex gap-2 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2.5">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#B4530A" strokeWidth="2" className="mt-px shrink-0" aria-hidden="true">
+            <circle cx="12" cy="12" r="9" />
+            <path d="M12 8v5M12 16.5v.01" />
+          </svg>
+          <span className="text-[11px] leading-snug text-amber-900">
+            {data.coverage.gaps.map((g) => <span key={g} className="block font-semibold">{g}</span>)}
+            <span className="mt-0.5 block">Part of this deal may be on another app.</span>
+          </span>
         </div>
       )}
 
-      <div className="mt-6 flex gap-2">
+      <div className="mt-3 flex gap-1.5">
         {(["ledger", "check", "rates"] as const).map((t) => (
           <button
             key={t}
             onClick={() => setTab(t)}
-            className={`flex-1 rounded-lg p-2 text-sm font-medium ${tab === t ? "bg-neutral-900 text-white" : "border"}`}
+            className={`whitespace-nowrap rounded-lg px-3 py-1.5 text-[12px] font-semibold ${
+              tab === t
+                ? "bg-neutral-900 text-white"
+                : "border border-neutral-200 bg-white text-neutral-500"
+            }`}
           >
             {t === "ledger" ? "Ledger" : t === "check" ? "Before you reply" : "Rate card"}
           </button>
@@ -248,23 +278,19 @@ export default function DealPage() {
       </div>
 
       {tab === "ledger" && (
-        <section className="mt-4 space-y-4">
-          <p className="text-xs text-neutral-400">
-            Every term links to its source message. Tap Edit to correct anything.
-          </p>
+        <section className="mt-3 space-y-3">
+          <p className="text-[11px] text-neutral-400">Every term links to the message it came from.</p>
           {(() => {
             const agreed = data.terms.filter((t) => t.status === "agreed");
             const pending = data.terms.filter((t) => t.status === "proposed" || t.status === "unclear");
             const rejected = data.terms.filter((t) => t.status === "rejected");
-            const Group = ({ title, hint, items, tone }: { title: string; hint: string; items: Term[]; tone: string }) => (
+            const Group = ({ title, items, tone }: { title: string; items: Term[]; tone: string }) => (
               items.length === 0 ? null : (
                 <div>
-                  <div className="flex items-baseline justify-between">
-                    <h3 className={`text-sm font-semibold ${tone}`}>{title}</h3>
-                    <span className="text-xs text-neutral-400">{items.length}</span>
-                  </div>
-                  <p className="text-xs text-neutral-400">{hint}</p>
-                  <div className="mt-2 space-y-2">
+                  <h3 className={`text-[11px] font-bold uppercase tracking-wide ${tone}`}>
+                    {title} · {items.length}
+                  </h3>
+                  <div className="mt-1.5 space-y-1.5">
                     {items.map((t) => <TermCard key={t.id} term={t} dealId={id} onSaved={load} demo={data.deal.is_demo} />)}
                   </div>
                 </div>
@@ -272,12 +298,18 @@ export default function DealPage() {
             );
             return (
               <>
-                <Group title="Agreed" hint="Locked in writing or accepted by both sides." items={agreed} tone="text-green-700" />
-                <Group title="Pending" hint="Asked or offered, no decision yet — these are what the outcome taps settle." items={pending} tone="text-amber-700" />
-                <Group title="Declined" hint="You said no, or the client dropped it." items={rejected} tone="text-neutral-500" />
+                <Group title="Agreed" items={agreed} tone="text-green-700" />
+                <Group title="Pending" items={pending} tone="text-amber-700" />
+                <Group title="Declined" items={rejected} tone="text-neutral-500" />
                 {data.terms.length === 0 && (
                   <p className="rounded-xl border border-dashed p-6 text-center text-sm text-neutral-400">
                     No terms extracted yet.
+                  </p>
+                )}
+                {data.terms.length > 0 && missingKinds.length > 0 && (
+                  <p className="rounded-xl border border-dashed border-neutral-300 bg-neutral-50 px-3 py-2.5 text-[11px] leading-snug text-neutral-600">
+                    <span className="font-semibold text-neutral-900">Never mentioned:</span>{" "}
+                    {missingKinds.join(" · ")}
                   </p>
                 )}
               </>
@@ -556,24 +588,27 @@ function TermCard({ term, dealId, onSaved, demo }: { term: Term; dealId: string;
   }
 
   return (
-    <div className="rounded-xl border p-4">
-      <div className="flex items-center justify-between">
-        <span className="text-xs uppercase tracking-wide text-neutral-400">{term.kind.replace("_", " ")}</span>
-        <span className="flex items-center gap-2">
-          <span className={`rounded px-2 py-0.5 text-xs font-medium ${STATUS_STYLE[term.status]}`}>{term.status}</span>
-          {!demo && !editing && (
-            <button onClick={() => setEditing(true)} className="text-xs text-blue-600 underline">Edit</button>
-          )}
-        </span>
+    <div className={`rounded-lg border border-l-[3px] bg-white px-3 py-2.5 ${STATUS_BAR[term.status]}`}>
+      <div className="flex items-center gap-2">
+        <span className="text-[10px] font-semibold uppercase tracking-wide text-neutral-400">{term.kind.replace("_", " ")}</span>
+        {term.status === "unclear" && (
+          <span className={`rounded px-1.5 py-0.5 text-[10px] font-medium ${STATUS_STYLE[term.status]}`}>unclear</span>
+        )}
+        <span className="flex-grow" />
+        {term.amount != null && !editing && (
+          <span className="text-sm font-bold tabular-nums">{rm(Number(term.amount))}</span>
+        )}
+        {!demo && !editing && (
+          <button onClick={() => setEditing(true)} className="text-[11px] font-medium text-neutral-500 underline">Edit</button>
+        )}
       </div>
       {!editing ? (
         <>
-          <p className="mt-2 text-sm">{term.description}</p>
-          {term.amount != null && <p className="mt-1 font-semibold">{rm(Number(term.amount))}</p>}
+          <p className="mt-0.5 text-[13px] leading-snug">{term.description}</p>
           {term.messages && (
-            <details className="mt-2">
-              <summary className="cursor-pointer text-xs text-blue-600">Show source message</summary>
-              <blockquote className="mt-2 rounded bg-neutral-50 p-3 text-xs text-neutral-600">
+            <details className="mt-1.5">
+              <summary className="cursor-pointer text-[11px] text-neutral-500">Show source message</summary>
+              <blockquote className="mt-1.5 rounded bg-neutral-50 p-2 text-[11px] leading-snug text-neutral-600">
                 “{term.quote}”
                 <br />
                 <span className="text-neutral-400">
