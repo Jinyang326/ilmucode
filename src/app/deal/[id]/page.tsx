@@ -241,6 +241,25 @@ export default function DealPage() {
               No terms extracted yet.
             </p>
           )}
+
+          <h3 className="pt-2 text-sm font-semibold">Written records (confirmation messages)</h3>
+          <p className="text-xs text-neutral-400">
+            Each record is what you chose to lock in writing, at that moment.
+          </p>
+          {data.messages.filter((m) => m.sender === "creator" && m.body.length > 0).length > 0 ? (
+            data.messages
+              .filter((m) => m.sender === "creator")
+              .map((m) => (
+                <div key={m.id} className="rounded-xl border border-green-200 bg-green-50 p-4">
+                  <p className="text-xs text-neutral-400">{new Date(m.sent_at).toLocaleString()}</p>
+                  <p className="mt-1 whitespace-pre-wrap text-sm">{m.body}</p>
+                </div>
+              ))
+          ) : (
+            <p className="rounded-xl border border-dashed p-4 text-center text-xs text-neutral-400">
+              No written records yet — save one after you agree terms with the client.
+            </p>
+          )}
         </section>
       )}
 
@@ -315,12 +334,15 @@ export default function DealPage() {
                         </button>
                         <button
                           onClick={sendConfirmation}
-                          disabled={savingRecord}
-                          className="rounded-lg bg-neutral-900 p-3 text-sm font-semibold text-white disabled:opacity-50"
+                          disabled={savingRecord || recordSaved}
+                          className={`rounded-lg p-3 text-sm font-semibold text-white disabled:opacity-50 ${recordSaved ? "bg-green-700" : "bg-neutral-900"}`}
                         >
-                          {savingRecord ? "Saving…" : "Save as written record"}
+                          {savingRecord ? "Saving…" : recordSaved ? "Saved ✓" : "Save as written record"}
                         </button>
                       </div>
+                      {recordSaved && (
+                        <p className="mt-2 text-xs text-green-700">Saved ✓ — now log the outcome below.</p>
+                      )}
                     </div>
                   )}
                   <div className="rounded-xl border p-4">
