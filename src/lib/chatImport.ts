@@ -31,7 +31,7 @@ export function parseWhatsApp(
   let current: ParsedMessage | null = null;
 
   for (const line of lines) {
-    let m = line.match(DATE_LINE);
+    const m = line.match(DATE_LINE);
     if (!m) {
       // Chinese-locale export: [2026/11/30 上午10:24:26] 名字: 内容
       const zh = line.match(DATE_LINE_ZH);
