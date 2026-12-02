@@ -21,6 +21,10 @@ function ok(content: string): Response {
   return new Response(JSON.stringify({ choices: [{ message: { content } }] }), { status: 200 });
 }
 
+function okWithUsage(content: string, usage: { prompt_tokens: number; completion_tokens: number }): Response {
+  return new Response(JSON.stringify({ choices: [{ message: { content } }], usage }), { status: 200 });
+}
+
 function fail(status: number, code: string | null, retryAfter?: string): Response {
   const headers: Record<string, string> = {};
   if (code) headers["x-ilmu-error-code"] = code;
@@ -260,6 +264,48 @@ describe("extractTerms", () => {
     await extractTerms(cfg, msgs);
     const headers = (fetchMock.mock.calls[0] as unknown[])[1] as RequestInit;
     expect((headers.headers as Record<string, string>)["X-ILMU-No-Capture"]).toBe("true");
+  });
+
+  it("calls only the model given in opts.models, with no fallback", async () => {
+    const msgs = thread(1);
+    const fetchMock = vi.fn(async () => ok("not json")); // bad JSON would normally trigger the fallback
+    vi.stubGlobal("fetch", fetchMock);
+    const err = await extractTerms(cfg, msgs, { models: ["ilmu-mini-v3.3"] }).catch((e) => e);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(sent(fetchMock.mock.calls[0]).model).toBe("ilmu-mini-v3.3");
+    expect((err as Error).message).toContain("ilmu-mini-v3.3");
+    expect((err as Error).message).not.toContain("both models");
+  });
+
+  it("reports usage numbers from a successful response through onUsage", async () => {
+    // 45 messages = 2 windows, so two calls with only the given model
+    const msgs = thread(45);
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(okWithUsage(termFor(msgs[39]), { prompt_tokens: 120, completion_tokens: 30 }))
+      .mockResolvedValueOnce(okWithUsage(termFor(msgs[44]), { prompt_tokens: 200, completion_tokens: 0 }));
+    vi.stubGlobal("fetch", fetchMock);
+    const seen: { model: string; promptTokens: number; completionTokens: number; ms: number }[] = [];
+    const r = await extractTerms({ ...cfg, onUsage: (u) => seen.push(u) }, msgs, {
+      models: ["ilmu-mini-v3.3"],
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(r.terms).toHaveLength(2);
+    expect(seen.map((u) => [u.model, u.promptTokens, u.completionTokens])).toEqual([
+      ["ilmu-mini-v3.3", 120, 30],
+      ["ilmu-mini-v3.3", 200, 0],
+    ]);
+    for (const u of seen) expect(u.ms).toBeGreaterThanOrEqual(0);
+  });
+
+  it("reports zero tokens when the response has no usage object", async () => {
+    const msgs = thread(1);
+    vi.stubGlobal("fetch", vi.fn(async () => ok(termFor(msgs[0]))));
+    const seen: { model: string; promptTokens: number; completionTokens: number }[] = [];
+    await extractTerms({ ...cfg, onUsage: (u) => seen.push(u) }, msgs, { models: ["ilmu-mini-v3.3"] });
+    expect(seen).toHaveLength(1);
+    expect(seen[0].promptTokens).toBe(0);
+    expect(seen[0].completionTokens).toBe(0);
   });
 });
 

@@ -8,6 +8,7 @@
     "start": "next start",
     "lint": "eslint",
     "test": "vitest run",
+    "model-test": "vitest run --config vitest.modeltest.config.ts",
     "e2e": "E2E_ALLOW_REMOTE=1 playwright test"
   },
   "dependencies": {
