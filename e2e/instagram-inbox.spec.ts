@@ -67,11 +67,13 @@ test("a. seeded connection syncs and the consent cards appear without message te
   await expect(page.getByText("You don't follow each other.")).toBeVisible();
   await expect(page.getByText("We haven't read this chat.")).toHaveCount(2);
 
-  // no request asked for message text anywhere yet
+  // no request asked for the text field itself ("message" as an exact field
+  // token, so "messages.limit(1)..." does not count)
+  const TEXT_FIELD = /(^|[{,])message([,}]|$)/;
   const { graphRequests } = await mockCalls();
   expect(graphRequests.length).toBeGreaterThan(0);
   for (const r of graphRequests) {
-    expect(r.fields).not.toMatch(/\bmessage\b/);
+    expect(TEXT_FIELD.test(r.fields)).toBe(false);
   }
 });
 
@@ -88,11 +90,12 @@ test("b. Yes opens the deal with the mock's terms", async ({ page }) => {
   await expect(page.getByText("RM500 fee").first()).toBeVisible();
   await expect(page.getByText("1 Douyin video").first()).toBeVisible();
 
-  // the history was read: the conversation node was asked for message
+  // the history was read: the conversation node was asked for the text field
+  const TEXT_FIELD = /(^|[{,])message([,}]|$)/;
   const { graphRequests } = await mockCalls();
-  expect(graphRequests.some((r) => r.path === `/${CONV_YES}` && r.fields.includes("message"))).toBe(true);
-  // the No conversation was never asked for message text
-  expect(graphRequests.some((r) => r.path === `/${CONV_NO}` && r.fields.includes("message"))).toBe(false);
+  expect(graphRequests.some((r) => r.path === `/${CONV_YES}` && TEXT_FIELD.test(r.fields))).toBe(true);
+  // the No conversation was never asked for it
+  expect(graphRequests.some((r) => r.path === `/${CONV_NO}` && TEXT_FIELD.test(r.fields))).toBe(false);
 });
 
 test("c. No makes the second card disappear, its chat never read", async ({ page }) => {
@@ -103,9 +106,10 @@ test("c. No makes the second card disappear, its chat never read", async ({ page
   await page.getByRole("button", { name: "No" }).click();
   await expect(page.getByText("No Brand messaged you.")).toHaveCount(0, { timeout: 10_000 });
 
-  // still no message text was requested for the No conversation
+  // still no text field was requested for the No conversation
+  const TEXT_FIELD = /(^|[{,])message([,}]|$)/;
   const { graphRequests } = await mockCalls();
-  expect(graphRequests.some((r) => r.path === `/${CONV_NO}` && r.fields.includes("message"))).toBe(false);
+  expect(graphRequests.some((r) => r.path === `/${CONV_NO}` && TEXT_FIELD.test(r.fields))).toBe(false);
   // and nothing was ever stored for it: no messages row references its messages
   const admin = createClient(
     process.env.NEXT_PUBLIC_SUPABASE_URL!,

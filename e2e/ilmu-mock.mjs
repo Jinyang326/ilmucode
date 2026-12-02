@@ -193,7 +193,7 @@ const server = http.createServer((req, res) => {
     res.end(
       `<!doctype html><html><body><h1>Fake Instagram login</h1>` +
         `<p>state: ${state.slice(0, 12)}…</p>` +
-        `<a id="continue" href="/api/connect/instagram/callback?code=e2e-fake-code&state=${encodeURIComponent(state)}">Continue</a>` +
+        `<a id="continue" href="http://127.0.0.1:3100/api/connect/instagram/callback?code=e2e-fake-code&state=${encodeURIComponent(state)}">Continue</a>` +
         `</body></html>`
     );
     return;

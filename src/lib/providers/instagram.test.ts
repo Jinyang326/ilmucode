@@ -195,12 +195,18 @@ describe("syncInstagram", () => {
     });
     // no request asked for the message field ("message" as a token, so
     // "messages" itself does not count)
+    const TEXT_FIELD = /(?:^|,|\{)message(?:,|\}|$)/;
     for (const call of graph.calls) {
       const fields = call.params.get("fields") ?? "";
       if (fields.includes("messages")) {
-        expect(/(?:^|,|\{)message(?:,|\}|$)/.test(fields)).toBe(false);
+        expect(TEXT_FIELD.test(fields)).toBe(false);
       }
     }
+    // the pending-card request asks exactly who/when fields, never the text
+    const pendingCardCall = graph.calls.find((c) => c.path === "/t-1000000001_1");
+    expect(pendingCardCall).toBeTruthy();
+    expect(pendingCardCall!.params.get("fields")).toBe("messages.limit(1){from,to,created_time}");
+    expect(TEXT_FIELD.test(pendingCardCall!.params.get("fields") ?? "")).toBe(false);
     // the profile endpoint was called for the peer
     expect(graph.calls.some((c) => c.path === `/${PEER_ID}`)).toBe(true);
     // and last_synced_at was stamped
