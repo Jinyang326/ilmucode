@@ -140,13 +140,35 @@ describe("appendToDeal", () => {
     expect(sentThread).toContain("[NAME] here");
   });
 
-  it("sends up to 10 earlier messages as context and keeps only terms on new messages", async () => {
-    const earlier = Array.from({ length: 15 }, (_, i) => ({
-      sender: "client" as const,
-      body: `older message ${i}`,
-    }));
+  it("keeps a term on a new message and points it at the right row when there is context", async () => {
+    // 3 earlier messages: the new message's ledger index is 3, not 0
+    const earlier = [
+      { sender: "client" as const, body: "older message 0" },
+      { sender: "client" as const, body: "older message 1" },
+      { sender: "client" as const, body: "older message 2" },
+    ];
     const { db, inserted } = fakeDb({ earlier });
-    // a term pointing at a context message (index 0) and one at the new message (index 10)
+    // a term at index 3 quoting the new message's exact words
+    vi.stubGlobal("fetch", mockIlmu(termsReply(3, "can you do a video")));
+    const r = await appendToDeal(db as never, {
+      dealId: "deal-1",
+      ownerId: "user-1",
+      messages: [{ externalId: "m-1", sender: "client", sentAt: new Date(), body: "can you do a video" }],
+      names: [],
+    });
+    expect(r).toEqual({ added: 1, termCount: 1 });
+    expect(inserted.messages).toHaveLength(1);
+    expect(inserted.terms?.[0].source_message_id).toBe(inserted.messages?.[0].id);
+  });
+
+  it("inserts no term when the model points at a context message", async () => {
+    const earlier = [
+      { sender: "client" as const, body: "older message 0" },
+      { sender: "client" as const, body: "older message 1" },
+      { sender: "client" as const, body: "older message 2" },
+    ];
+    const { db, inserted } = fakeDb({ earlier });
+    // a term at index 0 quoting the first context message's exact words
     vi.stubGlobal("fetch", mockIlmu(termsReply(0, "older message 0")));
     const r = await appendToDeal(db as never, {
       dealId: "deal-1",
@@ -154,11 +176,23 @@ describe("appendToDeal", () => {
       messages: [{ externalId: "m-1", sender: "client", sentAt: new Date(), body: "can you do a video" }],
       names: [],
     });
-    // the thread holds the last 10 earlier messages plus the new one
-    expect(sentThread.match(/^\[\d+\]/gm)?.length).toBe(11);
-    expect(sentThread).toContain("older message 5");
-    expect(sentThread).not.toContain("older message 4");
     expect(r).toEqual({ added: 1, termCount: 0 });
+    expect(inserted.terms).toBeUndefined();
+  });
+
+  it("inserts nothing when the ILMU call fails (extraction before insert)", async () => {
+    const { db, inserted } = fakeDb({});
+    const fetchMock = vi.fn(async () => new Response("error", { status: 500 }));
+    vi.stubGlobal("fetch", fetchMock);
+    const err = await appendToDeal(db as never, {
+      dealId: "deal-1",
+      ownerId: "user-1",
+      messages: [{ externalId: "m-1", sender: "client", sentAt: new Date(), body: "hello" }],
+      names: [],
+    }).catch((e) => e);
+    expect((err as Error).message).toContain("extraction failed");
+    expect(fetchMock).toHaveBeenCalledTimes(2); // both models tried
+    expect(inserted.messages).toBeUndefined();
     expect(inserted.terms).toBeUndefined();
   });
 

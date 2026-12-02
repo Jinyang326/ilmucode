@@ -31,16 +31,20 @@ function fakeDb(): { db: unknown; state: FakeDb } {
   const db = {
     from: (table: string) => {
       const filters: [string, unknown][] = [];
+      let singleResult: unknown = null;
+      let upsertPending = false;
       const obj: Record<string, unknown> = {
         select: vi.fn(() => obj),
         eq: vi.fn((col: string, val: unknown) => (filters.push([col, val]), obj)),
         not: vi.fn(() => obj),
         order: vi.fn(() => obj),
         limit: vi.fn(() => obj),
-        maybeSingle: vi.fn(() => obj),
-        single: vi.fn(() => obj),
+        maybeSingle: vi.fn(() => ((singleResult = "maybe"), obj)),
+        single: vi.fn(() => ((singleResult = "single"), obj)),
         upsert: vi.fn((row: Record<string, unknown>) => {
           state.conversations.push({ id: `conv-${state.conversations.length + 1}`, ...row });
+          // the select right after this upsert returns the row array
+          upsertPending = true;
           return obj;
         }),
         update: vi.fn((patch: Record<string, unknown>) => {
@@ -54,9 +58,6 @@ function fakeDb(): { db: unknown; state: FakeDb } {
           return obj;
         }),
       };
-      let singleResult: unknown = null;
-      obj.single = vi.fn(() => ((singleResult = "pending"), obj));
-      obj.maybeSingle = vi.fn(() => ((singleResult = "maybe"), obj));
       obj.then = (onOk: (v: unknown) => void) => {
         // select results by table and filters
         let data: unknown = null;
@@ -69,7 +70,8 @@ function fakeDb(): { db: unknown; state: FakeDb } {
         } else if (table === "conversations") {
           let rows = state.conversations;
           for (const [col, val] of filters) rows = rows.filter((r) => r[col] === val);
-          data = singleResult === "maybe" ? rows[0] ?? null : rows;
+          // a select after upsert returns the upserted row as an array
+          data = upsertPending || singleResult !== "maybe" ? rows : rows[0] ?? null;
         } else if (table === "messages") {
           data = state.insertedMessages.map((row) => ({ external_id: row.external_id, sender: row.sender, body: row.body }));
         } else if (table === "deals") {
@@ -106,9 +108,11 @@ function graphHandler(scenario: {
     if (path === `/${IG_ACCOUNT}/conversations`) {
       return json({ data: scenario.conversations });
     }
-    // conversation node: either the newest message (from,to,created_time) or the full list
+    // the conversation node: either the newest message (from,to,created_time) or the full list.
+    // "message" must be an exact field token, not the substring of "messages"
+    const wantsText = /(?:^|,|\{)message(?:,|\}|$)/.test(url.searchParams.get("fields") ?? "");
     const conversationMessages = scenario.messages.find((m) => m.conversationId === path.slice(1));
-    if (conversationMessages && url.searchParams.get("fields")?.includes("message")) {
+    if (conversationMessages && wantsText) {
       const sorted = [...conversationMessages.messages].sort((a, b) => b.created_time.localeCompare(a.created_time));
       return json({
         messages: { data: sorted.map((m) => ({ id: m.id, created_time: m.created_time, from: { id: m.from }, message: m.message })) },
@@ -189,11 +193,12 @@ describe("syncInstagram", () => {
       follows_peer: false,
       // consent stays unset in the payload; the column default 'pending' applies in the real db
     });
-    // no request asked for the message field
+    // no request asked for the message field ("message" as a token, so
+    // "messages" itself does not count)
     for (const call of graph.calls) {
       const fields = call.params.get("fields") ?? "";
       if (fields.includes("messages")) {
-        expect(fields).not.toMatch(/\bmessage\b/);
+        expect(/(?:^|,|\{)message(?:,|\}|$)/.test(fields)).toBe(false);
       }
     }
     // the profile endpoint was called for the peer
@@ -263,9 +268,9 @@ describe("syncInstagram", () => {
     });
     vi.stubGlobal("fetch", graph.fetchMock);
 
-    // first sync: both messages are new
+    // first sync: both messages are new (the count is of messages, not conversations)
     const first = await syncInstagram(db as never, connection());
-    expect(first.newMessages).toBe(1);
+    expect(first.newMessages).toBe(2);
     expect(state.insertedMessages).toHaveLength(2);
 
     // second sync: mid-2 already has row-external_id stored → appendToDeal skips it
@@ -303,6 +308,32 @@ describe("syncInstagram", () => {
     expect(state.conversations).toHaveLength(1);
     expect(state.conversations[0]).toMatchObject({ external_id: "t-1000000001_1" });
     expect(r.newConversations).toBe(1);
+  });
+
+  it("picks the other person as the peer when her own reply is the newest message", async () => {
+    const { db, state } = fakeDb();
+    const graph = graphHandler({
+      conversations: [{ id: "t-1000000001_3", updated_time: "2026-12-01T12:00:00+0000" }],
+      messages: [
+        {
+          conversationId: "t-1000000001_3",
+          // newest message (only one) is FROM her account TO the peer
+          messages: [{ id: "mid-5", from: IG_ACCOUNT, to: PEER_ID, created_time: "2026-12-01T12:00:00+0000", message: "sure, I can do it" }],
+        },
+      ],
+      profiles: {
+        [PEER_ID]: { username: "brand_person", name: "Brand Person", is_user_follow_business: false, is_business_follow_user: false },
+      },
+    });
+    vi.stubGlobal("fetch", graph.fetchMock);
+
+    const r = await syncInstagram(db as never, connection());
+    expect(r.newConversations).toBe(1);
+    // the card's peer is the other person, not her own account
+    expect(state.conversations[0]).toMatchObject({ peer_handle: "brand_person", peer_name: "Brand Person" });
+    // the profile endpoint was called for the peer, not for her account
+    expect(graph.calls.some((c) => c.path === `/${PEER_ID}`)).toBe(true);
+    expect(graph.calls.some((c) => c.path === `/${IG_ACCOUNT}` && c.params.get("fields")?.includes("is_user_follow_business"))).toBe(false);
   });
 
   it("marks the connection error when the Graph API returns code 190", async () => {

@@ -8,10 +8,13 @@ import { upsertConversation, decide, NotFoundError } from "./consent";
 function fakeDb(opts: {
   conversations?: Record<string, unknown>[];
   connections?: Record<string, unknown>[];
+  /** when true, the conditional link update matches no row (double-yes race) */
+  raceLink?: boolean;
 }) {
   const conversations = opts.conversations ?? [];
   const connections = opts.connections ?? [];
   const insertedDeals: Record<string, unknown>[] = [];
+  const deletedDeals: unknown[] = [];
 
   const db = {
     from: (table: string) => {
@@ -19,6 +22,15 @@ function fakeDb(opts: {
       const obj: Record<string, unknown> = {
         eq: vi.fn((col: string, val: unknown) => {
           filters.push([col, val]);
+          return obj;
+        }),
+        is: vi.fn((col: string, val: unknown) => {
+          filters.push([col, val]);
+          return obj;
+        }),
+        delete: vi.fn(() => {
+          // applied when the builder is awaited, so .eq filters are in place
+          pendingDelete = table;
           return obj;
         }),
         single: vi.fn(() => obj),
@@ -44,20 +56,30 @@ function fakeDb(opts: {
           return obj;
         }),
         insert: vi.fn((row: Record<string, unknown>) => {
-          if (table === "deals") insertedDeals.push(row);
-          pending = { data: [{ id: `deal-${insertedDeals.length}`, ...row }] };
+          if (table === "deals") {
+            const withId = { id: `deal-${insertedDeals.length + 1}`, ...row };
+            insertedDeals.push(withId);
+            pending = { data: [withId] };
+          } else {
+            pending = { data: [{ id: `row-${Date.now()}`, ...row }] };
+          }
           return obj;
         }),
         update: vi.fn((patch: Record<string, unknown>) => {
-          // applied when the builder is awaited, so .eq filters are in place
+          // applied when the builder is awaited (filters then in place);
+          // an update clears any insert/upsert result pending on this builder
           pendingUpdate = { table, patch };
+          pending = null;
           return obj;
         }),
       };
       const apply = (t: string): Record<string, unknown> | null => {
         if (t === "conversations") {
           let rows = conversations;
-          for (const [col, val] of filters) rows = rows.filter((r) => r[col] === val);
+          for (const [col, val] of filters) {
+            // is(deal_id, null) matches both null and unset (the column default)
+            rows = val === null ? rows.filter((r) => r[col] == null) : rows.filter((r) => r[col] === val);
+          }
           return rows[0] ?? null;
         }
         if (t === "connections") {
@@ -72,10 +94,22 @@ function fakeDb(opts: {
       // update is applied at await time, so .eq filters are in place
       let pending: { data: unknown } | null = null;
       let pendingUpdate: { table: string; patch: Record<string, unknown> } | null = null;
+      let pendingUpdateLink = false;
+      let linkRows: Record<string, unknown>[] = [];
+      let pendingDelete: string | null = null;
       let unwrap = false;
       const applyUpdate = (u: { table: string; patch: Record<string, unknown> }) => {
         const idFilter = filters.find(([c]) => c === "id");
         if (u.table === "conversations" && idFilter) {
+          // the conditional link update: it matches only rows whose deal_id
+          // is still null; the race simulation says it doesn't, and the
+          // winner linked its own deal there instead
+          const nullFilter = filters.find(([c]) => c === "deal_id");
+          if (nullFilter && opts.raceLink) {
+            const row = conversations.find((c) => c.id === idFilter[1]);
+            if (row) row.deal_id = "deal-winner";
+            return;
+          }
           const row = conversations.find((c) => c.id === idFilter[1]);
           if (row) Object.assign(row, u.patch);
         }
@@ -88,18 +122,43 @@ function fakeDb(opts: {
       obj.single = vi.fn(() => ((unwrap = true), obj));
       obj.maybeSingle = vi.fn(() => ((unwrap = true), obj));
       obj.then = (onOk: (v: unknown) => void) => {
+        if (pendingDelete === "deals") {
+          const idFilter = filters.find(([c]) => c === "id");
+          if (idFilter) {
+            const row = insertedDeals.find((d) => d.id === idFilter[1]);
+            if (row) deletedDeals.push(row);
+          }
+          pendingDelete = null;
+        }
         if (pendingUpdate) {
+          // a link update's .select returns the rows matched BEFORE the patch
+          // applied, captured here with the filters now in place
+          if (pendingUpdate.table === "conversations" && "deal_id" in pendingUpdate.patch) {
+            const idFilter = filters.find(([c]) => c === "id");
+            const nullFilter = filters.find(([c]) => c === "deal_id");
+            const matched =
+              idFilter && nullFilter && !opts.raceLink
+                ? conversations.filter((c) => c.id === idFilter[1] && c.deal_id == null)
+                : [];
+            linkRows = matched.map((c) => ({ id: c.id }));
+            pendingUpdateLink = true;
+          }
           applyUpdate(pendingUpdate);
           pendingUpdate = null;
         }
-        const rows = pending ? pending.data : apply(table);
+        let rows = pending ? pending.data : apply(table);
+        // the conditional link update's .select returns the pre-patch matches
+        if (pendingUpdateLink) {
+          rows = linkRows;
+          pendingUpdateLink = false;
+        }
         const data = unwrap ? (Array.isArray(rows) ? rows[0] ?? null : rows) : rows;
         return Promise.resolve({ data, error: null }).then(onOk);
       };
       return obj;
     },
   };
-  return { db, conversations, insertedDeals };
+  return { db, conversations, insertedDeals, deletedDeals };
 }
 
 beforeEach(() => {
@@ -199,6 +258,22 @@ describe("decide", () => {
     });
     await decide(db as never, "user-2", "conv-1", "yes", { loadHistory: async () => [] });
     expect(insertedDeals[0]).toMatchObject({ client_name: "wa_handle", app_source: "whatsapp" });
+  });
+
+  it("a second Yes racing the first deletes its extra deal and uses the linked one", async () => {
+    // the initial read sees no deal linked; the conditional link update then
+    // matches no row because the first request linked one in between
+    const { db, conversations, insertedDeals, deletedDeals } = fakeDb({
+      raceLink: true,
+      conversations: [pendingConv({ peer_name: "Brand Person" })],
+      connections: [{ id: "conn-ig", provider: "instagram" }],
+    });
+    const r = await decide(db as never, "user-1", "conv-1", "yes", { loadHistory: async () => [] });
+    // the race loser's deal was deleted, and the winner's deal is the answer
+    expect(deletedDeals).toHaveLength(1);
+    expect(insertedDeals).toHaveLength(1); // the loser's own insert
+    expect(r.dealId).toBe("deal-winner"); // re-read after the failed link
+    expect(conversations[0].deal_id).toBe("deal-winner"); // the loser did not overwrite the winner
   });
 
   it("404s for a conversation of another user", async () => {

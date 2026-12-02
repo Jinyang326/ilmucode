@@ -32,7 +32,9 @@ const PROVIDERS = [
 export default function Inbox({ signedIn }: { signedIn: boolean }) {
   const [data, setData] = useState<InboxData | null>(null);
   const [busy, setBusy] = useState(false);
+  const [decidingId, setDecidingId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [connectError, setConnectError] = useState<string | null>(null);
   const router = useRouter();
 
   const load = useCallback(async () => {
@@ -47,6 +49,10 @@ export default function Inbox({ signedIn }: { signedIn: boolean }) {
 
   useEffect(() => {
     if (!signedIn) return;
+    // a failed connect comes back as ?connect_error=instagram
+    if (new URLSearchParams(window.location.search).get("connect_error") === "instagram") {
+      setConnectError("Instagram didn't connect. Try again, or check the account is a professional account in a business portfolio.");
+    }
     // one sync on load, then read whatever is there
     fetch("/api/sync", { method: "POST" })
       .catch(() => {})
@@ -67,18 +73,23 @@ export default function Inbox({ signedIn }: { signedIn: boolean }) {
 
   async function decide(conversationId: string, decision: "yes" | "no") {
     setError(null);
-    const res = await fetch("/api/inbox/decide", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ conversationId, decision }),
-    });
-    if (!res.ok) {
-      setError(((await res.json().catch(() => ({}))) as { error?: string }).error ?? "could not save the decision");
-      return;
+    setDecidingId(conversationId);
+    try {
+      const res = await fetch("/api/inbox/decide", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ conversationId, decision }),
+      });
+      if (!res.ok) {
+        setError(((await res.json().catch(() => ({}))) as { error?: string }).error ?? "could not save the decision");
+        return;
+      }
+      const r = (await res.json()) as { dealId?: string };
+      await load();
+      if (decision === "yes" && r.dealId) router.push(`/deal/${r.dealId}`);
+    } finally {
+      setDecidingId(null);
     }
-    const r = (await res.json()) as { dealId?: string };
-    await load();
-    if (decision === "yes" && r.dealId) router.push(`/deal/${r.dealId}`);
   }
 
   async function assign(itemId: string, dealId: string) {
@@ -115,6 +126,7 @@ export default function Inbox({ signedIn }: { signedIn: boolean }) {
         </button>
       </div>
       {error && <p className="mt-2 text-sm text-red-600">{error}</p>}
+      {connectError && <p className="mt-2 rounded-lg border border-amber-200 bg-amber-50 p-2 text-sm">{connectError}</p>}
       {needsReconnect && (
         <p className="mt-2 rounded-lg border border-amber-200 bg-amber-50 p-2 text-sm">
           {needsReconnect.provider === "instagram" ? "Reconnect Instagram" : "Reconnect a connection"} — its access expired.
@@ -162,11 +174,16 @@ export default function Inbox({ signedIn }: { signedIn: boolean }) {
             <div className="mt-2 flex gap-2">
               <button
                 onClick={() => decide(c.id, "yes")}
-                className="rounded-lg bg-neutral-900 px-3 py-1.5 text-sm text-white"
+                disabled={decidingId === c.id}
+                className="rounded-lg bg-neutral-900 px-3 py-1.5 text-sm text-white disabled:opacity-50"
               >
                 Yes, start recording
               </button>
-              <button onClick={() => decide(c.id, "no")} className="rounded-lg border px-3 py-1.5 text-sm">
+              <button
+                onClick={() => decide(c.id, "no")}
+                disabled={decidingId === c.id}
+                className="rounded-lg border px-3 py-1.5 text-sm disabled:opacity-50"
+              >
                 No
               </button>
             </div>

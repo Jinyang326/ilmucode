@@ -2,6 +2,8 @@
  * Appends new channel messages to an existing deal through the normal
  * pipeline: mask in code, then the ILMU extraction windowed the same way as
  * an import, so no message body is ever seen unmasked by the model.
+ * Extraction runs BEFORE anything is inserted: if the model call fails, the
+ * messages are not stored either, so the next sync retries them whole.
  */
 
 import { randomUUID } from "node:crypto";
@@ -53,35 +55,32 @@ export async function appendToDeal(
     body: m.body,
     external_id: m.externalId ?? null,
   }));
-  const { error: insertErr } = await db.from("messages").insert(rows);
-  if (insertErr) throw new Error(insertErr.message);
 
-  // context: the deal's latest messages before the new ones
+  // context: the deal's latest messages, read before anything is inserted
   const { data: earlier } = await db
     .from("messages")
     .select("sender, body")
     .eq("deal_id", dealId)
-    .not("id", "in", `(${rows.map((r) => `"${r.id}"`).join(",")})`)
     .order("sent_at", { ascending: false })
     .limit(CONTEXT_COUNT);
   const context = (earlier ?? []).slice().reverse() as { sender: "creator" | "client"; body: string }[];
 
+  // extract first: if the model call fails, nothing has been saved.
   // ledger indices: context keeps its numbers, the new messages continue after it
-  const contextLedger: LedgerMessage[] = context.map((m, i) => ({
-    index: i,
-    sender: m.sender,
-    body: m.body,
-  }));
-  const newLedger: LedgerMessage[] = masked.map((m, i) => ({
-    index: context.length + i,
-    sender: m.sender,
-    body: m.body,
-  }));
-  const result = await extractTerms(getIlmuConfig(), [...contextLedger, ...newLedger]);
-  // keep only terms whose source is a new message; a term on a context message
-  // was already extracted when that message arrived
+  const ledger: LedgerMessage[] = [
+    ...context.map((m, i) => ({ index: i, sender: m.sender, body: m.body })),
+    ...masked.map((m, i) => ({ index: context.length + i, sender: m.sender, body: m.body })),
+  ];
+  const result = await extractTerms(getIlmuConfig(), ledger);
+
+  // a term's source index counts the context too: only terms on a NEW message
+  // are ours to insert (a term on context was extracted when it arrived)
+  const offset = context.length;
+  const terms = result.terms.filter((t) => t.sourceMessageIndex >= offset);
   const newIds = rows.map((r) => r.id);
-  const terms = result.terms.filter((t) => newIds[t.sourceMessageIndex]);
+
+  const { error: insertErr } = await db.from("messages").insert(rows);
+  if (insertErr) throw new Error(insertErr.message);
 
   if (terms.length > 0) {
     const { error: termErr } = await db.from("terms").insert(
@@ -90,7 +89,7 @@ export async function appendToDeal(
         kind: t.kind,
         description: t.description,
         quote: t.quote,
-        source_message_id: newIds[t.sourceMessageIndex],
+        source_message_id: newIds[t.sourceMessageIndex - offset],
         status: t.status,
         amount: t.amount ?? null,
         updated_by: "ai",

@@ -97,15 +97,15 @@ export async function syncInstagram(db: SupabaseClient, connection: ConnectionRo
     for (const conversation of conversations) {
       const updated = new Date(conversation.updated_time.replace("+0000", "Z"));
       if (lastSyncedAt && updated <= lastSyncedAt) break; // newest first: nothing older is new
-      const isNew = await syncOneConversation(
+      const added = await syncOneConversation(
         db,
         connection,
         userId,
         conversation.id,
         updated
       );
-      if (isNew) out.newConversations += 1;
-      else out.newMessages += 1;
+      if (added.isNew) out.newConversations += 1;
+      out.newMessages += added.newMessages;
     }
 
     await db.from("connections").update({ last_synced_at: new Date().toISOString() }).eq("id", connection.id);
@@ -120,8 +120,9 @@ export async function syncInstagram(db: SupabaseClient, connection: ConnectionRo
 }
 
 /**
- * Handle one conversation from the list. Returns true when it is brand new
- * (a pending card was created), false when it already existed.
+ * Handle one conversation from the list. Returns whether it is brand new
+ * (a pending card was created) and how many messages were appended when it
+ * was already consented.
  * - new: read ONLY the newest message's from/to/created_time, then the
  *   sender's profile — never message text
  * - consented yes: its new messages are appended to the deal
@@ -132,7 +133,7 @@ async function syncOneConversation(
   userId: string,
   conversationId: string,
   lastMessageAt: Date
-): Promise<boolean> {
+): Promise<{ isNew: boolean; newMessages: number }> {
   const { data: existing } = await db
     .from("conversations")
     .select("id, consent, deal_id, external_id")
@@ -142,9 +143,10 @@ async function syncOneConversation(
 
   if (!existing) {
     await createPendingConversation(db, connection, userId, conversationId, lastMessageAt);
-    return true;
+    return { isNew: true, newMessages: 0 };
   }
 
+  let newMessages = 0;
   if (existing.consent === "yes" && existing.deal_id) {
     const messages = await loadInstagramHistory(db, {
       connectionId: connection.id,
@@ -161,19 +163,20 @@ async function syncOneConversation(
       const names = [conversationRow?.peer_name, conversationRow?.peer_handle].filter(
         (n): n is string => typeof n === "string" && n.length > 0
       );
-      await appendToDeal(db, {
+      const r = await appendToDeal(db, {
         dealId: existing.deal_id as string,
         ownerId: userId,
         messages,
         names,
       });
+      newMessages = r.added;
     }
   }
   await db
     .from("conversations")
     .update({ last_message_at: lastMessageAt.toISOString() })
     .eq("id", existing.id);
-  return false;
+  return { isNew: false, newMessages };
 }
 
 /**
@@ -198,9 +201,15 @@ async function createPendingConversation(
   const message = (newest.messages?.data ?? [])[0];
   if (!message) return; // empty conversation: nothing to ask about
 
-  // from is the other person; to holds her account id
-  const peerId = message.from?.id ?? (message.to?.data ?? []).find((t) => t.id !== connection.external_account_id)?.id;
+  // the peer is whoever is NOT her account: from when the newest message is
+  // the other person's, otherwise the first to-recipient that is not her
+  const herAccount = connection.external_account_id;
+  const peerId =
+    message.from?.id && message.from.id !== herAccount
+      ? message.from.id
+      : (message.to?.data ?? []).map((t) => t.id).find((id) => id !== herAccount);
   if (!peerId) return;
+  const peerUsername = message.from?.id === peerId ? message.from?.username : undefined;
 
   let profile: { username?: string; name?: string; is_user_follow_business?: boolean; is_business_follow_user?: boolean } = {};
   try {
@@ -216,7 +225,7 @@ async function createPendingConversation(
     connectionId: connection.id,
     externalId: conversationId,
     peerName: profile.name ?? null,
-    peerHandle: profile.username ?? message.from?.username ?? null,
+    peerHandle: profile.username ?? peerUsername ?? null,
     peerFollows: profile.is_user_follow_business ?? null,
     followsPeer: profile.is_business_follow_user ?? null,
     lastMessageAt,

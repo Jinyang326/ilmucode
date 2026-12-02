@@ -152,7 +152,9 @@ const server = http.createServer((req, res) => {
     }
     if (GRAPH.messages[path.slice(1)]) {
       const messages = GRAPH.messages[path.slice(1)];
-      if (fields.includes("message")) {
+      // "message" must be an exact field token, not the substring of "messages"
+      const wantsText = /(?:^|,|\{)message(?:,|\}|$)/.test(fields);
+      if (wantsText) {
         // the full readable history, newest first, from as {id: ...}
         const sorted = [...messages].sort((a, b) => b.created_time.localeCompare(a.created_time));
         res.writeHead(200, { "Content-Type": "application/json" });

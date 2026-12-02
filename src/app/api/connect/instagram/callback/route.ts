@@ -9,9 +9,17 @@ import { INSTAGRAM_API_URL } from "@/lib/providers/instagram";
  * Checks the state (HMAC of the signed-in user, 10-minute expiry), exchanges
  * the code with the Meta app id/secret for a Business Integration System User
  * token, then stores one connections row per shared Instagram account (token
- * sealed, never in the browser). Redirects to /?connected=instagram.
+ * sealed, never in the browser). Redirects to /?connected=instagram, or
+ * /?connect_error=instagram on any failure (a JSON page after a login
+ * redirect is a dead end). The real error is logged server-side only.
  */
 export async function GET(req: NextRequest) {
+  const fail = (log: string) => {
+    // server-side only; no Meta error text, token or code goes anywhere else
+    console.error(`instagram connect: ${log}`);
+    return NextResponse.redirect(`${process.env.APP_BASE_URL ?? ""}/?connect_error=instagram`);
+  };
+
   const userId = await currentUserId();
   if (!userId) {
     return NextResponse.json({ error: "Sign in to connect Instagram." }, { status: 401 });
@@ -20,21 +28,22 @@ export async function GET(req: NextRequest) {
   const code = req.nextUrl.searchParams.get("code");
   const state = req.nextUrl.searchParams.get("state");
   if (!code || !state) {
-    return NextResponse.json({ error: "code and state are required" }, { status: 400 });
+    // she cancelled at Meta: the redirect arrives with error params instead
+    return fail(req.nextUrl.searchParams.has("error") ? "user cancelled at Meta" : "code and state are required");
   }
 
   try {
     // the state must be valid AND issued for this user
     const stateUser = verifyOAuthState(state);
     if (stateUser !== userId) {
-      return NextResponse.json({ error: "state does not match this user" }, { status: 400 });
+      return fail("state does not match this user");
     }
 
     const appId = process.env.META_APP_ID;
     const appSecret = process.env.META_APP_SECRET;
     const baseUrl = process.env.APP_BASE_URL;
     if (!appId || !appSecret || !baseUrl) {
-      return NextResponse.json({ error: "Instagram connect is not configured" }, { status: 500 });
+      return fail("Instagram connect is not configured");
     }
 
     // exchange the code for the system-user access token
@@ -46,7 +55,7 @@ export async function GET(req: NextRequest) {
     const tokenRes = await fetch(tokenUrl, { signal: AbortSignal.timeout(20_000) });
     const tokenData = (await tokenRes.json().catch(() => null)) as { access_token?: string } | null;
     if (!tokenRes.ok || !tokenData?.access_token) {
-      throw new Error(`token exchange failed: HTTP ${tokenRes.status}`);
+      return fail(`token exchange failed: HTTP ${tokenRes.status}`);
     }
 
     // the Instagram accounts the client shared
@@ -58,7 +67,7 @@ export async function GET(req: NextRequest) {
       | { data?: { id: string; username?: string }[] }
       | null;
     if (!accountsRes.ok || !accounts?.data?.length) {
-      throw new Error(`no shared Instagram accounts: HTTP ${accountsRes.status}`);
+      return fail(`no shared Instagram accounts: HTTP ${accountsRes.status}`);
     }
 
     const db = supabaseAdmin();
@@ -79,6 +88,6 @@ export async function GET(req: NextRequest) {
 
     return NextResponse.redirect(`${baseUrl}/?connected=instagram`);
   } catch (e) {
-    return NextResponse.json({ error: (e as Error).message }, { status: 500 });
+    return fail((e as Error).message);
   }
 }

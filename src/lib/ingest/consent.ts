@@ -107,7 +107,26 @@ export async function decide(
       .single();
     if (dealErr) throw new Error(dealErr.message);
     dealId = deal.id as string;
-    await db.from("conversations").update({ consent: "yes", deal_id: dealId }).eq("id", conversationId);
+
+    // link only when no deal is linked yet: a second Yes that raced us must
+    // not leave two deals for one conversation
+    const { data: linked } = await db
+      .from("conversations")
+      .update({ consent: "yes", deal_id: dealId })
+      .eq("id", conversationId)
+      .is("deal_id", null)
+      .select("id");
+    if (!linked || linked.length === 0) {
+      // another request already linked a deal: drop ours, use theirs
+      await db.from("deals").delete().eq("id", dealId);
+      const { data: reread } = await db
+        .from("conversations")
+        .select("deal_id")
+        .eq("id", conversationId)
+        .maybeSingle();
+      dealId = (reread?.deal_id as string | null) ?? null;
+      if (!dealId) throw new Error("conversation has no linked deal after the double-yes race");
+    }
   } else {
     await db.from("conversations").update({ consent: "yes" }).eq("id", conversationId);
   }
