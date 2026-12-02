@@ -4,11 +4,13 @@ import {
   MAX_MESSAGES_PER_CALL,
   MODEL_FALLBACK,
   MODEL_PRIMARY,
+  SCREENSHOT_MODELS,
   IlmuError,
   extractTerms,
   extractionWindows,
   getIlmuConfig,
   parseExtraction,
+  readScreenshot,
   stripCodeFences,
   type LedgerMessage,
 } from "./ilmu";
@@ -257,5 +259,45 @@ describe("extractTerms", () => {
     await extractTerms(cfg, msgs);
     const headers = (fetchMock.mock.calls[0] as unknown[])[1] as RequestInit;
     expect((headers.headers as Record<string, string>)["X-ILMU-No-Capture"]).toBe("true");
+  });
+});
+
+describe("readScreenshot", () => {
+  // a call's user content, as sent by readScreenshot: [text, image]
+  function contentSent(call: unknown[]): { text: string; image_url: { url: string } }[] {
+    return sent(call).messages[1].content as { text: string; image_url: { url: string } }[];
+  }
+
+  it("sends the image as an image_url data URL with the given mime type", async () => {
+    const fetchMock = vi.fn(async () => ok("Client: hello"));
+    vi.stubGlobal("fetch", fetchMock);
+    await readScreenshot(cfg, "QUJD", "image/png");
+    const parts = contentSent(fetchMock.mock.calls[0]);
+    expect(parts).toEqual([
+      { type: "text", text: "Transcribe this chat screenshot." },
+      { type: "image_url", image_url: { url: "data:image/png;base64,QUJD" } },
+    ]);
+  });
+
+  it("uses SCREENSHOT_MODELS[0] first and falls back to SCREENSHOT_MODELS[1]", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(fail(500, null))
+      .mockResolvedValueOnce(ok("Client: hello"));
+    vi.stubGlobal("fetch", fetchMock);
+    const text = await readScreenshot(cfg, "QUJD", "image/jpeg");
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(sent(fetchMock.mock.calls[0]).model).toBe(SCREENSHOT_MODELS[0]);
+    expect(sent(fetchMock.mock.calls[1]).model).toBe(SCREENSHOT_MODELS[1]);
+    expect(text).toBe("Client: hello");
+  });
+
+  it("rethrows a billing error without trying the second model", async () => {
+    const fetchMock = vi.fn(async () => fail(402, "billing.credit_exhausted"));
+    vi.stubGlobal("fetch", fetchMock);
+    const err = await readScreenshot(cfg, "QUJD", "image/jpeg").catch((e) => e);
+    expect(err).toBeInstanceOf(IlmuError);
+    expect((err as IlmuError).isBilling).toBe(true);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 });

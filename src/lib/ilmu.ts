@@ -15,6 +15,8 @@ import { settleStatus } from "./termStatus";
 
 export const MODEL_PRIMARY = process.env.ILMU_MODEL_PRIMARY ?? "ilmu-glm-5.3-flash";
 export const MODEL_FALLBACK = process.env.ILMU_MODEL_FALLBACK ?? "ilmu-v3.1";
+/** Models that read chat screenshots; the runtime text model may change to one without image input, so screenshots stay on flash. */
+export const SCREENSHOT_MODELS = ["ilmu-glm-5.3-flash", "ilmu-vision-v1.3"] as const;
 export const DEFAULT_BASE_URL = "https://api.ilmu.ai/v1";
 export const MAX_MESSAGES_PER_CALL = 50;
 /** New messages read per call; the rest of the call is earlier messages for context. */
@@ -277,14 +279,15 @@ export async function readScreenshot(
   base64Image: string,
   mimeType: string
 ): Promise<string> {
-  const models = [MODEL_PRIMARY, "ilmu-vision-v1.3"];
+  // The runtime text model may change to one without image input, so screenshots stay on flash + vision.
+  // The image request format (image_url data URL) is still to be confirmed with one live call.
   let lastErr: Error | null = null;
-  for (const model of models) {
+  for (const model of SCREENSHOT_MODELS) {
     try {
       return await callIlmu(
         cfg,
         model,
-        "Transcribe every message in this chat screenshot. Output lines in the form 'SENDER: text' in chat order. Output text only.",
+        "This is a screenshot of a chat between a content creator and a brand, usually from Xiaohongshu. The creator uploaded it: her messages are on the RIGHT side, the other person's messages are on the LEFT side. Transcribe every message in order from top to bottom, one line per message. Start a right-side line with 'Me: ' and a left-side line with 'Client: '. Copy the words exactly in their original language (English, Malay, Chinese, or a mix); do not translate, fix or summarise. Skip timestamps, read receipts, the contact name at the top, and app buttons. For a picture write [image], for a sticker [sticker], for a voice note [voice note]. Output only the lines.",
         [
           { type: "text", text: "Transcribe this chat screenshot." },
           { type: "image_url", image_url: { url: `data:${mimeType};base64,${base64Image}` } },
