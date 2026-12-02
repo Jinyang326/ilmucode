@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { supabaseBrowser } from "@/lib/supabaseBrowser";
+import Inbox from "./components/Inbox";
 
 type Deal = { id: string; client_name: string; app_source: string; created_at: string; is_demo: boolean };
 
@@ -54,6 +55,8 @@ export default function Home() {
           <p className="mt-1 text-xs text-neutral-500">No login needed — labelled sample deal.</p>
         </Link>
       )}
+
+      <Inbox signedIn={signedIn === true} />
 
       <section className="mt-8">
         <div className="flex items-center justify-between">

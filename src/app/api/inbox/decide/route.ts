@@ -1,0 +1,68 @@
+import { NextRequest, NextResponse } from "next/server";
+import { currentUserId, supabaseAdmin } from "@/lib/supabase";
+import { decide, NotFoundError } from "@/lib/ingest/consent";
+import { loadInstagramHistory } from "@/lib/providers/instagram";
+
+/**
+ * POST /api/inbox/decide — signed-in creators only.
+ * Body: { conversationId, decision: "yes" | "no" }.
+ * The history loader is picked by the connection's provider, so a Yes reads
+ * that chat through its own provider code and nothing else.
+ */
+export async function POST(req: NextRequest) {
+  const userId = await currentUserId();
+  if (!userId) {
+    return NextResponse.json({ error: "Sign in to decide." }, { status: 401 });
+  }
+
+  let body: { conversationId?: string; decision?: string };
+  try {
+    body = await req.json();
+  } catch {
+    return NextResponse.json({ error: "body must be JSON" }, { status: 400 });
+  }
+  if (!body.conversationId || (body.decision !== "yes" && body.decision !== "no")) {
+    return NextResponse.json({ error: "conversationId and decision (yes|no) are required" }, { status: 400 });
+  }
+
+  try {
+    const db = supabaseAdmin();
+    const { data: conversation } = await db
+      .from("conversations")
+      .select("id, user_id, connection_id, external_id")
+      .eq("id", body.conversationId)
+      .maybeSingle();
+    if (!conversation || conversation.user_id !== userId) {
+      return NextResponse.json({ error: "conversation not found" }, { status: 404 });
+    }
+    const { data: connection } = await db
+      .from("connections")
+      .select("id, user_id, provider, external_account_id, token_encrypted")
+      .eq("id", conversation.connection_id)
+      .maybeSingle();
+    if (!connection || connection.user_id !== userId) {
+      return NextResponse.json({ error: "conversation not found" }, { status: 404 });
+    }
+
+    const result = await decide(db, userId, body.conversationId, body.decision, {
+      loadHistory: async () => {
+        if (connection.provider === "instagram") {
+          return loadInstagramHistory(db, {
+            connectionId: connection.id,
+            token: connection.token_encrypted as string | null,
+            igAccountId: connection.external_account_id,
+            conversationExternalId: conversation.external_id as string,
+          });
+        }
+        // later commits add whatsapp_business and wechat loaders
+        return [];
+      },
+    });
+    return NextResponse.json(result);
+  } catch (e) {
+    if (e instanceof NotFoundError) {
+      return NextResponse.json({ error: e.message }, { status: 404 });
+    }
+    return NextResponse.json({ error: (e as Error).message }, { status: 500 });
+  }
+}
