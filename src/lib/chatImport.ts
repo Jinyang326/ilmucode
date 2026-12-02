@@ -14,6 +14,10 @@ export type ParsedMessage = {
 const DATE_LINE =
   /^\[?(\d{1,4})[/.\-](\d{1,2})[/.\-](\d{1,4}),?\s+(\d{1,2}):(\d{2})(?::(\d{2}))?\s*([AP]M)?\]?\s*[-–]?\s*([^:]{1,60}?):\s*/;
 
+// Chinese-locale export (WhatsApp/WeChat on a zh phone): [2026/11/30 上午10:24:26] 名字: 内容
+const DATE_LINE_ZH =
+  /^\[(\d{4})[/.\-年](\d{1,2})[/.\-月](\d{1,2})日?\s*(?:上午|下午|凌晨|傍晚)?\s*(\d{1,2}):(\d{2})(?::(\d{2}))?\]\s*([^:]{1,60}?):\s*/;
+
 // The creator's own WhatsApp display name is passed in by the importer UI;
 // everything from her is "creator", everything else is "client".
 export function parseWhatsApp(
@@ -27,8 +31,29 @@ export function parseWhatsApp(
   let current: ParsedMessage | null = null;
 
   for (const line of lines) {
-    const m = line.match(DATE_LINE);
+    let m = line.match(DATE_LINE);
     if (!m) {
+      // Chinese-locale export: [2026/11/30 上午10:24:26] 名字: 内容
+      const zh = line.match(DATE_LINE_ZH);
+      if (zh) {
+        const [, y, mo, d, hh, mm, ss, sender] = zh;
+        let hour = parseInt(hh, 10);
+        // 上午/下午 in the matched line decides 12-hour conversion
+        // (下午12:38 = 12:38, 下午2:08 = 14:08, 上午10:24 = 10:24)
+        if (/下午|傍晚|晚上/.test(line) && hour < 12) hour += 12;
+        const sentAt = new Date(
+          parseInt(y, 10),
+          parseInt(mo, 10) - 1,
+          parseInt(d, 10),
+          hour,
+          parseInt(mm, 10),
+          ss ? parseInt(ss, 10) : 0
+        );
+        const isCreator = sender.trim().toLowerCase() === creatorName.trim().toLowerCase();
+        current = { sender: isCreator ? "creator" : "client", sentAt, body: line.slice(zh[0].length) };
+        messages.push(current);
+        continue;
+      }
       // continuation of a multi-line message
       if (current) current.body += "\n" + line;
       else if (line.trim()) systemLines.push(line);

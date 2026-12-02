@@ -60,3 +60,34 @@ describe("parsePlainText", () => {
     expect(msgs[1].sentAt <= msgs[2].sentAt).toBe(true);
   });
 });
+
+describe("parseWhatsApp — Chinese locale export", () => {
+  const zhChat = `[2026/11/30 上午10:24:26] 品牌方: Dear, payment是RM250
+[2026/11/30 上午10:24:45] Yoyooo: hihi 价格可以谈吗
+[2026/11/30 下午12:38:18] Yoyooo: 那你去问一下可不可以400吧
+[2026/11/30 下午2:08:14] 品牌方: 380能吗？`;
+
+  it("parses [YYYY/M/D 上午H:MM] lines with sender names", () => {
+    const { messages } = parseWhatsApp(zhChat, "Yoyooo");
+    expect(messages).toHaveLength(4);
+    expect(messages[0].sender).toBe("client");
+    expect(messages[1].sender).toBe("creator");
+  });
+
+  it("converts 下午 to 24-hour (下午2:08 = 14:08)", () => {
+    const { messages } = parseWhatsApp(zhChat, "Yoyooo");
+    expect(messages[3].sentAt.getHours()).toBe(14);
+    expect(messages[3].sentAt.getMinutes()).toBe(8);
+  });
+
+  it("keeps 下午12:38 as 12:38 (noon)", () => {
+    const { messages } = parseWhatsApp(zhChat, "Yoyooo");
+    expect(messages[2].sentAt.getHours()).toBe(12);
+    expect(messages[2].sentAt.getMinutes()).toBe(38);
+  });
+
+  it("reads the message body after the sender colon", () => {
+    const { messages } = parseWhatsApp(zhChat, "Yoyooo");
+    expect(messages[1].body).toBe("hihi 价格可以谈吗");
+  });
+});
