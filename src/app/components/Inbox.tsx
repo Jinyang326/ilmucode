@@ -34,8 +34,9 @@ export default function Inbox({ signedIn }: { signedIn: boolean }) {
   const [busy, setBusy] = useState(false);
   const [whatsappLink, setWhatsappLink] = useState<string | null>(null);
   const [connectedNote, setConnectedNote] = useState<string | null>(null);
-  const [wechatQr, setWechatQr] = useState<{ img: string } | null>(null);
+  const [wechatQr, setWechatQr] = useState<{ img: string; qrcode: string } | null>(null);
   const [wechatStatus, setWechatStatus] = useState<string | null>(null);
+  const [wechatVerifyCode, setWechatVerifyCode] = useState<string | null>(null);
   const [decidingId, setDecidingId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [connectError, setConnectError] = useState<string | null>(null);
@@ -62,7 +63,8 @@ export default function Inbox({ signedIn }: { signedIn: boolean }) {
     } else if (params.get("connect_failed") === "whatsapp") {
       setConnectError("WhatsApp Business didn't connect. Try again.");
     }
-    // one sync on load, then read whatever is there
+    // show the inbox at once; sync in the background and refresh after
+    load();
     fetch("/api/sync", { method: "POST" })
       .catch(() => {})
       .finally(() => load());
@@ -122,6 +124,7 @@ export default function Inbox({ signedIn }: { signedIn: boolean }) {
   async function connectWeChat() {
     setError(null);
     setWechatStatus(null);
+    setWechatVerifyCode(null);
     setBusy(true);
     try {
       const res = await fetch("/api/connect/wechat", { method: "POST" });
@@ -130,20 +133,25 @@ export default function Inbox({ signedIn }: { signedIn: boolean }) {
         return;
       }
       const r = (await res.json()) as { qrcode: string; qrcodeImgContent: string };
-      setWechatQr({ img: r.qrcodeImgContent });
-      // poll the QR status until confirmed or expired
+      setWechatQr({ img: r.qrcodeImgContent, qrcode: r.qrcode });
+      // poll the QR status until confirmed, expired or blocked
       pollWeChatStatus(r.qrcode);
     } finally {
       setBusy(false);
     }
   }
 
-  async function pollWeChatStatus(qrcode: string) {
+  async function pollWeChatStatus(qrcode: string, host?: string) {
     for (;;) {
       await new Promise((r) => setTimeout(r, 3_000));
-      let r: { status?: string; connectionStored?: boolean } | null = null;
+      let r:
+        | { status?: string; connectionStored?: boolean; redirectHost?: string }
+        | null = null;
       try {
-        const res = await fetch(`/api/connect/wechat/status?qrcode=${encodeURIComponent(qrcode)}`);
+        const params = new URLSearchParams({ qrcode });
+        if (host) params.set("host", host);
+        if (wechatVerifyCode) params.set("verify_code", wechatVerifyCode);
+        const res = await fetch(`/api/connect/wechat/status?${params.toString()}`);
         if (res.ok) r = await res.json();
       } catch {
         // a poll failed; keep trying
@@ -151,11 +159,32 @@ export default function Inbox({ signedIn }: { signedIn: boolean }) {
       if (r?.status === "confirmed") {
         setWechatStatus("WeChat connected. Messages you send to your ClawBot will show up in your notes.");
         setWechatQr(null);
+        setWechatVerifyCode(null);
         await load();
         return;
       }
+      if (r?.status === "scaned_but_redirect" && r.redirectHost) {
+        // the poll must continue against the redirected host
+        host = r.redirectHost;
+        setWechatStatus("Scanned — finishing the login…");
+        continue;
+      }
       if (r?.status === "expired") {
         setWechatStatus("The QR code expired. Try again.");
+        setWechatQr(null);
+        return;
+      }
+      if (r?.status === "need_verifycode") {
+        setWechatStatus("WeChat wants a verification code.");
+        return; // she types the code; the Submit button resumes the poll
+      }
+      if (r?.status === "verify_code_blocked") {
+        setWechatStatus("Too many wrong codes, try again later.");
+        setWechatQr(null);
+        return;
+      }
+      if (r?.status === "binded_redirect") {
+        setWechatStatus("This WeChat is already connected.");
         setWechatQr(null);
         return;
       }
@@ -214,6 +243,28 @@ export default function Inbox({ signedIn }: { signedIn: boolean }) {
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img src={`data:image/png;base64,${wechatQr.img}`} alt="WeChat login QR code" className="mt-2 h-48 w-48" />
         </div>
+      )}
+      {wechatStatus?.includes("verification code") && wechatQr && (
+        <form
+          className="mt-2 flex gap-2"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (wechatVerifyCode) pollWeChatStatus(wechatQr.qrcode);
+          }}
+        >
+          <input
+            inputMode="numeric"
+            pattern="\d*"
+            value={wechatVerifyCode ?? ""}
+            onChange={(e) => setWechatVerifyCode(e.target.value)}
+            placeholder="Enter the number shown in WeChat"
+            className="rounded-lg border px-2 py-1 text-sm"
+            aria-label="Enter the number shown in WeChat"
+          />
+          <button type="submit" className="rounded-lg border px-3 py-1.5 text-sm">
+            Submit
+          </button>
+        </form>
       )}
       {wechatStatus && <p className="mt-2 text-sm text-neutral-600">{wechatStatus}</p>}
       {connectedNote && <p className="mt-2 text-sm text-green-700">{connectedNote}</p>}

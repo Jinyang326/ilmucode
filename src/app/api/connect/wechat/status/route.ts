@@ -1,11 +1,13 @@
 import { NextRequest, NextResponse } from "next/server";
 import { currentUserId, supabaseAdmin } from "@/lib/supabase";
-import { checkQrStatus } from "@/lib/providers/wechat";
+import { checkQrStatus, isAllowedIlinkHost } from "@/lib/providers/wechat";
 
 /**
- * GET /api/connect/wechat/status?qrcode=… — signed-in creators only.
- * Long-polls the QR status (≤ 20 s); on confirmed the connection is stored
- * (bot token sealed, ilink_bot_id, baseurl).
+ * GET /api/connect/wechat/status?qrcode=…&host=…&verify_code=… — signed-in
+ * creators only. Long-polls the QR status (≤ 20 s); on confirmed the
+ * connection is stored (bot token sealed, ilink_bot_id, baseurl). `host` is
+ * the redirect host an earlier poll returned (only a Tencent host is
+ * accepted); `verify_code` is the number WeChat shows on her phone.
  */
 export async function GET(req: NextRequest) {
   const userId = await currentUserId();
@@ -17,10 +19,18 @@ export async function GET(req: NextRequest) {
   if (!qrcode) {
     return NextResponse.json({ error: "qrcode is required" }, { status: 400 });
   }
+  const host = req.nextUrl.searchParams.get("host") ?? undefined;
+  if (host && !isAllowedIlinkHost(host)) {
+    return NextResponse.json({ error: "host is not allowed" }, { status: 400 });
+  }
+  const verifyCode = req.nextUrl.searchParams.get("verify_code") ?? undefined;
+  if (verifyCode && !/^\d+$/.test(verifyCode)) {
+    return NextResponse.json({ error: "verify_code must be digits" }, { status: 400 });
+  }
 
   try {
     const db = supabaseAdmin();
-    const r = await checkQrStatus(db, userId, qrcode);
+    const r = await checkQrStatus(db, userId, qrcode, { host, verifyCode });
     return NextResponse.json(r);
   } catch (e) {
     return NextResponse.json({ error: (e as Error).message }, { status: 500 });
