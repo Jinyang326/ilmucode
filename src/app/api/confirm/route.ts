@@ -8,12 +8,10 @@ type ConfirmBody = { dealId: string; recap: string };
 /**
  * POST /api/confirm
  * Stores the confirmation message the creator sends (the written record that
- * locks terms). Then, in one AI pass over the recap:
- *  - terms the recap names among the ledger's open terms move to Agreed
- *    (word match in code, never trusting the model)
- *  - NEW terms the recap mentions (e.g. the Douyin video just negotiated)
- *    are inserted as Agreed, sourced to this confirmation message
- * Open terms the recap does not name stay untouched.
+ * locks terms). The recap itself only PROPOSES: terms it names among the
+ * open ones move to Agreed (word match in code), and NEW terms it mentions
+ * enter the ledger as proposed. The outcome taps (I said yes / no /
+ * re-priced) are what settle those statuses later.
  */
 export async function POST(req: NextRequest) {
   try {
