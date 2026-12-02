@@ -2,6 +2,8 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
+import { MAX_SCREENSHOTS, MAX_TOTAL_BASE64 } from "@/lib/screenshot";
+import { shrinkImage } from "@/lib/shrinkImage";
 
 export default function ImportPage() {
   const router = useRouter();
@@ -12,6 +14,14 @@ export default function ImportPage() {
   const [fileName, setFileName] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [readingShots, setReadingShots] = useState(false);
+  const [shotFiles, setShotFiles] = useState<File[]>([]);
+
+  function onShots(e: React.ChangeEvent<HTMLInputElement>) {
+    // oldest first, so the chat is read top to bottom as she scrolled it
+    setShotFiles(Array.from(e.target.files ?? []).sort((a, b) => a.lastModified - b.lastModified));
+    setError(null);
+  }
 
   const SAMPLE_CHAT = `12/01/26, 10:02 AM - Glow Brand: Hi! Love your content. We want 1 XHS video for our skincare launch, budget RM500, post by 12 Dec ok?
 12/01/26, 10:15 AM - Me: ok can! 1 XHS video, RM500, post by 12 Dec
@@ -45,6 +55,53 @@ export default function ImportPage() {
       // a WhatsApp export is named "WhatsApp Chat with <contact>" — prefill the client name
       const m = file.name.match(/WhatsApp Chat with (.+?)(?:\.|$)/i);
       if (m) setClientName(m[1]);
+    }
+  }
+
+  async function readScreenshots() {
+    if (shotFiles.length === 0) {
+      setError("Choose at least one screenshot first.");
+      return;
+    }
+    if (shotFiles.length > MAX_SCREENSHOTS) {
+      setError(`Please send at most ${MAX_SCREENSHOTS} screenshots at a time.`);
+      return;
+    }
+    setReadingShots(true);
+    setError(null);
+    try {
+      // shrink in the browser so the whole request stays under the Vercel body limit
+      const images = [];
+      for (const file of shotFiles) {
+        images.push(await shrinkImage(file));
+      }
+      const total = images.reduce((sum, img) => sum + img.data.length, 0);
+      if (total > MAX_TOTAL_BASE64) {
+        setError("These screenshots are too large together — please send fewer at a time.");
+        return;
+      }
+      const res = await fetch("/api/import/screenshot", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ images }),
+      });
+      const data = await res.json();
+      if (res.status === 401) {
+        router.push("/login");
+        return;
+      }
+      if (!res.ok) throw new Error(data.error);
+      if (!data.transcript) {
+        setError("No messages could be read from these screenshots.");
+        return;
+      }
+      setChatText(data.transcript);
+      setFileName(null);
+      if (!creatorName) setCreatorName("Me");
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setReadingShots(false);
     }
   }
 
@@ -112,16 +169,45 @@ export default function ImportPage() {
           />
         </label>
 
-        <label className="block">
-          <span className="text-sm font-medium">Upload the export file (.txt)</span>
-          <input
-            type="file"
-            accept=".txt,text/plain"
-            onChange={onFile}
-            className="mt-1 w-full rounded-lg border border-dashed p-3 text-sm file:mr-3 file:rounded-md file:border-0 file:bg-neutral-900 file:px-3 file:py-1.5 file:text-white"
-          />
-          {fileName && <span className="mt-1 block text-xs text-green-700">Loaded {fileName}</span>}
-        </label>
+        {appSource === "xiaohongshu" ? (
+          <div>
+            <label className="block">
+              <span className="text-sm font-medium">Upload the chat screenshots</span>
+              <input
+                type="file"
+                accept="image/*"
+                multiple
+                onChange={onShots}
+                className="mt-1 w-full rounded-lg border border-dashed p-3 text-sm file:mr-3 file:rounded-md file:border-0 file:bg-neutral-900 file:px-3 file:py-1.5 file:text-white"
+              />
+              {shotFiles.length > 0 && (
+                <ol className="mt-1 list-decimal list-inside text-xs text-neutral-500">
+                  {shotFiles.map((f) => (
+                    <li key={f.name}>{f.name}</li>
+                  ))}
+                </ol>
+              )}
+            </label>
+            <button
+              onClick={readScreenshots}
+              disabled={readingShots || busy}
+              className="mt-3 w-full rounded-xl bg-neutral-900 p-3 text-sm font-semibold text-white disabled:opacity-40"
+            >
+              {readingShots ? "Reading the screenshots…" : `Read screenshots (${shotFiles.length} chosen)`}
+            </button>
+          </div>
+        ) : (
+          <label className="block">
+            <span className="text-sm font-medium">Upload the export file (.txt)</span>
+            <input
+              type="file"
+              accept=".txt,text/plain"
+              onChange={onFile}
+              className="mt-1 w-full rounded-lg border border-dashed p-3 text-sm file:mr-3 file:rounded-md file:border-0 file:bg-neutral-900 file:px-3 file:py-1.5 file:text-white"
+            />
+            {fileName && <span className="mt-1 block text-xs text-green-700">Loaded {fileName}</span>}
+          </label>
+        )}
 
         <label className="block">
           <span className="text-sm font-medium">Or paste the chat text</span>
@@ -133,7 +219,7 @@ export default function ImportPage() {
           />
           <span className="mt-1 block text-xs text-neutral-400">
             {appSource === "xiaohongshu"
-              ? "Screenshot upload: paste the OCR text here for now; image import comes next."
+              ? "Check the text before importing: Me = you (right side), Client = the brand (left side)."
               : "WhatsApp: Settings → Chats → Chat history → Export chat → Without media. Plain text without date lines also works — each line becomes one message."}
           </span>
         </label>
