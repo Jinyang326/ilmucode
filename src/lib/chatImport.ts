@@ -1,8 +1,10 @@
 /**
  * Chat import parsers. WhatsApp .txt export and pasted text both come through
  * parseWhatsApp; screenshots go through the vision path in ilmu.ts.
- * Export formats differ slightly between iOS/Android and WhatsApp Business,
- * so the date-line regex accepts several separators.
+ * Export formats differ between iOS/Android and locale: 12h/24h, AM/PM in any
+ * case, Chinese time markers, year-first dates, full-width colons, and
+ * invisible direction marks at line starts. Date-prefixed lines holding a
+ * WhatsApp system notice are collected in systemLines, never messages.
  */
 
 export type ParsedMessage = {
@@ -11,12 +13,28 @@ export type ParsedMessage = {
   body: string;
 };
 
-const DATE_LINE =
-  /^\[?(\d{1,4})[/.\-](\d{1,2})[/.\-](\d{1,4}),?\s+(\d{1,2}):(\d{2})(?::(\d{2}))?\s*([AP]M)?\]?\s*[-–]?\s*([^:]{1,60}?):\s*/;
+// invisible marks WhatsApp puts at line starts (LRM/RLM/BOM/directionality)
+const LEADING_MARKS = /^[\u200E\u200F\uFEFF\u202A-\u202E]+/;
 
-// Chinese-locale export (WhatsApp/WeChat on a zh phone): [2026/11/30 上午10:24:26] 名字: 内容
-const DATE_LINE_ZH =
-  /^\[(\d{4})[/.\-年](\d{1,2})[/.\-月](\d{1,2})日?\s*(?:上午|下午|凌晨|傍晚)?\s*(\d{1,2}):(\d{2})(?::(\d{2}))?\]\s*([^:]{1,60}?):\s*/;
+// date and time at the start of the line, then an optional "-" separator;
+// the sender and body follow. Chinese time markers sit right before the hour,
+// AM/PM after it. Chinese-locale exports use 年/月/日 as separators
+// (2026年11月30日 下午2:08), with or without square brackets.
+const DATE_PREFIX =
+  /^\[?(\d{1,4})[/.\-年](\d{1,2})[/.\-月](\d{1,4})日?,?\s*(上午|早上|凌晨|中午|下午|傍晚|晚上)?\s*(\d{1,2}):(\d{2})(?::(\d{2}))?\s*([AP]M)?\]?\s*[-–]?\s*/i;
+
+// WhatsApp system notices: a "sender" part holding one of these is not a person.
+// English phrases are whole words so names like "Lefty Tan" or "Addie" don't match.
+const SYSTEM_NOTICE =
+  /\b(?:joined using|added|removed|left|changed the group|changed the subject|changed this group|created group|changed their phone number|security code|end-to-end encrypted)\b|加入|移除|退出|更改了|创建了群组|端到端加密/i;
+
+const firstColon = (s: string): number => {
+  const half = s.indexOf(":");
+  const full = s.indexOf("：");
+  if (half === -1) return full;
+  if (full === -1) return half;
+  return Math.min(half, full);
+};
 
 // The creator's own WhatsApp display name is passed in by the importer UI;
 // everything from her is "creator", everything else is "client".
@@ -24,70 +42,78 @@ export function parseWhatsApp(
   raw: string,
   creatorName: string,
   yearHint = new Date().getFullYear()
-): { messages: ParsedMessage[]; systemLines: string[] } {
+): { messages: ParsedMessage[]; systemLines: string[]; senders: string[] } {
   const lines = raw.replace(/\r/g, "").split("\n");
   const messages: ParsedMessage[] = [];
   const systemLines: string[] = [];
+  const senders: string[] = [];
   let current: ParsedMessage | null = null;
 
-  for (const line of lines) {
-    const m = line.match(DATE_LINE);
+  for (const rawLine of lines) {
+    const line = rawLine.replace(LEADING_MARKS, "");
+    const m = line.match(DATE_PREFIX);
     if (!m) {
-      // Chinese-locale export: [2026/11/30 上午10:24:26] 名字: 内容
-      const zh = line.match(DATE_LINE_ZH);
-      if (zh) {
-        const [, y, mo, d, hh, mm, ss, sender] = zh;
-        let hour = parseInt(hh, 10);
-        // 上午/下午 in the matched line decides 12-hour conversion
-        // (下午12:38 = 12:38, 下午2:08 = 14:08, 上午10:24 = 10:24)
-        if (/下午|傍晚|晚上/.test(line) && hour < 12) hour += 12;
-        const sentAt = new Date(
-          parseInt(y, 10),
-          parseInt(mo, 10) - 1,
-          parseInt(d, 10),
-          hour,
-          parseInt(mm, 10),
-          ss ? parseInt(ss, 10) : 0
-        );
-        const isCreator = sender.trim().toLowerCase() === creatorName.trim().toLowerCase();
-        current = { sender: isCreator ? "creator" : "client", sentAt, body: line.slice(zh[0].length) };
-        messages.push(current);
-        continue;
-      }
       // continuation of a multi-line message
       if (current) current.body += "\n" + line;
       else if (line.trim()) systemLines.push(line);
       continue;
     }
-    const [, d1, d2, d3, hh, mm, ss, ampm, sender] = m;
+    const rest = line.slice(m[0].length);
+    const colon = firstColon(rest);
+    const senderPart = colon === -1 ? rest : rest.slice(0, colon);
+    if (colon === -1 || SYSTEM_NOTICE.test(senderPart)) {
+      // WhatsApp notice: never a message, never glued to the previous one
+      systemLines.push(line);
+      current = null;
+      continue;
+    }
+
+    const [, d1, d2, d3, cn, hh, mm, ss, ampm] = m;
     let day = parseInt(d1, 10);
     let month = parseInt(d2, 10);
     let year = parseInt(d3, 10);
-    // DD/MM/YY vs MM/DD/YY vs YYYY/MM/DD — Malaysian exports are DD/MM/YY
-    // but iOS exports MM/DD/YY; decide by which field can be a month
-    if (month > 12) {
-      // d2 was really the day (iOS exports MM/DD/YY)
-      const tmp = day; day = month; month = tmp;
-    }
-    if (year < 100) year += 2000;
-    if (year > 2100) {
-      year = parseInt(d1, 10);
-      day = parseInt(d2, 10);
-      month = parseInt(d3, 10);
-    } else if (d3.length <= 2) {
-      // ambiguous two-digit year order: d3 is the year, d1/d2 day-month (DD/MM for MY)
-      year = yearHint >= 2000 && parseInt(d3, 10) > 20 ? parseInt(d3, 10) + 2000 : yearHint;
+    if (d1.length === 4) {
+      // year-first date: 2026/11/4 is YYYY/MM/DD, not day-first
+      year = day;
+      day = parseInt(d3, 10);
+    } else {
+      // DD/MM/YY vs MM/DD/YY — Malaysian exports are DD/MM/YY
+      // but iOS exports MM/DD/YY; decide by which field can be a month
+      if (month > 12) {
+        // d2 was really the day (iOS exports MM/DD/YY)
+        const tmp = day; day = month; month = tmp;
+      }
+      if (year < 100) year += 2000;
+      if (year > 2100) {
+        year = parseInt(d1, 10);
+        day = parseInt(d2, 10);
+        month = parseInt(d3, 10);
+      } else if (d3.length <= 2) {
+        // ambiguous two-digit year order: d3 is the year, d1/d2 day-month (DD/MM for MY)
+        year = yearHint >= 2000 && parseInt(d3, 10) > 20 ? parseInt(d3, 10) + 2000 : yearHint;
+      }
     }
     let hour = parseInt(hh, 10);
-    if (ampm === "PM" && hour < 12) hour += 12;
-    if (ampm === "AM" && hour === 12) hour = 0;
+    const ap = (ampm ?? "").toUpperCase();
+    if (cn === "下午" || cn === "傍晚" || cn === "晚上" || ap === "PM") {
+      if (hour < 12) hour += 12;
+    } else if (cn === "中午") {
+      // noon: 12:xx is already 12, 1:xx–4:xx are the afternoon
+      if (hour >= 1 && hour <= 4) hour += 12;
+    } else if ((cn || ap) && hour === 12) {
+      hour = 0;
+    }
     const sentAt = new Date(year, month - 1, day, hour, parseInt(mm, 10), ss ? parseInt(ss, 10) : 0);
 
-    const isCreator = sender.trim().toLowerCase() === creatorName.trim().toLowerCase();
-    current = { sender: isCreator ? "creator" : "client", sentAt, body: line.slice(m[0].length) };
+    const senderName = senderPart.trim();
+    if (!senders.includes(senderName)) senders.push(senderName);
+    const isCreator = senderName.toLowerCase() === creatorName.trim().toLowerCase();
+    // body: skip any invisible marks and whitespace the export put after the colon
+    const body = rest.slice(colon + 1).replace(/^[\u200E\u200F\uFEFF\u202A-\u202E\s]+/, "");
+    current = { sender: isCreator ? "creator" : "client", sentAt, body };
     messages.push(current);
   }
-  return { messages, systemLines };
+  return { messages, systemLines, senders };
 }
 
 /**

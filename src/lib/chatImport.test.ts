@@ -6,13 +6,15 @@ const raw = `12/28/25, 9:14 PM - Sara Tan: ok can, one XHS video RM500
 12/28/25, 9:16 PM - Sara Tan: let me check my schedule 🤔
 extra line of the same message`;
 
-describe("parseWhatsApp", () => {
-  it("splits messages and identifies the creator", () => {
-    const { messages } = parseWhatsApp(raw, "Sara Tan");
+describe("parseWhatsApp — formats", () => {
+  it("parses Android 12h export and identifies the creator", () => {
+    const { messages, senders } = parseWhatsApp(raw, "Sara Tan");
     expect(messages).toHaveLength(3);
     expect(messages[0].sender).toBe("creator");
     expect(messages[1].sender).toBe("client");
     expect(messages[1].body).toBe("great! can you also do a Douyin version?");
+    expect(messages[0].sentAt.getHours()).toBe(21);
+    expect(senders).toEqual(["Sara Tan", "Brand Manager"]);
   });
 
   it("keeps multi-line messages together", () => {
@@ -20,10 +22,172 @@ describe("parseWhatsApp", () => {
     expect(messages[2].body).toContain("extra line of the same message");
   });
 
-  it("parses the timestamp", () => {
-    const { messages } = parseWhatsApp(raw, "Sara Tan");
-    expect(messages[0].sentAt.getFullYear()).toBe(2025);
-    expect(messages[0].sentAt.getHours()).toBe(21);
+  it("parses a 12h time with U+202F narrow no-break space before PM", () => {
+    const chat = "17/11/2026, 5:50\u202fPM - 客户B: hello";
+    const { messages } = parseWhatsApp(chat, "Me");
+    expect(messages).toHaveLength(1);
+    expect(messages[0].sentAt.getHours()).toBe(17);
+    expect(messages[0].sender).toBe("client");
+  });
+
+  it("parses 24h time", () => {
+    const chat = "17/11/2026, 17:04 - 客户B: hello";
+    const { messages } = parseWhatsApp(chat, "Me");
+    expect(messages).toHaveLength(1);
+    expect(messages[0].sentAt.getHours()).toBe(17);
+    expect(messages[0].sentAt.getFullYear()).toBe(2026);
+    expect(messages[0].body).toBe("hello");
+  });
+
+  it("parses lowercase pm without reading it as the sender", () => {
+    const chat = "04/11/2026, 5:04 pm - 客户B: hello";
+    const { messages, senders } = parseWhatsApp(chat, "Me");
+    expect(messages).toHaveLength(1);
+    expect(messages[0].sentAt.getHours()).toBe(17);
+    expect(messages[0].body).toBe("hello");
+    expect(senders).toEqual(["客户B"]);
+  });
+
+  it("parses a 2-digit year with the year hint", () => {
+    const chat = "04/11/26, 9:14 am - 客户B: hello";
+    const { messages } = parseWhatsApp(chat, "Me", 2026);
+    expect(messages[0].sentAt.getFullYear()).toBe(2026);
+    expect(messages[0].sentAt.getHours()).toBe(9);
+  });
+
+  it("parses iPhone bracket format", () => {
+    const chat = "[04/11/2026, 5:04:12 PM] 客户B: hello there";
+    const { messages, senders } = parseWhatsApp(chat, "Me");
+    expect(messages).toHaveLength(1);
+    expect(messages[0].sender).toBe("client");
+    expect(messages[0].body).toBe("hello there");
+    expect(messages[0].sentAt.getHours()).toBe(17);
+    expect(messages[0].sentAt.getSeconds()).toBe(12);
+    expect(senders).toEqual(["客户B"]);
+  });
+
+  it("parses an iPhone media line with the invisible mark before the bracket", () => {
+    const chat = "[04/11/2026, 5:04:12 PM] 客户B: first\n\u200E[04/11/2026, 5:04:12 PM] 客户B: \u200E<attached: 0001-PHOTO.jpg>";
+    const { messages, systemLines } = parseWhatsApp(chat, "Me");
+    expect(messages).toHaveLength(2);
+    expect(messages[1].body).toBe("<attached: 0001-PHOTO.jpg>");
+    expect(messages[1].sender).toBe("client");
+    expect(systemLines).toHaveLength(0);
+  });
+
+  it("parses Chinese afternoon time, Android style", () => {
+    const chat = "2026/11/4 下午5:04 - 客户B: hello";
+    const { messages } = parseWhatsApp(chat, "Me");
+    expect(messages).toHaveLength(1);
+    expect(messages[0].sentAt.getFullYear()).toBe(2026);
+    expect(messages[0].sentAt.getMonth()).toBe(10);
+    expect(messages[0].sentAt.getDate()).toBe(4);
+    expect(messages[0].sentAt.getHours()).toBe(17);
+    expect(messages[0].body).toBe("hello");
+  });
+
+  it("parses Chinese afternoon time with full-width colon, iPhone style", () => {
+    const chat = "[2026/11/4 下午5:04:12] 客户B：hello";
+    const { messages, senders } = parseWhatsApp(chat, "Me");
+    expect(messages).toHaveLength(1);
+    expect(messages[0].sentAt.getHours()).toBe(17);
+    expect(messages[0].body).toBe("hello");
+    expect(senders).toEqual(["客户B"]);
+  });
+
+  it("parses year-first dates as YYYY/MM/DD", () => {
+    const chat = "2026/11/4 17:04 - 客户B: hello";
+    const { messages } = parseWhatsApp(chat, "Me");
+    expect(messages[0].sentAt.getFullYear()).toBe(2026);
+    expect(messages[0].sentAt.getMonth()).toBe(10);
+    expect(messages[0].sentAt.getDate()).toBe(4);
+  });
+});
+
+describe("parseWhatsApp — system lines", () => {
+  it("collects a join notice without a colon instead of gluing it to the previous message", () => {
+    const chat = "[17/11/2026, 5:49 PM] 客户B: are you free?\n[17/11/2026, 5:50 PM] 客户B joined using this group's invite link";
+    const { messages, systemLines } = parseWhatsApp(chat, "Me");
+    expect(messages).toHaveLength(1);
+    expect(messages[0].body).toBe("are you free?");
+    expect(systemLines).toEqual(["[17/11/2026, 5:50 PM] 客户B joined using this group's invite link"]);
+  });
+
+  it("collects a group-name change even though the line has colons", () => {
+    const chat = '[17/11/2026, 5:50 PM] 客户B changed the group name to "Campaign: Dec"';
+    const { messages, systemLines, senders } = parseWhatsApp(chat, "Me");
+    expect(messages).toHaveLength(0);
+    expect(systemLines).toHaveLength(1);
+    expect(senders).toEqual([]);
+  });
+
+  it("does not treat a sender name containing an English notice word as a system line", () => {
+    const chat = "04/11/2026, 5:04 PM - Lefty Tan: hi";
+    const { messages, systemLines, senders } = parseWhatsApp(chat, "Me");
+    expect(messages).toHaveLength(1);
+    expect(messages[0].body).toBe("hi");
+    expect(senders).toEqual(["Lefty Tan"]);
+    expect(systemLines).toHaveLength(0);
+  });
+
+  it("treats an 'added' notice as a system line even when it has a colon", () => {
+    const chat = "04/11/2026, 5:04 PM - Addie added 客户C";
+    const { messages, systemLines } = parseWhatsApp(chat, "Me");
+    expect(messages).toHaveLength(0);
+    expect(systemLines).toEqual(["04/11/2026, 5:04 PM - Addie added 客户C"]);
+  });
+
+  it("keeps a date mentioned mid-line inside the previous message", () => {
+    const chat = [
+      "04/11/2026, 5:04 PM - 客户B: Campaign brief",
+      "Draft due 27/11/2026, 10:00 please",
+      "Onsite 25/11/2026 11:00 - TBC: confirm later",
+      "Thanks!",
+      "04/11/2026, 5:30 PM - 我: ok",
+    ].join("\n");
+    const { messages, systemLines, senders } = parseWhatsApp(chat, "我");
+    expect(messages).toHaveLength(2);
+    expect(messages[0].sender).toBe("client");
+    expect(messages[0].body).toContain("Campaign brief");
+    expect(messages[0].body).toContain("Draft due 27/11/2026, 10:00 please");
+    expect(messages[0].body).toContain("Onsite 25/11/2026 11:00 - TBC: confirm later");
+    expect(messages[0].body).toContain("Thanks!");
+    expect(messages[1].sender).toBe("creator");
+    expect(messages[1].body).toBe("ok");
+    expect(senders).toEqual(["客户B", "我"]);
+    expect(systemLines).toHaveLength(0);
+  });
+});
+
+describe("parseWhatsApp — synthetic agency chat", () => {
+  const chat = [
+    "[04/11/2026, 10:00 AM] 我: hi! share the details when you can",
+    "[04/11/2026, 10:02 AM] 客户B: sure, here is the brief:",
+    "1x Xiaohongshu Video",
+    "keep the tone casual, RM450 total",
+    "[04/11/2026, 10:05 AM] 客户C: we handle payment, fill this in:",
+    "1. Full Name: Tan Mei Ling",
+    "2. Address: 123 Jalan Utama 5",
+    "3. Contact: 012-345 6789",
+    "[04/11/2026, 10:08 AM] 客户B: done!",
+  ].join("\n");
+
+  it("counts messages, senders, creator and order", () => {
+    const { messages, senders } = parseWhatsApp(chat, "我");
+    expect(messages).toHaveLength(4);
+    expect(senders).toEqual(["我", "客户B", "客户C"]);
+    expect(messages[0].sender).toBe("creator");
+    expect(messages[1].sender).toBe("client");
+    expect(messages[3].sender).toBe("client");
+    // multi-line brief stays one message
+    expect(messages[1].body).toContain("1x Xiaohongshu Video");
+    expect(messages[1].body).toContain("RM450 total");
+    // numbered details form is a continuation of 客户C's message
+    expect(messages[2].body).toContain("1. Full Name: Tan Mei Ling");
+    // dates in order
+    expect(messages[0].sentAt <= messages[1].sentAt).toBe(true);
+    expect(messages[1].sentAt <= messages[2].sentAt).toBe(true);
+    expect(messages[2].sentAt <= messages[3].sentAt).toBe(true);
   });
 });
 
@@ -89,5 +253,29 @@ describe("parseWhatsApp — Chinese locale export", () => {
   it("reads the message body after the sender colon", () => {
     const { messages } = parseWhatsApp(zhChat, "Yoyooo");
     expect(messages[1].body).toBe("hihi 价格可以谈吗");
+  });
+
+  it("collects senders from every Chinese-locale line in order of first appearance", () => {
+    const { senders } = parseWhatsApp(zhChat, "Yoyooo");
+    expect(senders).toEqual(["品牌方", "Yoyooo"]);
+  });
+
+  it("parses 年月日 separators without brackets, with a - separator", () => {
+    const chat = "2026年11月30日 下午2:08 - 品牌方: 380能吗？";
+    const { messages, senders } = parseWhatsApp(chat, "Yoyooo");
+    expect(messages).toHaveLength(1);
+    expect(messages[0].sender).toBe("client");
+    expect(messages[0].sentAt.getHours()).toBe(14);
+    expect(messages[0].sentAt.getMinutes()).toBe(8);
+    expect(messages[0].body).toBe("380能吗？");
+    expect(senders).toContain("品牌方");
+  });
+
+  it("treats 傍晚 like 下午 (傍晚6:05 = 18:05)", () => {
+    const chat = "[2026/11/30 傍晚6:05:00] 品牌方: ok";
+    const { messages } = parseWhatsApp(chat, "Yoyooo");
+    expect(messages).toHaveLength(1);
+    expect(messages[0].sentAt.getHours()).toBe(18);
+    expect(messages[0].sentAt.getMinutes()).toBe(5);
   });
 });
