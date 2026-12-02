@@ -112,10 +112,18 @@ export default function Inbox({ signedIn }: { signedIn: boolean }) {
         setError(((await res.json().catch(() => ({}))) as { error?: string }).error ?? "could not start the WhatsApp setup");
         return;
       }
-      const r = (await res.json()) as { linkUrl: string };
-      setWhatsappLink(r.linkUrl);
-      // same tab: the setup link's success redirect brings her back here
-      window.location.href = r.linkUrl;
+      const r = (await res.json()) as { linkUrl?: string; connected?: boolean };
+      if (r.connected) {
+        // a number already connected in Kapso was picked up right away
+        setConnectedNote("WhatsApp Business connected. New chats show up here as cards.");
+        await load();
+        return;
+      }
+      if (r.linkUrl) {
+        setWhatsappLink(r.linkUrl);
+        // same tab: the setup link's success redirect brings her back here
+        window.location.href = r.linkUrl;
+      }
     } finally {
       setBusy(false);
     }

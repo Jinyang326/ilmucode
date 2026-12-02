@@ -8,7 +8,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { upsertConversation } from "../ingest/consent";
 import { appendToDeal, type AppendMessage } from "../ingest/appendToDeal";
-import { ensureMessageWebhook, loadWhatsAppHistory, messageText, type KapsoWebhookEvent } from "./kapso";
+import { connectPhoneNumber, loadWhatsAppHistory, messageText, type KapsoWebhookEvent } from "./kapso";
 
 /** A pending card is created only for messages from the last 30 days; older backfill is ignored. */
 const BACKFILL_WINDOW_MS = 30 * 24 * 60 * 60_000;
@@ -36,61 +36,12 @@ type ConversationRow = {
   provider_conversation_id: string | null;
 };
 
-/** whatsapp.phone_number.created: store the connection for the user whose Kapso customer matches, then make sure the per-number message webhook exists. */
+/** whatsapp.phone_number.created: the shared connection step, same as the connect route. */
 async function onPhoneNumberCreated(db: SupabaseClient, payload: Record<string, unknown>): Promise<void> {
   const phoneNumberId = String(payload.phone_number_id ?? "");
   const kapsoCustomerId = ((payload.customer as { id?: string } | undefined)?.id ?? "").toString();
-  if (!phoneNumberId) return;
-
-  const { data: existing } = await db
-    .from("connections")
-    .select("id")
-    .eq("provider", "whatsapp_business")
-    .eq("external_account_id", phoneNumberId)
-    .maybeSingle();
-  if (existing) {
-    // re-run repairs the message webhook even when the connection is known
-    await ensureMessageWebhook(phoneNumberId);
-    return;
-  }
-
-  // the Kapso customer id maps to our user through provider_customer_id,
-  // which the connect route stored on a placeholder connection
-  const { data: byCustomer } = await db
-    .from("connections")
-    .select("id, user_id, provider_customer_id")
-    .eq("provider_customer_id", kapsoCustomerId)
-    .maybeSingle();
-
-  if (byCustomer) {
-    await db
-      .from("connections")
-      .update({ external_account_id: phoneNumberId, status: "active" })
-      .eq("id", byCustomer.id);
-    await ensureMessageWebhook(phoneNumberId);
-    return;
-  }
-  // no placeholder: look the Kapso customer up to find our user id
-  // (external_customer_id = our user id)
-  const listRes = await fetch(
-    `${process.env.KAPSO_API_URL ?? "https://api.kapso.ai"}/platform/v1/customers?limit=100`,
-    { headers: { "X-API-Key": process.env.KAPSO_API_KEY ?? "" }, signal: AbortSignal.timeout(20_000) }
-  );
-  if (!listRes.ok) return;
-  const list = (await listRes.json().catch(() => null)) as
-    | { data?: { id: string; external_customer_id?: string | null }[] }
-    | null;
-  const userId = list?.data?.find((c) => c.id === kapsoCustomerId)?.external_customer_id;
-  if (!userId) return;
-  const { error } = await db.from("connections").insert({
-    user_id: userId,
-    provider: "whatsapp_business",
-    external_account_id: phoneNumberId,
-    provider_customer_id: kapsoCustomerId,
-    status: "active",
-  });
-  if (error) throw new Error(error.message);
-  await ensureMessageWebhook(phoneNumberId);
+  if (!phoneNumberId || !kapsoCustomerId) return;
+  await connectPhoneNumber(db, phoneNumberId, kapsoCustomerId);
 }
 
 /** Message events: pending conversations never have their text read or stored. */

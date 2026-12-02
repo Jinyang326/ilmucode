@@ -309,6 +309,45 @@ describe("handleKapsoEvent", () => {
     expect(calls.filter((c) => c.method === "POST")).toHaveLength(0);
   });
 
+  it("connectPhoneNumber twice: no duplicate connection, no second webhook create", async () => {
+    // the connect route's repair path runs the same shared step twice in a row
+    const { db, connections } = fakeDb({});
+    const calls: { method: string; url: string; body?: string }[] = [];
+    let webhookLists = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: unknown, init?: RequestInit) => {
+        const url = String(input);
+        calls.push({ method: init?.method ?? "GET", url, body: init?.body as string | undefined });
+        if (url.includes("/platform/v1/customers?limit=100")) {
+          return new Response(JSON.stringify({ data: [{ id: "kapso-cust-1", external_customer_id: "user-1" }] }));
+        }
+        if (url.includes("/webhooks") && (init?.method ?? "GET") === "GET") {
+          webhookLists += 1;
+          // the first list is empty (no webhook yet); after the create it exists
+          return webhookLists === 1
+            ? new Response(JSON.stringify({ data: [] }))
+            : new Response(
+                JSON.stringify({ data: [{ id: "wh-1", url: "https://made-up.example/api/webhooks/kapso" }] })
+              );
+        }
+        return new Response(JSON.stringify({ data: {} }), { status: 201 });
+      })
+    );
+    const { connectPhoneNumber } = await import("./kapso");
+    await connectPhoneNumber(db as never, "pn-9", "kapso-cust-1");
+    await connectPhoneNumber(db as never, "pn-9", "kapso-cust-1");
+    // exactly one connection row, exactly one webhook create
+    expect(connections).toHaveLength(1);
+    expect(connections[0]).toMatchObject({
+      user_id: "user-1",
+      provider: "whatsapp_business",
+      external_account_id: "pn-9",
+      provider_customer_id: "kapso-cust-1",
+    });
+    expect(calls.filter((c) => c.url.includes("/webhooks") && c.method === "POST")).toHaveLength(1);
+  });
+
   it("creates a pending conversation with no text stored", async () => {
     const { db, conversations, insertedMessages } = fakeDb({ connections: [waConnection] });
     vi.stubGlobal("fetch", vi.fn(async () => new Response("{}", { status: 200 })));
