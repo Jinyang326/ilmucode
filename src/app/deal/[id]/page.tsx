@@ -58,6 +58,9 @@ export default function DealPage() {
   const [check, setCheck] = useState<CheckResult | null>(null);
   const [replyDraft, setReplyDraft] = useState("");
   const [repriceAmount, setRepriceAmount] = useState<string | null>(null);
+  const [savingRecord, setSavingRecord] = useState(false);
+  const [recordSaved, setRecordSaved] = useState(false);
+  const [recordNote, setRecordNote] = useState<string | null>(null);
   const [repriceError, setRepriceError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const [tab, setTab] = useState<"ledger" | "check" | "rates">("ledger");
@@ -91,6 +94,7 @@ export default function DealPage() {
       });
       const d = await res.json();
       if (!res.ok) throw new Error(d.error);
+      setRecordNote(null);
       setCheck(d);
       setReplyDraft(d.suggestedReply ?? "");
     } catch (e) {
@@ -140,13 +144,16 @@ export default function DealPage() {
 
   async function sendConfirmation() {
     if (!check?.suggestedReply) return;
-    const recap = check.suggestedReply;
+    const recap = replyDraft || check.suggestedReply;
+    setSavingRecord(true);
     const res = await fetch("/api/confirm", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ dealId: id, recap }),
     });
-    if (await reportError(res)) return;
+    if (await reportError(res)) { setSavingRecord(false); return; }
+    setSavingRecord(false);
+    setRecordNote("Saved to this deal's timeline as your written record — copy the reply and send it in the chat yourself.");
     setCheck(null);
     setNewMsg("");
     load();
@@ -310,9 +317,10 @@ export default function DealPage() {
                         </button>
                         <button
                           onClick={sendConfirmation}
-                          className="rounded-lg bg-neutral-900 p-3 text-sm font-semibold text-white"
+                          disabled={savingRecord}
+                          className="rounded-lg bg-neutral-900 p-3 text-sm font-semibold text-white disabled:opacity-50"
                         >
-                          Save as written record
+                          {savingRecord ? "Saving…" : "Save as written record"}
                         </button>
                       </div>
                     </div>
@@ -322,22 +330,59 @@ export default function DealPage() {
                     <p className="mt-1 text-xs text-neutral-400">This decides your RM protected total.</p>
                     <div className="mt-2 grid grid-cols-3 gap-2">
                       {([
-                        ["pushed_back", "I said no", "活没接,一分没亏"],
-                        ["re_priced", "Re-priced", "谈了新价格"],
-                        ["accepted", "I said yes", "接了(不算保护)"],
+                        ["pushed_back", "I said no", "You declined the extra work"],
+                        ["re_priced", "Re-priced", "You negotiated a new price"],
+                        ["accepted", "I said yes", "You accepted it (not counted as protected)"],
                       ] as const).map(([o, label, hint]) => (
                         <button
                           key={o}
-                          onClick={() => logOutcome(o)}
+                          onClick={() => {
+                            if (o === "re_priced") { setRepriceAmount(repriceAmount ?? ""); return; }
+                            setRepriceAmount(null);
+                            logOutcome(o);
+                          }}
                           title={hint}
-                          className="rounded-lg border p-2 text-xs font-medium hover:bg-neutral-50"
+                          className={`rounded-lg border p-2 text-xs font-medium hover:bg-neutral-50 ${repriceAmount !== null && o === "re_priced" ? "border-2 border-neutral-900" : ""}`}
                         >
                           {label}
                         </button>
                       ))}
                     </div>
+                    {repriceAmount !== null && (
+                      <div className="mt-3 rounded-lg bg-neutral-50 p-3">
+                        <p className="text-xs text-neutral-600">
+                          What is the new price you negotiated? (RM at risk was {rm(check.moneyAtRisk)}; RM protected will count this amount instead.)
+                        </p>
+                        <div className="mt-2 flex gap-2">
+                          <input
+                            autoFocus
+                            inputMode="decimal"
+                            value={repriceAmount}
+                            onChange={(e) => setRepriceAmount(e.target.value)}
+                            placeholder="e.g. 300"
+                            className="w-32 rounded-lg border p-2 text-sm"
+                          />
+                          <button
+                            onClick={submitReprice}
+                            className="flex-1 rounded-lg bg-neutral-900 p-2 text-sm font-medium text-white"
+                          >
+                            Log it
+                          </button>
+                          <button
+                            onClick={() => { setRepriceAmount(null); setRepriceError(null); }}
+                            className="rounded-lg border p-2 text-sm"
+                          >
+                            Cancel
+                          </button>
+                        </div>
+                        {repriceError && <p className="mt-1 text-xs text-red-600">{repriceError}</p>}
+                      </div>
+                    )}
                   </div>
                 </>
+              )}
+              {recordNote && !check && (
+                <p className="rounded-xl border border-green-200 bg-green-50 p-4 text-sm text-green-800">{recordNote}</p>
               )}
               {check.droppedByQuoteCheck > 0 && (
                 <p className="text-xs text-neutral-400">
