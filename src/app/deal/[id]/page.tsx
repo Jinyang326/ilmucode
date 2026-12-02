@@ -153,7 +153,7 @@ export default function DealPage() {
     });
     if (await reportError(res)) { setSavingRecord(false); return; }
     setSavingRecord(false);
-    setRecordNote("Saved to this deal's timeline as your written record — now copy the reply and send it in the chat. Still log the outcome below.");
+    setRecordSaved(true);
     load();
   }
 
@@ -313,7 +313,7 @@ export default function DealPage() {
                       <p className="text-xs uppercase text-neutral-400">Suggested reply — edit it to say what you want, then copy and send it in the chat yourself</p>
                       <textarea
                         value={replyDraft}
-                        onChange={(e) => setReplyDraft(e.target.value)}
+                        onChange={(e) => { setReplyDraft(e.target.value); setRecordSaved(false); }}
                         className="mt-2 h-40 w-full rounded-lg border p-3 text-sm"
                       />
                       {copied && <p className="mt-1 text-xs text-green-700">Copied to clipboard ✓</p>}
