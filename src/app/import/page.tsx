@@ -13,6 +13,23 @@ export default function ImportPage() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const SAMPLE_CHAT = `12/01/26, 10:02 AM - Glow Brand: Hi! Love your content. We want 1 XHS video for our skincare launch, budget RM500, post by 12 Dec ok?
+12/01/26, 10:15 AM - Me: ok can! 1 XHS video, RM500, post by 12 Dec
+12/01/26, 10:16 AM - Glow Brand: Great, 2 rounds of revision included ya
+12/01/26, 10:17 AM - Me: sure. payment by 20 Dec fine?
+12/01/26, 10:18 AM - Glow Brand: yes can. payment 20 Dec
+12/01/26, 10:20 AM - Glow Brand: Oh one more thing, we need the raw files too
+12/01/26, 10:25 AM - Me: hmm raw files are extra, RM200
+12/01/26, 10:26 AM - Glow Brand: ok can, RM200 for raw files confirmed`;
+
+  function loadSample() {
+    setClientName("Glow Brand (sample)");
+    setCreatorName("Me");
+    setChatText(SAMPLE_CHAT);
+    setFileName(null);
+    setError(null);
+  }
+
   async function onFile(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -37,8 +54,7 @@ export default function ImportPage() {
     try {
       const res = await fetch("/api/import", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ clientName, appSource, creatorName, chatText }),
+        headers: { "Content-Type": "application/json" },        body: JSON.stringify({ clientName, appSource, creatorName, chatText }),
       });
       const data = await res.json();
       if (res.status === 401) {
@@ -121,6 +137,13 @@ export default function ImportPage() {
               : "WhatsApp: Settings → Chats → Chat history → Export chat → Without media. Plain text without date lines also works — each line becomes one message."}
           </span>
         </label>
+
+        <button
+          onClick={loadSample}
+          className="w-full rounded-xl border-2 border-dashed border-blue-300 bg-blue-50 p-3 text-sm font-medium text-blue-800"
+        >
+          Try it with a sample chat first
+        </button>
 
         {error && <p className="rounded-lg bg-red-50 p-3 text-sm text-red-700">{error}</p>}
 
