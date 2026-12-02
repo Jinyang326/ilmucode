@@ -1,7 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
+
 import { currentUserId, supabaseAdmin } from "@/lib/supabase";
 import { appendToDeal } from "@/lib/ingest/appendToDeal";
 import { parsePlainText } from "@/lib/chatImport";
+
+// the assign runs the ILMU extraction, which needs the full Vercel Hobby budget
+export const maxDuration = 300;
 
 /**
  * POST /api/inbox/assign — signed-in creators only.

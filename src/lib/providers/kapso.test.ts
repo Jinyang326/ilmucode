@@ -234,15 +234,30 @@ describe("handleKapsoEvent", () => {
     ...overrides,
   });
 
+  const nowPayload = (overrides: Record<string, unknown> = {}) => ({
+    ...receivedPayload(),
+    message: { id: "wamid-now", timestamp: String(Math.floor(Date.now() / 1000)), text: { body: "hello" } },
+    ...overrides,
+  });
+
   const waConnection = { id: "conn-1", user_id: "user-1", provider: "whatsapp_business", external_account_id: "pn-1", token_encrypted: null };
 
-  it("creates the connection when phone_number.created arrives for a known customer", async () => {
+  it("creates the connection and a per-number message webhook when phone_number.created arrives", async () => {
     const { db, connections } = fakeDb({});
+    const calls: { method: string; url: string; body?: string }[] = [];
     vi.stubGlobal(
       "fetch",
-      vi.fn(async () =>
-        new Response(JSON.stringify({ data: [{ id: "kapso-cust-1", external_customer_id: "user-1" }] }))
-      )
+      vi.fn(async (input: unknown, init?: RequestInit) => {
+        const url = String(input);
+        calls.push({ method: init?.method ?? "GET", url, body: init?.body as string | undefined });
+        if (url.includes("/platform/v1/customers?limit=100")) {
+          return new Response(JSON.stringify({ data: [{ id: "kapso-cust-1", external_customer_id: "user-1" }] }));
+        }
+        if (url.includes("/webhooks") && (init?.method ?? "GET") === "GET") {
+          return new Response(JSON.stringify({ data: [] })); // list: none yet
+        }
+        return new Response(JSON.stringify({ data: {} }), { status: 201 });
+      })
     );
     await handleKapsoEvent(db as never, {
       event: "whatsapp.phone_number.created",
@@ -256,6 +271,42 @@ describe("handleKapsoEvent", () => {
       provider_customer_id: "kapso-cust-1",
       status: "active",
     });
+    const create = calls.find((c) => c.url.includes("/webhooks") && c.method === "POST");
+    expect(create).toBeTruthy();
+    expect(JSON.parse(create!.body!)).toMatchObject({
+      whatsapp_webhook: {
+        kind: "kapso",
+        url: "https://made-up.example/api/webhooks/kapso",
+        secret_key: "made-up-webhook-secret",
+        events: ["whatsapp.message.received", "whatsapp.message.sent"],
+        active: true,
+        buffer_enabled: false,
+      },
+    });
+  });
+
+  it("a second phone_number.created skips the create when the list already has our url", async () => {
+    const { db, connections } = fakeDb({ connections: [waConnection] });
+    const calls: { method: string; url: string; body?: string }[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: unknown, init?: RequestInit) => {
+        const url = String(input);
+        calls.push({ method: init?.method ?? "GET", url, body: init?.body as string | undefined });
+        if (url.includes("/webhooks") && (init?.method ?? "GET") === "GET") {
+          return new Response(
+            JSON.stringify({ data: [{ id: "wh-1", url: "https://made-up.example/api/webhooks/kapso" }] })
+          );
+        }
+        return new Response(JSON.stringify({ data: [] }), { status: 201 });
+      })
+    );
+    await handleKapsoEvent(db as never, {
+      event: "whatsapp.phone_number.created",
+      payload: { phone_number_id: "pn-1", customer: { id: "kapso-cust-1" } },
+    });
+    expect(connections).toHaveLength(1); // unchanged
+    expect(calls.filter((c) => c.method === "POST")).toHaveLength(0);
   });
 
   it("creates a pending conversation with no text stored", async () => {
@@ -263,7 +314,7 @@ describe("handleKapsoEvent", () => {
     vi.stubGlobal("fetch", vi.fn(async () => new Response("{}", { status: 200 })));
     await handleKapsoEvent(db as never, {
       event: "whatsapp.message.received",
-      payload: receivedPayload(),
+      payload: nowPayload(),
     });
     expect(conversations).toHaveLength(1);
     expect(conversations[0]).toMatchObject({
@@ -276,6 +327,42 @@ describe("handleKapsoEvent", () => {
     });
     // the message text was dropped
     expect(insertedMessages).toHaveLength(0);
+  });
+
+  it("ignores backfill older than 30 days for an unknown conversation", async () => {
+    const { db, conversations, insertedMessages } = fakeDb({ connections: [waConnection] });
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("{}", { status: 200 })));
+    await handleKapsoEvent(db as never, {
+      event: "whatsapp.message.received",
+      payload: receivedPayload(), // timestamp 1766000000 is far in the past
+    });
+    expect(conversations).toHaveLength(0);
+    expect(insertedMessages).toHaveLength(0);
+  });
+
+  it("updates last_message_at on every event for a known conversation", async () => {
+    const { db, conversations } = fakeDb({
+      connections: [waConnection],
+      conversations: [
+        {
+          id: "conv-1",
+          user_id: "user-1",
+          connection_id: "conn-1",
+          external_id: "60123456789",
+          consent: "no",
+          deal_id: null,
+          peer_name: "Glow Brand",
+          provider_conversation_id: "kapso-conv-1",
+          last_message_at: new Date(0).toISOString(),
+        },
+      ],
+    });
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("{}", { status: 200 })));
+    await handleKapsoEvent(db as never, {
+      event: "whatsapp.message.received",
+      payload: nowPayload({ message: { id: "wamid-n", timestamp: String(Math.floor(Date.now() / 1000)), text: { body: "yo" } } }),
+    });
+    expect(new Date(conversations[0].last_message_at as string).getTime()).toBeGreaterThan(new Date(0).getTime());
   });
 
   it("appends a live message to a consented conversation, received = client", async () => {

@@ -73,6 +73,45 @@ export function verifyWebhookSignature(rawBody: string, header: string | null): 
   return a.length === b.length && timingSafeEqual(a, b);
 }
 
+/**
+ * Message events are only delivered to a per-number webhook, which the
+ * project webhook (phone_number.created) is not. Make sure one exists for
+ * this number pointing at our receiver; the same KAPSO_WEBHOOK_SECRET
+ * verifies both. Idempotent: a list first, skip when the url already exists.
+ */
+export async function ensureMessageWebhook(phoneNumberId: string): Promise<void> {
+  const baseUrl = process.env.APP_BASE_URL;
+  if (!baseUrl) throw new Error("APP_BASE_URL is not set");
+  const ourUrl = `${baseUrl}/api/webhooks/kapso`;
+  const path = `${KAPSO_API_URL}/platform/v1/whatsapp/phone_numbers/${phoneNumberId}/webhooks`;
+
+  const listRes = await fetch(path, {
+    headers: { "X-API-Key": apiKey() },
+    signal: AbortSignal.timeout(20_000),
+  });
+  if (listRes.ok) {
+    const list = (await listRes.json().catch(() => null)) as { data?: { url?: string }[] } | null;
+    if (list?.data?.some((w) => w.url === ourUrl)) return;
+  }
+
+  const res = await fetch(path, {
+    method: "POST",
+    headers: { "X-API-Key": apiKey(), "Content-Type": "application/json" },
+    body: JSON.stringify({
+      whatsapp_webhook: {
+        kind: "kapso",
+        url: ourUrl,
+        secret_key: process.env.KAPSO_WEBHOOK_SECRET,
+        events: ["whatsapp.message.received", "whatsapp.message.sent"],
+        active: true,
+        buffer_enabled: false,
+      },
+    }),
+    signal: AbortSignal.timeout(20_000),
+  });
+  if (!res.ok) throw new Error(`kapso webhook create failed: HTTP ${res.status}`);
+}
+
 export type KapsoWebhookEvent = {
   event: string;
   payload: Record<string, unknown>;

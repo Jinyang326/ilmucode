@@ -33,6 +33,7 @@ export default function Inbox({ signedIn }: { signedIn: boolean }) {
   const [data, setData] = useState<InboxData | null>(null);
   const [busy, setBusy] = useState(false);
   const [whatsappLink, setWhatsappLink] = useState<string | null>(null);
+  const [connectedNote, setConnectedNote] = useState<string | null>(null);
   const [decidingId, setDecidingId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [connectError, setConnectError] = useState<string | null>(null);
@@ -50,9 +51,14 @@ export default function Inbox({ signedIn }: { signedIn: boolean }) {
 
   useEffect(() => {
     if (!signedIn) return;
-    // a failed connect comes back as ?connect_error=instagram
-    if (new URLSearchParams(window.location.search).get("connect_error") === "instagram") {
+    // connect results come back as query flags on the URL
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("connect_error") === "instagram") {
       setConnectError("Instagram didn't connect. Try again, or check the account is a professional account in a business portfolio.");
+    } else if (params.get("connected") === "whatsapp") {
+      setConnectedNote("WhatsApp Business connected. New chats show up here as cards.");
+    } else if (params.get("connect_failed") === "whatsapp") {
+      setConnectError("WhatsApp Business didn't connect. Try again.");
     }
     // one sync on load, then read whatever is there
     fetch("/api/sync", { method: "POST" })
@@ -104,6 +110,8 @@ export default function Inbox({ signedIn }: { signedIn: boolean }) {
       }
       const r = (await res.json()) as { linkUrl: string };
       setWhatsappLink(r.linkUrl);
+      // same tab: the setup link's success redirect brings her back here
+      window.location.href = r.linkUrl;
     } finally {
       setBusy(false);
     }
@@ -151,13 +159,9 @@ export default function Inbox({ signedIn }: { signedIn: boolean }) {
       )}
 
       {whatsappLink && (
-        <p className="mt-2 rounded-lg border p-2 text-sm">
-          Open this WhatsApp Business setup link to connect your number:{" "}
-          <a href={whatsappLink} className="underline" target="_blank" rel="noreferrer">
-            {whatsappLink}
-          </a>
-        </p>
+        <p className="mt-2 rounded-lg border p-2 text-sm">Opening the WhatsApp Business setup link…</p>
       )}
+      {connectedNote && <p className="mt-2 text-sm text-green-700">{connectedNote}</p>}
 
       <div className="mt-3 flex flex-wrap gap-2">
         {PROVIDERS.filter((p) => !connected.has(p.key)).map((p) =>

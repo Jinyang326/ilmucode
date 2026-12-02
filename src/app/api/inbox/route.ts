@@ -28,7 +28,8 @@ export async function GET() {
         .select("id, peer_name, peer_handle, peer_follows, follows_peer, last_message_at, consent")
         .eq("user_id", userId)
         .eq("consent", "pending")
-        .order("last_message_at", { ascending: false, nullsFirst: false }),
+        .order("last_message_at", { ascending: false, nullsFirst: false })
+        .limit(30),
       db
         .from("inbox_items")
         .select("id, kind, masked_text, created_at")

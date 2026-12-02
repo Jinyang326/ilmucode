@@ -8,7 +8,10 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { upsertConversation } from "../ingest/consent";
 import { appendToDeal, type AppendMessage } from "../ingest/appendToDeal";
-import { loadWhatsAppHistory, messageText, type KapsoWebhookEvent } from "./kapso";
+import { ensureMessageWebhook, loadWhatsAppHistory, messageText, type KapsoWebhookEvent } from "./kapso";
+
+/** A pending card is created only for messages from the last 30 days; older backfill is ignored. */
+const BACKFILL_WINDOW_MS = 30 * 24 * 60 * 60_000;
 
 type ConnectionRow = {
   id: string;
@@ -33,7 +36,7 @@ type ConversationRow = {
   provider_conversation_id: string | null;
 };
 
-/** whatsapp.phone_number.created: store the connection for the user whose Kapso customer matches. */
+/** whatsapp.phone_number.created: store the connection for the user whose Kapso customer matches, then make sure the per-number message webhook exists. */
 async function onPhoneNumberCreated(db: SupabaseClient, payload: Record<string, unknown>): Promise<void> {
   const phoneNumberId = String(payload.phone_number_id ?? "");
   const kapsoCustomerId = ((payload.customer as { id?: string } | undefined)?.id ?? "").toString();
@@ -45,7 +48,11 @@ async function onPhoneNumberCreated(db: SupabaseClient, payload: Record<string, 
     .eq("provider", "whatsapp_business")
     .eq("external_account_id", phoneNumberId)
     .maybeSingle();
-  if (existing) return;
+  if (existing) {
+    // re-run repairs the message webhook even when the connection is known
+    await ensureMessageWebhook(phoneNumberId);
+    return;
+  }
 
   // the Kapso customer id maps to our user through provider_customer_id,
   // which the connect route stored on a placeholder connection
@@ -60,6 +67,7 @@ async function onPhoneNumberCreated(db: SupabaseClient, payload: Record<string, 
       .from("connections")
       .update({ external_account_id: phoneNumberId, status: "active" })
       .eq("id", byCustomer.id);
+    await ensureMessageWebhook(phoneNumberId);
     return;
   }
   // no placeholder: look the Kapso customer up to find our user id
@@ -82,6 +90,7 @@ async function onPhoneNumberCreated(db: SupabaseClient, payload: Record<string, 
     status: "active",
   });
   if (error) throw new Error(error.message);
+  await ensureMessageWebhook(phoneNumberId);
 }
 
 /** Message events: pending conversations never have their text read or stored. */
@@ -127,13 +136,17 @@ async function onMessageEvent(
     .maybeSingle();
 
   if (!existing) {
+    // coexistence backfill can replay months of history: only a message from
+    // the last 30 days becomes a pending card
+    const ts = message.timestamp ? Number(message.timestamp) * 1000 : Date.now();
+    if (Date.now() - ts > BACKFILL_WINDOW_MS) return;
     await upsertConversation(db, {
       userId: connection.user_id,
       connectionId: connection.id,
       externalId: conversation.phone_number,
       peerName: conversation.contact_name ?? null,
       peerHandle: conversation.phone_number,
-      lastMessageAt: message.timestamp ? new Date(Number(message.timestamp) * 1000) : null,
+      lastMessageAt: new Date(ts),
     });
     // update the Kapso conversation id for the row just created
     await db
@@ -143,6 +156,12 @@ async function onMessageEvent(
       .eq("external_id", conversation.phone_number);
     return; // pending: the text is dropped
   }
+
+  // a known conversation keeps its card's clock current on every event
+  await db
+    .from("conversations")
+    .update({ last_message_at: message.timestamp ? new Date(Number(message.timestamp) * 1000) : new Date() })
+    .eq("id", existing.id);
 
   if (existing.consent !== "yes" || !existing.deal_id) return; // pending or no: drop
 

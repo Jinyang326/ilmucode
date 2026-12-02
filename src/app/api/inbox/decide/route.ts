@@ -1,8 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
+
 import { currentUserId, supabaseAdmin } from "@/lib/supabase";
 import { decide, NotFoundError } from "@/lib/ingest/consent";
 import { loadInstagramHistory } from "@/lib/providers/instagram";
 import { loadWhatsAppHistoryFor } from "@/lib/providers/kapsoEvents";
+
+// the Yes import runs the ILMU extraction, which needs the full Vercel Hobby budget
+export const maxDuration = 300;
 
 /**
  * POST /api/inbox/decide — signed-in creators only.

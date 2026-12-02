@@ -1,6 +1,10 @@
 import { NextResponse } from "next/server";
+
 import { currentUserId, supabaseAdmin } from "@/lib/supabase";
 import { syncAll } from "@/lib/ingest/syncAll";
+
+// a sync can run the ILMU extraction over several conversations
+export const maxDuration = 300;
 
 /**
  * POST /api/sync — signed-in creators only. Runs syncAll over her active

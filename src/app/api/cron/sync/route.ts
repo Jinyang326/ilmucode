@@ -1,6 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
+
 import { supabaseAdmin } from "@/lib/supabase";
 import { syncAll, type ConnectionRow } from "@/lib/ingest/syncAll";
+
+// the cron sync can run the ILMU extraction over every connection
+export const maxDuration = 300;
 
 /**
  * GET /api/cron/sync — requires Authorization: Bearer ${CRON_SECRET}

@@ -4,6 +4,10 @@ import { supabaseAdmin } from "@/lib/supabase";
 import { parseWebhookEvents, verifyWebhookSignature } from "@/lib/providers/kapso";
 import { handleKapsoEvent } from "@/lib/providers/kapsoEvents";
 
+// the webhook answers at once; the after() work runs the ILMU extraction,
+// which needs the full Vercel Hobby budget
+export const maxDuration = 300;
+
 /**
  * POST /api/webhooks/kapso — Kapso's webhook receiver.
  * Verifies X-Webhook-Signature (hex HMAC-SHA256 of the raw body, timing-safe;
@@ -36,15 +40,20 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "missing event name" }, { status: 400 });
   }
 
-  // drop retries: insert returns nothing when (source, event_id) already exists
+  // drop retries: insert returns nothing when (source, event_id) already exists.
+  // Only a unique violation (23505) is a duplicate; any other storage error
+  // answers 500 so Kapso retries
   const { data: seen, error: seenErr } = await supabaseAdmin()
     .from("channel_events")
     .insert({ source: "kapso", event_id: idempotencyKey })
     .select("event_id");
-  if (seenErr || !seen || seen.length === 0) {
-    // either a duplicate (unique violation) or a storage error; in both
-    // cases the event is not processed again
-    return NextResponse.json({ ok: true, duplicate: !seenErr });
+  if (seenErr) {
+    if (seenErr.code === "23505") return NextResponse.json({ ok: true, duplicate: true });
+    console.error(`kapso webhook: event storage failed: ${seenErr.message}`);
+    return NextResponse.json({ error: "could not record the event" }, { status: 500 });
+  }
+  if (!seen || seen.length === 0) {
+    return NextResponse.json({ ok: true, duplicate: true });
   }
 
   after(async () => {
