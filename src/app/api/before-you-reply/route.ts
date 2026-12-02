@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { redact } from "@/lib/redact";
 import { extractTerms, getIlmuConfig, draftReply, type LedgerMessage } from "@/lib/ilmu";
 import { computeMoneyAtRisk, formatRM, type RateCardEntry } from "@/lib/money";
+import { normalizeForQuoteCheck } from "@/lib/quoteCheck";
 import { loadDeal } from "@/lib/dealAccess";
 
 export const maxDuration = 120;
@@ -45,7 +46,19 @@ export async function POST(req: NextRequest) {
 
     const cfg = getIlmuConfig();
     const result = await extractTerms(cfg, messages);
-    const newTerms = result.terms.filter((t) => t.sourceMessageIndex >= (existing ?? []).length);
+    // The model cites whichever message it thinks a term came from. When the
+    // same ask already exists in the thread (common: she re-checks a message
+    // she also imported), it cites the OLD copy and an index-only filter
+    // would silently drop the new term. So a dropped term is still kept when
+    // its words heavily overlap the NEW message text.
+    const newMsgWords = new Set(normalizeForQuoteCheck(redacted).split(" "));
+    const newTerms = result.terms.filter((t) => {
+      if (t.sourceMessageIndex >= (existing ?? []).length) return true;
+      const words = normalizeForQuoteCheck(t.description).split(" ").filter((w) => w.length > 2);
+      if (words.length === 0) return false;
+      const hits = words.filter((w) => newMsgWords.has(w)).length;
+      return hits / words.length >= 0.6;
+    });
 
     const requests = newTerms
       .map((t) => ({ description: t.description }));
