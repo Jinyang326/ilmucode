@@ -53,7 +53,7 @@ export type ExtractedTerm = Extraction["terms"][number];
 
 export type LedgerMessage = { index: number; sender: "creator" | "client"; body: string };
 
-const EXTRACTION_SYSTEM_PROMPT = `You extract the agreed terms of a freelance/content-creator deal from a chat thread.
+export const EXTRACTION_SYSTEM_PROMPT = `You extract the agreed terms of a freelance/content-creator deal from a chat thread.
 The chat may mix English, Chinese and Malay (Manglish/rojak). Judge intent in context:
 - "ok can lah" replies to a proposal usually mean AGREED.
 - A client asking "can you also..." is PROPOSED (asked), not agreed, unless the creator said yes.
@@ -309,7 +309,7 @@ export async function readScreenshot(
   mimeType: string
 ): Promise<string> {
   // The runtime text model may change to one without image input, so screenshots stay on flash + vision.
-  // The image request format (image_url data URL) is still to be confirmed with one live call.
+  // Image format (image_url with a data URL) confirmed with live calls on 2 Dec 2026 on both screenshot models.
   let lastErr: Error | null = null;
   for (const model of SCREENSHOT_MODELS) {
     try {

@@ -1,6 +1,9 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import {
   DEFAULT_BASE_URL,
+  EXTRACTION_SYSTEM_PROMPT,
   MAX_MESSAGES_PER_CALL,
   MODEL_FALLBACK,
   MODEL_PRIMARY,
@@ -80,6 +83,16 @@ describe("getIlmuConfig", () => {
     process.env.ILMU_API_KEY = "x";
     expect(getIlmuConfig().baseUrl).toBe(DEFAULT_BASE_URL);
     expect(DEFAULT_BASE_URL).toBe("https://api.ilmu.ai/v1");
+  });
+});
+
+describe("docs/prompts.md", () => {
+  it("holds a verbatim copy of the extraction prompt, so the doc cannot drift from the code", () => {
+    const doc = readFileSync(path.resolve(__dirname, "../../docs/prompts.md"), "utf8");
+    // the fenced block in section 5; the closing fence forces one trailing newline
+    const blocks = [...doc.matchAll(/```text\n([\s\S]*?)```/g)].map((m) => m[1].replace(/\n$/, ""));
+    expect(blocks.length).toBeGreaterThanOrEqual(1);
+    expect(blocks[0]).toBe(EXTRACTION_SYSTEM_PROMPT);
   });
 });
 
