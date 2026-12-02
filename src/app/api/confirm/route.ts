@@ -89,7 +89,10 @@ export async function POST(req: NextRequest) {
             description: t.description,
             quote: t.quote,
             source_message_id: msg.id,
-            status: "agreed" as const,
+            // the creator PROPOSED this in the recap; it becomes agreed only
+            // when the outcome taps say so (I said yes / re-priced) or the
+            // client's later message confirms it
+            status: "proposed" as const,
             amount: t.amount ?? null,
             updated_by: "creator",
           }))

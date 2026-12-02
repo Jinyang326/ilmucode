@@ -61,6 +61,7 @@ export default function DealPage() {
   const [savingRecord, setSavingRecord] = useState(false);
   const [recordSaved, setRecordSaved] = useState(false);
   const [recordNote, setRecordNote] = useState<string | null>(null);
+  const [outcomeNote, setOutcomeNote] = useState<string | null>(null);
   const [repriceError, setRepriceError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const [tab, setTab] = useState<"ledger" | "check" | "rates">("ledger");
@@ -95,6 +96,7 @@ export default function DealPage() {
       const d = await res.json();
       if (!res.ok) throw new Error(d.error);
       setRecordNote(null);
+      setOutcomeNote(null);
       setCheck(d);
       setReplyDraft(d.suggestedReply ?? "");
     } catch (e) {
@@ -122,9 +124,17 @@ export default function DealPage() {
         flagKind: check.changes.map((c) => c.description).join("; ") || "scope change",
         amountAtRisk: amount ?? check.moneyAtRisk,
         outcome,
+        termDescriptions: check.newTerms.map((t) => t.description),
+        newPrice: amount,
       }),
     });
     if (await reportError(res)) return;
+    const d = await res.json().catch(() => ({}));
+    setOutcomeNote(
+      d.settled > 0
+        ? `Recorded — ${d.settled} term(s) in your ledger now show this decision.`
+        : "Recorded."
+    );
     setCheck(null);
     setNewMsg("");
     setRepriceAmount(null);
@@ -238,19 +248,41 @@ export default function DealPage() {
       </div>
 
       {tab === "ledger" && (
-        <section className="mt-4 space-y-3">
+        <section className="mt-4 space-y-4">
           <p className="text-xs text-neutral-400">
-            Every term links to its source message. Terms whose quote was not found in the message are dropped.
+            Every term links to its source message. Tap Edit to correct anything.
           </p>
-          {data.terms.map((t) => (
-            <TermCard key={t.id} term={t} dealId={id} onSaved={load} demo={data.deal.is_demo} />
-          ))}
-          {data.terms.length === 0 && (
-            <p className="rounded-xl border border-dashed p-6 text-center text-sm text-neutral-400">
-              No terms extracted yet.
-            </p>
-          )}
-
+          {(() => {
+            const agreed = data.terms.filter((t) => t.status === "agreed");
+            const pending = data.terms.filter((t) => t.status === "proposed" || t.status === "unclear");
+            const rejected = data.terms.filter((t) => t.status === "rejected");
+            const Group = ({ title, hint, items, tone }: { title: string; hint: string; items: Term[]; tone: string }) => (
+              items.length === 0 ? null : (
+                <div>
+                  <div className="flex items-baseline justify-between">
+                    <h3 className={`text-sm font-semibold ${tone}`}>{title}</h3>
+                    <span className="text-xs text-neutral-400">{items.length}</span>
+                  </div>
+                  <p className="text-xs text-neutral-400">{hint}</p>
+                  <div className="mt-2 space-y-2">
+                    {items.map((t) => <TermCard key={t.id} term={t} dealId={id} onSaved={load} demo={data.deal.is_demo} />)}
+                  </div>
+                </div>
+              )
+            );
+            return (
+              <>
+                <Group title="Agreed" hint="Locked in writing or accepted by both sides." items={agreed} tone="text-green-700" />
+                <Group title="Pending" hint="Asked or offered, no decision yet — these are what the outcome taps settle." items={pending} tone="text-amber-700" />
+                <Group title="Declined" hint="You said no, or the client dropped it." items={rejected} tone="text-neutral-500" />
+                {data.terms.length === 0 && (
+                  <p className="rounded-xl border border-dashed p-6 text-center text-sm text-neutral-400">
+                    No terms extracted yet.
+                  </p>
+                )}
+              </>
+            );
+          })()}
         </section>
       )}
 
@@ -394,6 +426,9 @@ export default function DealPage() {
               )}
               {recordNote && !check && (
                 <p className="rounded-xl border border-green-200 bg-green-50 p-4 text-sm text-green-800">{recordNote}</p>
+              )}
+              {outcomeNote && !check && (
+                <p className="rounded-xl border border-neutral-200 bg-neutral-50 p-4 text-sm text-neutral-700">{outcomeNote}</p>
               )}
               {check.droppedByQuoteCheck > 0 && (
                 <p className="text-xs text-neutral-400">
