@@ -53,7 +53,7 @@ export type ExtractedTerm = Extraction["terms"][number];
 
 export type LedgerMessage = { index: number; sender: "creator" | "client"; body: string };
 
-const EXTRACTION_SYSTEM_PROMPT = `You extract the agreed terms of a freelance/content-creator deal from a chat thread.
+export const EXTRACTION_SYSTEM_PROMPT = `You extract the agreed terms of a freelance/content-creator deal from a chat thread.
 The chat may mix English, Chinese and Malay (Manglish/rojak). Judge intent in context:
 - "ok can lah" replies to a proposal usually mean AGREED.
 - A client asking "can you also..." is PROPOSED (asked), not agreed, unless the creator said yes.
@@ -67,7 +67,15 @@ Otherwise use "proposed" or "unclear", with decidedInMessageIndex and decisionQu
 Do not invent terms. Do not merge separate asks into one term. Reply with JSON only, no code fences, matching:
 {"terms":[{"kind":"deliverable|fee|deadline|revisions|usage_rights|payment_date|other","description":"...","quote":"...","status":"proposed|agreed|rejected|unclear","amount":number|null,"sourceMessageIndex":0,"decidedInMessageIndex":number|null,"decisionQuote":"..."}]}`;
 
-export type IlmuConfig = { apiKey: string; baseUrl: string };
+export type IlmuConfig = { apiKey: string; baseUrl: string; onUsage?: OnUsage };
+
+/** Usage stats for one successful model response; never any message text. */
+export type OnUsage = (u: {
+  model: string;
+  promptTokens: number;
+  completionTokens: number;
+  ms: number;
+}) => void;
 
 export function getIlmuConfig(): IlmuConfig {
   const apiKey = process.env.ILMU_API_KEY;
@@ -141,6 +149,7 @@ async function callIlmu(
   if (opts.json && supportsJsonMode(model)) body.response_format = { type: "json_object" };
 
   for (let attempt = 0; ; attempt++) {
+    const started = Date.now();
     const res = await fetch(`${cfg.baseUrl}/chat/completions`, {
       method: "POST",
       headers: {
@@ -153,7 +162,16 @@ async function callIlmu(
       signal: AbortSignal.timeout(110_000),
     });
     if (res.ok) {
-      const data = (await res.json()) as { choices?: { message?: { content?: string } }[] };
+      const data = (await res.json()) as {
+        choices?: { message?: { content?: string } }[];
+        usage?: { prompt_tokens?: number; completion_tokens?: number };
+      };
+      cfg.onUsage?.({
+        model,
+        promptTokens: data.usage?.prompt_tokens ?? 0,
+        completionTokens: data.usage?.completion_tokens ?? 0,
+        ms: Date.now() - started,
+      });
       return data.choices?.[0]?.message?.content ?? "";
     }
     const code = res.headers.get("x-ilmu-error-code");
@@ -207,7 +225,8 @@ async function mapLimit<T, R>(items: T[], limit: number, fn: (item: T) => Promis
 /** One model call on one window; falls back to the second model when the first fails or returns bad JSON. */
 async function extractWindow(
   cfg: IlmuConfig,
-  window: LedgerMessage[]
+  window: LedgerMessage[],
+  models: string[] = [MODEL_PRIMARY, MODEL_FALLBACK]
 ): Promise<{ terms: ExtractedTerm[]; model: string }> {
   const thread = window
     .map((m) => `[${m.index}] ${m.sender === "creator" ? "CREATOR" : "CLIENT"}: ${m.body}`)
@@ -219,7 +238,7 @@ async function extractWindow(
   const looksLikeRequest =
     newest?.sender === "client" &&
     /\b(add|also|extra|another|one more|can you|could you|please|make|edit|film|shoot|post|send|raw files?)\b/i.test(newest.body);
-  for (const model of [MODEL_PRIMARY, MODEL_FALLBACK]) {
+  for (const model of models) {
     try {
       const raw = await callIlmu(cfg, model, EXTRACTION_SYSTEM_PROMPT, thread, { json: true });
       let parsed = parseExtraction(raw);
@@ -234,25 +253,35 @@ async function extractWindow(
       lastError = e as Error;
     }
   }
-  throw new Error(`extraction failed on both models: ${lastError?.message ?? "unknown error"}`);
+  throw new Error(
+    models.length > 1
+      ? `extraction failed on both models: ${lastError?.message ?? "unknown error"}`
+      : `extraction failed: ${lastError?.message ?? "unknown error"}`
+  );
 }
+
+/** Which models to try, in order; the default is primary then fallback. */
+export type ExtractOptions = { models?: string[] };
 
 /**
  * Extract terms from a thread of any length. Messages must already be redacted.
  * Returns only terms that pass the quote check — a term whose quoted words
  * are not found in its cited message is dropped. Messages are looked up by
  * their number, not their position, so any slice of a thread works.
+ * With opts.models set to one model, only that model is called (no fallback).
  */
 export async function extractTerms(
   cfg: IlmuConfig,
-  messages: LedgerMessage[]
+  messages: LedgerMessage[],
+  opts: ExtractOptions = {}
 ): Promise<ExtractionResult> {
+  const models = opts.models ?? [MODEL_PRIMARY, MODEL_FALLBACK];
   const results = await mapLimit(extractionWindows(messages.length), MAX_PARALLEL_CALLS, async (w) => {
     const own = new Map(messages.slice(w.start, w.end).map((m) => [m.index, m]));
     const context = new Set(messages.slice(w.contextStart, w.start).map((m) => m.index));
     // the whole window (context included) can hold the yes to an earlier term
     const windowMessages = new Map(messages.slice(w.contextStart, w.end).map((m) => [m.index, m]));
-    const r = await extractWindow(cfg, messages.slice(w.contextStart, w.end));
+    const r = await extractWindow(cfg, messages.slice(w.contextStart, w.end), models);
     let dropped = 0;
     const kept = r.terms.filter((t) => {
       // a term on a context message belongs to the window before; skip it here
@@ -280,7 +309,7 @@ export async function readScreenshot(
   mimeType: string
 ): Promise<string> {
   // The runtime text model may change to one without image input, so screenshots stay on flash + vision.
-  // The image request format (image_url data URL) is still to be confirmed with one live call.
+  // Image format (image_url with a data URL) confirmed with live calls on 2 Dec 2026 on both screenshot models.
   let lastErr: Error | null = null;
   for (const model of SCREENSHOT_MODELS) {
     try {

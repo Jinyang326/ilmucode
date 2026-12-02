@@ -1,7 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { randomUUID } from "crypto";
-import { parseWhatsApp, parsePlainText } from "@/lib/chatImport";
-import { redactMessages, redactNames } from "@/lib/redact";
+import { prepareChat } from "@/lib/importPrep";
 import { extractTerms, getIlmuConfig, IlmuError, type LedgerMessage } from "@/lib/ilmu";
 import { currentUserId, supabaseAdmin } from "@/lib/supabase";
 
@@ -37,13 +36,8 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "clientName, appSource and chatText are required" }, { status: 400 });
     }
 
-    let parsed = parseWhatsApp(body.chatText, body.creatorName ?? "Me");
-    // no WhatsApp date lines at all: treat the text as plain lines from any app
-    const usedWhatsAppParser = parsed.messages.length > 0;
-    if (!usedWhatsAppParser) {
-      parsed = { messages: parsePlainText(body.chatText, body.creatorName ?? "Me"), systemLines: [], senders: [] };
-    }
-    const { messages } = parsed;
+    // parse and mask before anything is saved or the AI sees anything
+    const { messages } = prepareChat(body.chatText, body.creatorName ?? "Me");
     if (messages.length === 0) {
       return NextResponse.json({ error: "no messages parsed — check the export format" }, { status: 400 });
     }
@@ -51,12 +45,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "chat too long; split into chunks of 500 messages" }, { status: 400 });
     }
 
-    // redaction before the AI sees anything; sender display names too, but
-    // only when the WhatsApp parser read the chat (the plain-text fallback
-    // has no senders to mask)
-    const redacted = redactMessages(messages).map((m) =>
-      usedWhatsAppParser ? { ...m, body: redactNames(m.body, parsed.senders).text } : m
-    ).map((m) => ({ ...m, id: randomUUID() }));
+    const redacted = messages.map((m) => ({ ...m, id: randomUUID() }));
     const ledgerMessages: LedgerMessage[] = redacted.map((m, i) => ({
       index: i,
       sender: m.sender,
