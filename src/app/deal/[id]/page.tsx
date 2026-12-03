@@ -186,7 +186,8 @@ export default function DealPage() {
         flagKind: alert.flag,
         amountAtRisk: newPrice ?? alert.amount ?? 0,
         outcome,
-        termDescriptions: [alert.description],
+        // exact ids: a description match could catch a similar-sounding ask
+        termIds: [alert.termId],
         newPrice,
       }),
     });

@@ -116,41 +116,36 @@ export function computeOpenAlerts(
 }
 
 /**
- * Hide an alert once that term is agreed/rejected, or once an outcome was
- * logged for it (same flag kind) after the term was created. An edit by her
- * counts too: any term whose updated_at is newer than its created_at has
- * been touched, so its ask is being handled.
+ * Hide an alert once that term is settled (agreed/rejected) or edited by her.
+ * Outcomes do NOT hide by flag kind: one push-back on an extra deliverable
+ * must not hide a second, different one (the outcome route settles the exact
+ * terms it names, so their status change is what hides them).
  */
 export function hideAlerts(
   alerts: OpenAlert[],
   inputs: {
     termStatuses: Map<string, string>;
     termEdits: Map<string, boolean>;
-    termCreatedAt: Map<string, number>;
-    outcomes: { flag_kind: string; created_at: string }[];
   }
 ): OpenAlert[] {
   return alerts.filter((a) => {
     const status = inputs.termStatuses.get(a.termId);
     if (status !== "proposed" && status !== "unclear") return false; // settled
     if (inputs.termEdits.get(a.termId)) return false; // she edited it
-    const termCreatedAt = inputs.termCreatedAt.get(a.termId) ?? 0;
-    return !inputs.outcomes.some(
-      (o) => o.flag_kind === a.flag && Date.parse(o.created_at) > termCreatedAt
-    );
+    return true;
   });
 }
 
 /**
- * One deal's open alerts from its loaded rows (terms with the messages join,
- * its rate card, its outcome log). Both /api/deals/[id] (the banner) and
- * /api/deals (the badge counts) run exactly this, so the two views always
- * agree.
+ * One deal's open alerts from its loaded rows (terms with the messages join
+ * and its rate card). Both /api/deals/[id] (the banner) and /api/deals (the
+ * badge counts) run exactly this, so the two views always agree. Outcome rows
+ * are not an input: an outcome hides an alert only through the status it
+ * settled on the term itself.
  */
 export function alertsForRows(
   terms: TermRow[],
-  rateCard: RateCardEntry[],
-  outcomes: { flag_kind: string; created_at: string }[]
+  rateCard: RateCardEntry[]
 ): OpenAlert[] {
   if (terms.length === 0) return [];
   const timeOf = (t: TermRow) => {
@@ -166,20 +161,17 @@ export function alertsForRows(
   return hideAlerts(alerts, {
     termStatuses: new Map(terms.map((t) => [t.id, t.status])),
     termEdits: new Map(terms.map((t) => [t.id, Date.parse(t.updated_at) > Date.parse(t.created_at)])),
-    termCreatedAt: new Map(terms.map((t) => [t.id, Date.parse(t.created_at)])),
-    outcomes,
   });
 }
 
 /**
  * Badge counts for the home page: the same alertsForRows per deal, over rows
- * for all her deals loaded in a fixed number of queries (terms, rate cards,
- * outcomes) — never one query per deal.
+ * for all her deals loaded in a fixed number of queries (terms, rate cards)
+ * — never one query per deal.
  */
 export function countAlertsPerDeal(
   terms: TermRow[],
-  rateCards: { deal_id: string; item: string; amount: string | number }[],
-  outcomes: { deal_id: string; flag_kind: string; created_at: string }[]
+  rateCards: { deal_id: string; item: string; amount: string | number }[]
 ): Record<string, number> {
   const byDeal = new Map<string, TermRow[]>();
   for (const t of terms) {
@@ -192,10 +184,7 @@ export function countAlertsPerDeal(
     const card = rateCards
       .filter((c) => c.deal_id === dealId)
       .map((c) => ({ item: c.item, amount: Number(c.amount) }));
-    const outs = outcomes
-      .filter((o) => o.deal_id === dealId)
-      .map((o) => ({ flag_kind: o.flag_kind, created_at: o.created_at }));
-    counts[dealId] = alertsForRows(rows, card, outs).length;
+    counts[dealId] = alertsForRows(rows, card).length;
   }
   return counts;
 }

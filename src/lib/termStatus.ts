@@ -61,28 +61,68 @@ const REJECT_PHRASES = [
 /** A negation right before a consent phrase cancels it ("not sure", "no deal"). */
 const NEGATIONS = ["not sure", "不确定", "no deal"];
 
-/** RM amounts in a message, e.g. "RM350" or "RM 380.50". */
-const RM_AMOUNT = /rm\s?(\d+(?:\.\d+)?)/gi;
+/** RM amounts in a message, e.g. "RM350", "RM 380.50", "RM1,200", "RM1.2k". */
+const RM_AMOUNT = /rm\s?(\d+(?:[.,]\d+)?k?)/gi;
 
-/** The model's amount as a standalone number in the quote (not part of a longer one). */
+/** A standalone k-form anywhere in the text, e.g. "1.2k" or "2k" without the RM prefix. */
+const BARE_K = /(^|[^\w.])(\d+(?:[.,]\d+)?k)([^\w.]|$)/gi;
+
+/** The ways a number may be written in a rojak quote: 1200, 1,200, 1.2k, 1,2k. */
+function numberVariants(amount: number): string[] {
+  const variants = new Set<string>([String(amount)]);
+  if (amount >= 1000) {
+    const k = amount / 1000;
+    variants.add(`${k}k`);
+    // 1.2k and 1.5k; a whole thousand may also read "2k"
+    if (Number.isInteger(k)) variants.add(`${k},0k`);
+  }
+  if (Number.isInteger(amount) && amount >= 1000) {
+    const s = String(amount);
+    variants.add(`${s.slice(0, -3)},${s.slice(-3)}`);
+    const k = amount / 1000;
+    variants.add(`${k}k`.replace(".0k", "k"));
+  }
+  return [...variants];
+}
+
+/** The model's amount as a standalone number in the quote, in any rojak spelling. */
 function quoteHoldsBareNumber(quote: string, amount: number): boolean {
-  const escaped = String(amount).replace(".", "\\.");
-  return new RegExp(`(^|[^0-9])${escaped}([^0-9]|$)`).test(quote);
+  for (const v of numberVariants(amount)) {
+    const escaped = v.replace(/[.,]/g, (ch) => `[${ch}]`);
+    if (new RegExp(`(^|[^\\w.])${escaped}([^\\w.]|$)`).test(quote)) return true;
+  }
+  return false;
+}
+
+/** Parse one RM_AMOUNT capture into its number: "1,200" -> 1200, "1.2k" -> 1200. */
+function parseRmCapture(raw: string): number {
+  const body = raw.replace(/^rm\s?/i, "");
+  const kMatch = body.match(/^(\d+(?:[.,]\d+)?)k$/i);
+  if (kMatch) return Math.round(Number(kMatch[1].replace(",", ".")) * 1000);
+  return Number(body.replace(/,/g, ""));
 }
 
 /**
  * Amount from the quote (measured drift: one run labelled a fee "RM300" with
  * amount 380; another lost 380 and 400 because the quote named them without
- * the "RM" prefix — "380能吗？", "如果能抬到400的话"). After extraction, a fee
+ * the "RM" prefix — "380能吗？", "如果能抬到400的话"; thousands separators and
+ * k spellings ("RM1,200", "1.2k") also appear). After extraction, a fee
  * term's amount only counts when that number appears in its quote, with or
- * without the RM prefix (bare digits count, but not as part of a longer
- * number); otherwise the single RM amount the quote holds is used, and a
- * quote with neither or several RM amounts leaves it unset.
+ * without the RM prefix, in any of its rojak spellings (bare digits count,
+ * but not as part of a longer number); otherwise the single amount the quote
+ * holds (RM-prefixed, or a standalone k-form) is used, and a quote with
+ * neither or several amounts leaves it unset.
  */
 export function amountFromQuote(amount: number | null | undefined, quote: string): number | null {
   if (amount != null && quoteHoldsBareNumber(quote, amount)) return amount;
-  const nums = quote.match(RM_AMOUNT);
-  if (nums && nums.length === 1) return Number(nums[0].replace(/rm\s?/i, ""));
+  const rmMatches = [...quote.matchAll(RM_AMOUNT)];
+  const nums = rmMatches.map((m) => m[0]);
+  // a standalone k-form counts only when it is not already inside an RM amount
+  for (const m of quote.matchAll(BARE_K)) {
+    const inside = rmMatches.some((r) => (r.index ?? 0) <= (m.index ?? 0) && (m.index ?? 0) < (r.index ?? 0) + r[0].length);
+    if (!inside) nums.push(m[2]);
+  }
+  if (nums.length === 1) return parseRmCapture(nums[0]);
   return null;
 }
 

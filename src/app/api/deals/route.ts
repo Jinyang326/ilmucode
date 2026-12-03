@@ -27,22 +27,15 @@ export async function GET() {
     const mine = (data ?? []).filter((d) => !d.is_demo);
     if (userId && mine.length > 0) {
       const dealIds = mine.map((d) => d.id as string);
-      const [terms, cards, outcomes] = await Promise.all([
+      const [terms, cards] = await Promise.all([
         db.from("terms").select("id, deal_id, kind, description, status, amount, created_at, updated_at, messages(sender, sent_at)").in("deal_id", dealIds),
         db.from("rate_cards").select("deal_id, item, amount").in("deal_id", dealIds),
-        db.from("outcome_log").select("deal_id, flag_kind, created_at").in("deal_id", dealIds),
       ]);
       if (terms.error) throw new Error(terms.error.message);
       if (cards.error) throw new Error(cards.error.message);
-      if (outcomes.error) throw new Error(outcomes.error.message);
       openAlerts = countAlertsPerDeal(
         terms.data ?? [],
-        (cards.data ?? []).map((c) => ({ deal_id: c.deal_id as string, item: c.item as string, amount: c.amount })),
-        (outcomes.data ?? []).map((o) => ({
-          deal_id: o.deal_id as string,
-          flag_kind: o.flag_kind as string,
-          created_at: o.created_at as string,
-        }))
+        (cards.data ?? []).map((c) => ({ deal_id: c.deal_id as string, item: c.item as string, amount: c.amount }))
       );
     }
 

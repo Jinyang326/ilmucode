@@ -44,16 +44,11 @@ export async function GET(
     }
 
     // open-ask alerts: the client's still-open terms against the current
-    // agreed ledger, priced with the rate card; hidden once settled, edited,
-    // or an outcome was logged for the flag kind after the term was created.
+    // agreed ledger, priced with the rate card; hidden once settled or edited.
     // The same function powers the home page badge, so the two agree.
     const alerts = alertsForRows(
       rows,
-      (card.data ?? []).map((c) => ({ item: c.item as string, amount: Number(c.amount) })),
-      (outcomes.data ?? []).map((o) => ({
-        flag_kind: o.flag_kind as string,
-        created_at: o.created_at as string,
-      }))
+      (card.data ?? []).map((c) => ({ item: c.item as string, amount: Number(c.amount) }))
     );
 
     const dates = [

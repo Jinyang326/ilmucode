@@ -139,12 +139,10 @@ describe("hideAlerts", () => {
     hideAlerts([alert], {
       termStatuses: new Map([["t-1", "proposed"]]),
       termEdits: new Map([["t-1", false]]),
-      termCreatedAt: new Map([["t-1", Date.parse("2026-12-01T10:00:00Z")]]),
-      outcomes: [],
       ...over,
     });
 
-  it("stays visible while the term is open and nothing else happened", () => {
+  it("stays visible while the term is open and untouched", () => {
     expect(run({})).toHaveLength(1);
   });
 
@@ -158,22 +156,28 @@ describe("hideAlerts", () => {
     expect(run({ termEdits: new Map([["t-1", true]]) })).toHaveLength(0);
   });
 
-  it("hides once an outcome of the same flag kind was logged after the term was created", () => {
-    expect(
-      run({ outcomes: [{ flag_kind: "new_deliverable", created_at: "2026-12-02T10:00:00Z" }] })
-    ).toHaveLength(0);
-  });
-
-  it("an outcome logged BEFORE the term was created does not hide it", () => {
-    expect(
-      run({ outcomes: [{ flag_kind: "new_deliverable", created_at: "2026-11-30T10:00:00Z" }] })
-    ).toHaveLength(1);
-  });
-
-  it("an outcome of a different flag kind does not hide it", () => {
-    expect(
-      run({ outcomes: [{ flag_kind: "fee_change", created_at: "2026-12-02T10:00:00Z" }] })
-    ).toHaveLength(1);
+  it("an outcome on ANOTHER alert of the same flag does not hide this one", () => {
+    // the outcome route settles the exact terms it names (termIds); one
+    // push-back must not hide a second, different ask
+    const both = hideAlerts(
+      [
+        alert,
+        { termId: "t-2", flag: "new_deliverable", description: "1 Douyin video", amount: 250, previous: null },
+      ],
+      {
+        // the outcome settled t-2 only; t-1 is still open and still alerted
+        termStatuses: new Map([
+          ["t-1", "proposed"],
+          ["t-2", "rejected"],
+        ]),
+        termEdits: new Map([
+          ["t-1", false],
+          ["t-2", false],
+        ]),
+      }
+    );
+    expect(both).toHaveLength(1);
+    expect(both[0].termId).toBe("t-1");
   });
 });
 
@@ -185,28 +189,24 @@ describe("alertsForRows / countAlertsPerDeal (banner and badge agree)", () => {
       term({ id: "t-ask2", kind: "revisions", description: "2 rounds of revision" }),
     ];
     const cards = [{ deal_id: "d-1", item: "TikTok video", amount: "300" }];
-    const outcomes: { deal_id: string; flag_kind: string; created_at: string }[] = [];
-    const banner = alertsForRows(rows, card, []);
-    const badge = countAlertsPerDeal(rows, cards, outcomes);
+    const banner = alertsForRows(rows, card);
+    const badge = countAlertsPerDeal(rows, cards);
     expect(badge["d-1"]).toBe(banner.length);
     expect(banner.map((a) => a.flag).sort()).toEqual(["extra_revisions", "new_deliverable"]);
   });
 
-  it("an alert hidden by an outcome is hidden in the badge count too", () => {
+  it("a settled term counts 0 in the badge too", () => {
     const rows = [
       agreed({ id: "t-fee", kind: "fee", description: "RM350 for the collab", amount: 350 }),
-      term({ id: "t-ask", kind: "deliverable", description: "1 TikTok video", amount: 300 }),
+      term({ id: "t-ask", kind: "deliverable", description: "1 TikTok video", status: "rejected" }),
     ];
-    const outcomes = [
-      { deal_id: "d-1", flag_kind: "new_deliverable", created_at: "2026-12-02T10:00:00Z" },
-    ];
-    expect(alertsForRows(rows, card, outcomes)).toHaveLength(0);
-    expect(countAlertsPerDeal(rows, [{ deal_id: "d-1", item: "TikTok video", amount: "300" }], outcomes)).toEqual({ "d-1": 0 });
+    expect(alertsForRows(rows, card)).toHaveLength(0);
+    expect(countAlertsPerDeal(rows, [{ deal_id: "d-1", item: "TikTok video", amount: "300" }])).toEqual({ "d-1": 0 });
   });
 
   it("a deal whose asks are all settled counts 0", () => {
     const rows = [agreed({ id: "t-fee", kind: "fee", description: "RM350 for the collab", amount: 350 })];
-    expect(countAlertsPerDeal(rows, [], [])).toEqual({ "d-1": 0 });
+    expect(countAlertsPerDeal(rows, [])).toEqual({ "d-1": 0 });
   });
 
   it("two deals count independently", () => {
@@ -219,8 +219,7 @@ describe("alertsForRows / countAlertsPerDeal (banner and badge agree)", () => {
       [
         { deal_id: "d-1", item: "TikTok video", amount: 300 },
         { deal_id: "d-2", item: "Douyin video", amount: 250 },
-      ],
-      []
+      ]
     );
     expect(counts).toEqual({ "d-1": 1, "d-2": 1 });
   });

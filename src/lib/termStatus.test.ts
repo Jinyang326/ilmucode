@@ -338,6 +338,19 @@ describe("amountFromQuote", () => {
     expect(amountFromQuote(38, "380能吗？")).toBeNull();
   });
 
+  it("reads thousands separators and k spellings", () => {
+    expect(amountFromQuote(null, "RM1,200")).toBe(1200);
+    expect(amountFromQuote(null, "RM1.2k")).toBe(1200);
+    expect(amountFromQuote(null, "1.2k")).toBe(1200);
+    expect(amountFromQuote(null, "RM 2k")).toBe(2000);
+  });
+
+  it("the bare-number check accepts the same rojak spellings for the model's amount", () => {
+    expect(amountFromQuote(1200, "we pay RM1,200 ok?")).toBe(1200);
+    expect(amountFromQuote(1200, "1.2k enough?")).toBe(1200);
+    expect(amountFromQuote(2000, "RM 2k final")).toBe(2000);
+  });
+
   it("takes the single RM amount from the quote when the amount is absent", () => {
     expect(amountFromQuote(300, "RM380 for the collab")).toBe(380);
     expect(amountFromQuote(null, "fee of RM420")).toBe(420);
