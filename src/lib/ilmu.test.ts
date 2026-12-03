@@ -218,8 +218,9 @@ describe("extractTerms", () => {
     expect(r.terms).toHaveLength(1);
   });
 
-  it("returns the fee as proposed when the model points the yes at the offer message itself", async () => {
-    // the 1 Dec field test: the model marked the fee agreed, citing the client's own offer
+  it("keeps the fee agreed via the creator's dictionary consent when the model mis-cites", async () => {
+    // the 1 Dec field test: the model marked the fee agreed citing the client's own offer (invalid),
+    // but the creator's "ok deal" reply IS a consent — the dictionary layer finds it
     const msgs: LedgerMessage[] = [
       { index: 0, sender: "client", body: "OK can lah, RM500 for 1 XHS video, due Fri 5 Dec" },
       { index: 1, sender: "creator", body: "ok deal" },
@@ -241,9 +242,10 @@ describe("extractTerms", () => {
     vi.stubGlobal("fetch", vi.fn(async () => ok(reply)));
     const r = await extractTerms(cfg, msgs);
     expect(r.terms).toHaveLength(1);
-    expect(r.terms[0].status).toBe("proposed");
-    expect(r.terms[0].decidedInMessageIndex).toBeNull();
-    expect(r.terms[0].decisionQuote).toBeNull();
+    expect(r.terms[0].status).toBe("agreed");
+    // the dictionary layer cites the creator's "ok deal" message
+    expect(r.terms[0].decidedInMessageIndex).toBe(1);
+    expect(r.terms[0].decisionQuote).toBe("deal");
   });
 
   it("returns the fee as agreed when the yes is in the later message from the other side", async () => {

@@ -12,7 +12,7 @@
 import { z } from "zod";
 import { checkQuote } from "./quoteCheck";
 import { dedupeTerms } from "./termDedupe";
-import { settleStatus } from "./termStatus";
+import { settleStatus, settleWithDictionary } from "./termStatus";
 
 export const MODEL_PRIMARY = process.env.ILMU_MODEL_PRIMARY ?? "ilmu-glm-5.3-flash";
 export const MODEL_FALLBACK = process.env.ILMU_MODEL_FALLBACK ?? "ilmu-v3.1";
@@ -293,7 +293,10 @@ export async function extractTerms(
       return ok;
     });
     // a yes in a later window is not seen here, so that term stays "proposed"
-    const settled = kept.map((t) => settleStatus(t, windowMessages));
+    const settled = settleWithDictionary(
+      kept.map((t) => settleStatus(t, windowMessages)),
+      windowMessages
+    );
     return { kept: settled, dropped, model: r.model };
   });
   // the model extracts one real thing as several rows ("Raw files" proposed,
