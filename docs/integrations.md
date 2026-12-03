@@ -2,18 +2,18 @@
 
 BriefCheck reads only the chats the creator chooses to give it, and only drafts replies; she always sends. There is no official way to sync a personal WhatsApp or a personal Xiaohongshu account, so WhatsApp chats arrive by export, paste or the Kapso Coexistence webhook, and Xiaohongshu chats by screenshot.
 
-Status below is `main` on 3 Dec 2026. Update this file in the same PR when a route ships. The team plan (Google Doc, Jinyang tab, "Channels and integration") holds the same table.
+Status below is `main` on 3 Dec 2026. Update this file in the same PR when a route ships. The Jinyang tab in the team Google Doc mirrors this table; both are updated in the same change.
 
 ## Import routes
 
-| App | Route in | Works on main today | Notes |
+| App | Route in | Status | Notes |
 |---|---|---|---|
-| WhatsApp (paste / export) | Export chat (without media), then paste the text or upload the .txt file. | Yes, for paste and .txt upload. | This is WhatsApp's own export feature. |
-| Instagram DMs | Sync her own professional account through the official Instagram API. | Yes (testers only until App Review). | Consent card first; the 20 newest messages of a chat are read only after she says Yes. |
-| Xiaohongshu | Screenshots, read by ILMU flash. Official connectors cover enterprise and KOS employee accounts only. | Yes. | The screenshots are sent with X-ILMU-No-Capture; only the transcribed text is stored (masked). |
-| WhatsApp Business | Kapso Coexistence: a per-number webhook (`whatsapp.message.received` / `whatsapp.message.sent`) files new messages into the deal. | Yes. | History loads after she says Yes on the consent card; a 14-day keep-alive holds the connection; group chats are not supported. |
-| WeChat | ClawBot: what she sends to her own bot arrives as notes (text and screenshot OCR). | Yes. | She assigns each note to a deal in the inbox. |
-| Any other app | Paste plain text. | Yes. | Lines without WhatsApp date lines are read as plain messages. |
+| WhatsApp (paste / export) | Export chat (without media), then paste the text or upload the .txt file. | Built. | This is WhatsApp's own export feature. |
+| Instagram DMs | Sync her own professional account through the official Instagram API. | Built; not yet connected live (testers only until App Review). | Consent card first; the 20 newest messages of a chat are read only after she says Yes. |
+| Xiaohongshu | Screenshots, read by ILMU flash. Official connectors cover enterprise and KOS employee accounts only. | Built. | The screenshots are sent with X-ILMU-No-Capture; only the transcribed text is stored (masked). |
+| WhatsApp Business | Kapso Coexistence: a per-number webhook (`whatsapp.message.received` / `whatsapp.message.sent`) files new messages into the deal. | Built; tested live on 2 Dec (a team number: 2 chats, 2 deals). | History loads after she says Yes on the consent card; a 14-day keep-alive holds the connection; group chats are not supported. |
+| WeChat | ClawBot: what she sends to her own bot arrives as notes (text and screenshot OCR). | Built; not yet connected live. | She assigns each note to a deal in the inbox. |
+| Any other app | Paste plain text. | Built. | Lines without WhatsApp date lines are read as plain messages. |
 
 Where this lives in the code:
 
@@ -48,7 +48,7 @@ Where this lives in the code:
 
 ## Automation
 
-- The Kapso webhook is the only push integration: Kapso calls us; nothing polls. Instagram syncs when she opens the app (Vercel Hobby allows a cron job once a day at most, which is too little for an hourly Instagram sync).
+- The Kapso webhook pushes WhatsApp messages in as they arrive (Kapso calls us; nothing polls for them). The inbox calls `POST /api/sync` when she opens the home page, which syncs her active connections. A daily Vercel cron (`GET /api/cron/sync`, 03:00 UTC, authorized with `Bearer ${CRON_SECRET}`) runs `syncAll` over every active connection. Vercel Hobby allows a cron job once a day at most, which is why the Instagram sync also runs on page open rather than hourly.
 - Proposed, not yet agreed: a missing-item check that lists what the chat does not yet cover (rate, deliverables, usage period, deadline, payment terms, revisions) and drafts a question to the brand. It needs no cron.
 
 ## Sources

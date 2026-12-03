@@ -23,12 +23,45 @@ Two real chats from our creator, pre-anonymised by her, parsed and masked by `pr
 | ilmu-mini-v3.3 | chat1.txt | 0 of 3 valid | - | - | - | - |
 | ilmu-mini-v3.3 | chat2.txt | 1 of 3 | 3980 | 1424/849 | 13–13 | 1 |
 
+## 3b. Model test, 3 Dec 2026 (after the code fixes)
+
+Run once on the current code (`MODEL_TEST_MODELS=ilmu-glm-5.3-flash MODEL_TEST_RUNS=3 npm run model-test`), same two chats plus the two unscored ones, 3 runs, no fallback. Scored against `.realchats/expected.json` (hand-checked answers, local only).
+
+| model | chat | run | ok | ms | tokens in/out | terms | dropped | score |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| ilmu-glm-5.3-flash | chat1.txt | 1 | ok | 14306 | 1119/899 | 13 | 1 | 8/9 (has/any) |
+| ilmu-glm-5.3-flash | chat1.txt | 2 | ok | 14520 | 1119/887 | 13 | 0 | 9/9 |
+| ilmu-glm-5.3-flash | chat1.txt | 3 | ok | 12744 | 1119/805 | 13 | 0 | 8/9 (current/fee) |
+| ilmu-glm-5.3-flash | chat2.txt | 1 | ok | 11304 | 1650/720 | 11 | 0 | 6/7 (has/any) |
+| ilmu-glm-5.3-flash | chat2.txt | 2 | ok | 13109 | 1650/862 | 13 | 0 | 7/7 |
+| ilmu-glm-5.3-flash | chat2.txt | 3 | ok | 7848 | 1650/503 | 8 | 0 | 5/7 (has/fee, has/any) |
+
+chat1's fee rows per run (amount and status; every amount now matches its own quote after the 3 Dec fixes):
+
+- run 1: 250 rejected · 300 rejected · 350 unclear · 400 rejected · 380 proposed
+- run 2: 250 rejected · 300 unclear · 400 rejected · 350 rejected · 380 proposed
+- run 3: 250 rejected · 350 proposed · (no amount) rejected · 380 unclear
+
+The other two chats (kapso-negotiation.txt, xiaoyou-glow.txt) ran 3/3 ok each with 3–4 and 6–7 terms per run; they have no hand-checked expected file yet.
+
 ## 4. What the reviewer checked by hand
 
-- Chat 1: all 3 flash runs track the fee negotiation (RM250 → RM300 → RM350 → RM380) and leave the latest offer RM380 as proposed, which matches the chat. Run 3 merged the steps into one fee term.
+- Chat 1: all 3 flash runs track the fee negotiation (RM250 → RM300 → RM350 → RM380) and leave the latest offer RM380 as proposed, which matches the chat. Run 3 merged the steps into one fee term — that merge came from `dedupeTerms` in code, not the model, and was fixed on 3 Dec (fee rows with different amounts never merge).
 - Chat 2: all 3 flash runs give the fee RM400 as agreed, transport not covered, and the draft time of two days as agreed; the onsite change to the 27th at 10am is agreed in all 3.
 - Variance: flash sometimes splits the job scope into one term per item and sometimes merges it (6 to 14 terms on chat 1), although the prompt says not to merge. Acceptable for now; the creator can edit terms.
 - The one valid mini run marked her RM450 quote as agreed, which is wrong (the client's RM400 was agreed).
+
+## 4b. Code after the model
+
+Deterministic code runs after every extraction, in this order:
+
+- Quote check (`checkQuote`): a term whose quoted words do not appear in its cited message is dropped.
+- `settleStatus`: the model's agreed/rejected only counts when the decision is a later message from the other side that really holds the cited quote; otherwise the term falls back to proposed.
+- `settleWithDictionary`: an undecided term is settled by the other side's direct reply right after the proposal — a clear rojak consent (ok can, 可以的, 好的...) or a rejection; questions and negated consents never decide, and a superseded offer of the same line is never upgraded.
+- `amountFromQuote`: a fee's amount only counts when that number appears in its quote (with or without the RM prefix, in any rojak spelling — 1,200 / 1.2k); otherwise the quote's single amount is used.
+- `dedupeTerms`: duplicate extractions of the same thing merge into one row — except fee offers with different amounts, which are different offers and both stay.
+
+`currentTerms` is not part of the extraction pipeline: it groups each deal's fee, deadline and payment_date rows into a current value with history, for the deal page display and for every ledger comparison (confirm, outcome, before-you-reply, alerts).
 
 ## 5. Prompts, verbatim
 
