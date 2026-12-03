@@ -336,6 +336,15 @@ describe("amountFromQuote", () => {
 
   it("a bare number that is part of a longer number does not count", () => {
     expect(amountFromQuote(38, "380能吗？")).toBeNull();
+    expect(amountFromQuote(380, "1,380")).not.toBe(380);
+    expect(amountFromQuote(380, "1380 ok?")).not.toBe(380);
+  });
+
+  it("a letter before the number counts (the RM prefix is not a boundary)", () => {
+    // regression: the bare-number check must let "RM380" name 380 even when
+    // the quote holds another RM amount, or the fee is cleared
+    expect(amountFromQuote(380, "RM380 now and RM100 later")).toBe(380);
+    expect(amountFromQuote(380, "rm380 or rm400?")).toBe(380);
   });
 
   it("reads thousands separators and k spellings", () => {

@@ -89,7 +89,10 @@ function numberVariants(amount: number): string[] {
 function quoteHoldsBareNumber(quote: string, amount: number): boolean {
   for (const v of numberVariants(amount)) {
     const escaped = v.replace(/[.,]/g, (ch) => `[${ch}]`);
-    if (new RegExp(`(^|[^\\w.])${escaped}([^\\w.]|$)`).test(quote)) return true;
+    // leading boundary: a letter may come before the number (the RM prefix,
+    // "RM380" names 380), but a digit, "." or "," may not ("1,380" does not
+    // name 380); trailing: no digit, letter, "." or "," may follow
+    if (new RegExp(`(^|[^\\d.,])${escaped}([^\\w.,]|$)`).test(quote)) return true;
   }
   return false;
 }
