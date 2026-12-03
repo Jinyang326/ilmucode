@@ -8,6 +8,7 @@
 
 import type { ExtractedTerm, LedgerMessage } from "./ilmu";
 import { checkQuote } from "./quoteCheck";
+import { sameThing } from "./termDedupe";
 
 /**
  * Settle one term's status against the messages of the window it came from.
@@ -38,19 +39,43 @@ export function settleStatus(term: ExtractedTerm, messagesByIndex: Map<number, L
 
 /**
  * Rojak consent phrases (measured drift: "included ya" confirmed the revision
- * term in 2 of 3 runs because the model did not always cite it). A message
- * from the OTHER side, after the proposal, holding one of these short
- * consents, is code-level proof of agreement — the same standard the evidence
- * chain applies, with the dictionary finding the quote the model missed.
+ * term in 2 of 3 runs because the model did not always cite it). A short
+ * reply from the OTHER side, right after the proposal, holding one of these
+ * clear consents, is code-level proof of agreement — the same standard the
+ * evidence chain applies, with the dictionary finding the quote the model
+ * missed. Phrases that do not mean yes (收到, bare 行, deal, sure, confirm...)
+ * are measured too weak to settle anything and stay out.
  */
 const CONSENT_PHRASES = [
   "ok can", "ok ok", "okie", "okay", "okey",
-  "可以的", "好的", "好的好的", "好滴", "没问题", "行", "收到", "可以", "好呀", "好哦",
-  "can one", "can lah", "can la", "confirm", "confirmed", "deal", "sure",
+  "可以的", "好的", "好的好的", "好滴", "没问题", "好呀", "好哦", "可以",
+  "can one", "can lah", "can la",
 ];
 
-/** Reject phrases from the other side. */
-const REJECT_PHRASES = ["cannot", "can't", "不用了", "算了", "不要", "不行", "没办法", "no thanks", "skip"];
+/** Reject phrases from the other side. A negated consent is a reject too. */
+const REJECT_PHRASES = [
+  "不行", "不可以", "不好", "not ok", "cannot", "can't",
+  "不用了", "算了", "不要", "没办法", "no thanks", "skip",
+];
+
+/** A negation right before a consent phrase cancels it ("not sure", "no deal"). */
+const NEGATIONS = ["not sure", "不确定", "no deal"];
+
+/** RM amounts in a message, e.g. "RM350" or "RM 380.50". */
+const RM_AMOUNT = /rm\s?(\d+(?:\.\d+)?)/gi;
+
+/**
+ * Amount from the quote (measured drift: one run labelled a fee "RM300" with
+ * amount 380). After extraction, a fee term's amount only counts when it
+ * appears as a number in its own quote; otherwise the single RM amount the
+ * quote holds is used, and a quote with none or several leaves it unset.
+ */
+export function amountFromQuote(amount: number | null | undefined, quote: string): number | null {
+  const nums = quote.match(RM_AMOUNT);
+  if (nums && nums.some((n) => Number(n.replace(/rm\s?/i, "")) === amount)) return amount ?? null;
+  if (nums && nums.length === 1) return Number(nums[0].replace(/rm\s?/i, ""));
+  return null;
+}
 
 function messageHoldsPhrase(body: string, phrases: string[]): string | null {
   const lower = body.toLowerCase();
@@ -62,30 +87,64 @@ function messageHoldsPhrase(body: string, phrases: string[]): string | null {
   return null;
 }
 
+/** A question is never a decision: ? / ？ / 吗 / 呢 / "can or not". */
+function isQuestion(body: string): boolean {
+  return /[?？]\s*$/.test(body.trim()) || body.includes("吗") || body.includes("呢") || /can or not/i.test(body);
+}
+
+/** Negation before a consent cancels it. */
+function hasNegation(body: string): boolean {
+  return messageHoldsPhrase(body, NEGATIONS) !== null;
+}
+
 /**
- * Dictionary settle: after the evidence-chain settle, an agreed/rejected term
- * whose decision the model could not cite gets one more deterministic chance —
- * a later short consent (or rejection) from the other side, quoted from that
- * message. Terms stay proposed when neither is found.
+ * Dictionary settle: after the evidence-chain settle, an undecided term gets
+ * one more deterministic chance — the other side's DIRECT reply right after
+ * the proposal (their messages up to the proposer's next message, not any
+ * later text in the window), when it clearly says yes or no. Questions never
+ * decide, negated consents reject, and a superseded offer of the same kind
+ * (a later fee/deadline/payment_date in the same extraction) is never agreed.
  */
 export function settleWithDictionary(
   terms: ExtractedTerm[],
   messagesByIndex: Map<number, LedgerMessage>
 ): ExtractedTerm[] {
+  // superseded offers: a fee is one negotiation line (a later fee offer in the
+  // same extraction stops the older one being agreed); deadline and
+  // payment_date supersede only a later offer of the SAME thing (onsite 25 Nov
+  // then onsite 27 Nov), never a different deadline like the posting date
+  const superseded = new Set<ExtractedTerm>();
+  for (const t of terms) {
+    if (t.kind !== "fee" && t.kind !== "deadline" && t.kind !== "payment_date") continue;
+    const hasLater = terms.some(
+      (other) =>
+        other !== t &&
+        other.kind === t.kind &&
+        other.sourceMessageIndex > t.sourceMessageIndex &&
+        (t.kind === "fee" || sameThing(t.description, other.description))
+    );
+    if (hasLater) superseded.add(t);
+  }
   return terms.map((term) => {
-    if (term.status === "agreed" || term.status === "rejected") return term;
+    if (term.status !== "proposed" && term.status !== "unclear") return term;
+    if (superseded.has(term)) return term;
     const sourceMsg = messagesByIndex.get(term.sourceMessageIndex);
     if (!sourceMsg) return term;
-    for (const [idx, msg] of messagesByIndex) {
+    for (const [idx, msg] of [...messagesByIndex.entries()].sort((a, b) => a[0] - b[0])) {
+      // only the other side's reply right after the proposal: their messages
+      // up to the next message from the proposer, not any later text
       if (idx <= term.sourceMessageIndex) continue;
-      if (msg.sender === sourceMsg.sender) continue; // must be the other side
-      const consent = messageHoldsPhrase(msg.body, CONSENT_PHRASES);
-      if (consent) {
-        return { ...term, status: "agreed", decidedInMessageIndex: idx, decisionQuote: consent };
-      }
+      if (msg.sender === sourceMsg.sender) break; // proposer spoke again: the reply window closed
+      if (isQuestion(msg.body)) continue;
+      // rejects are checked before consents, so an ambiguous both-ways reply counts as a no
       const reject = messageHoldsPhrase(msg.body, REJECT_PHRASES);
       if (reject) {
         return { ...term, status: "rejected", decidedInMessageIndex: idx, decisionQuote: reject };
+      }
+      const consent = messageHoldsPhrase(msg.body, CONSENT_PHRASES);
+      // a negation before a consent cancels it ("not sure, ok can"): no decision here
+      if (consent && !hasNegation(msg.body)) {
+        return { ...term, status: "agreed", decidedInMessageIndex: idx, decisionQuote: consent };
       }
     }
     return term;

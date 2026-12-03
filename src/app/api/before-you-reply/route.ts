@@ -3,6 +3,7 @@ import { redact } from "@/lib/redact";
 import { extractTerms, getIlmuConfig, draftReply, type LedgerMessage } from "@/lib/ilmu";
 import { computeMoneyAtRisk, formatRM, type RateCardEntry } from "@/lib/money";
 import { textMentionsTerm } from "@/lib/termDedupe";
+import { currentTerms } from "@/lib/currentTerms";
 import { loadDeal } from "@/lib/dealAccess";
 import { compareToLedger, rmRequests, scopeChanged, CONTEXT_MESSAGES, type LedgerTerm, type Flag } from "@/lib/compare";
 
@@ -31,11 +32,17 @@ export async function POST(req: NextRequest) {
     const [recent, savedTerms, card] = await Promise.all([
       // newest messages first, only as many as the context window needs
       db.from("messages").select().eq("deal_id", dealId).order("sent_at", { ascending: false }).limit(CONTEXT_MESSAGES),
-      db.from("terms").select("id, kind, description, status, amount").eq("deal_id", dealId),
+      db.from("terms").select("id, kind, description, status, amount, created_at").eq("deal_id", dealId),
       db.from("rate_cards").select().eq("deal_id", dealId),
     ]);
     const rateCard: RateCardEntry[] = (card.data ?? []).map((c) => ({ item: c.item, amount: Number(c.amount) }));
-    const ledger: LedgerTerm[] = (savedTerms.data ?? []).map((t) => ({
+    // comparisons judge against the CURRENT terms only: for fee, deadline and
+    // payment_date the latest row of the kind is the value on the table now
+    const grouped = currentTerms(
+      (savedTerms.data ?? []).map((t) => ({ ...t, createdAt: Date.parse(t.created_at) })),
+      (t) => t.createdAt
+    );
+    const ledger: LedgerTerm[] = grouped.current.map((t) => ({
       id: t.id,
       kind: t.kind,
       description: t.description,

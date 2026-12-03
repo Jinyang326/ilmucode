@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { loadDeal } from "@/lib/dealAccess";
 import { textMentionsTerm, sameThing } from "@/lib/termDedupe";
+import { currentTerms } from "@/lib/currentTerms";
 import { normalizeForQuoteCheck } from "@/lib/quoteCheck";
 import { extractTerms, getIlmuConfig, type LedgerMessage } from "@/lib/ilmu";
 
@@ -34,13 +35,19 @@ export async function POST(req: NextRequest) {
     if (error) throw new Error(error.message);
 
     // ---- 1. lock open terms the recap names (word match in code) ----
-    const { data: openTerms } = await db
+    // only the CURRENT rows: for fee, deadline and payment_date the latest row
+    // of the kind is the value on the table; the earlier ones are history
+    const { data: allTerms } = await db
       .from("terms")
-      .select("id, description")
-      .eq("deal_id", dealId)
-      .in("status", ["proposed", "unclear"]);
+      .select("id, kind, description, status, created_at")
+      .eq("deal_id", dealId);
+    const grouped = currentTerms(
+      (allTerms ?? []).map((t) => ({ ...t, createdAt: Date.parse(t.created_at) })),
+      (t) => t.createdAt
+    );
+    const openTerms = grouped.current.filter((t) => t.status === "proposed" || t.status === "unclear");
     const confirmed: string[] = [];
-    for (const t of openTerms ?? []) {
+    for (const t of openTerms) {
       if (textMentionsTerm(recap, t.description as string)) confirmed.push(t.id as string);
     }
     if (confirmed.length > 0) {

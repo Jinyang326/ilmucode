@@ -23,6 +23,8 @@ type DealPayload = {
   deal: { id: string; client_name: string; app_source: string; is_demo: boolean };
   messages: Message[];
   terms: Term[];
+  /** earlier rows of the same grouped kind, for the current row's history line */
+  termHistory: Record<string, { id: string; description: string; amount: number | null }[]>;
   rateCard: { id: string; item: string; amount: number }[];
   outcomes: Outcome[];
   coverage: { app: string; dates: string[]; gaps: string[] };
@@ -291,7 +293,7 @@ export default function DealPage() {
                     {title} · {items.length}
                   </h3>
                   <div className="mt-1.5 space-y-1.5">
-                    {items.map((t) => <TermCard key={t.id} term={t} dealId={id} onSaved={load} demo={data.deal.is_demo} />)}
+                    {items.map((t) => <TermCard key={t.id} term={t} dealId={id} onSaved={load} demo={data.deal.is_demo} history={data.termHistory?.[t.id] ?? []} />)}
                   </div>
                 </div>
               )
@@ -556,7 +558,19 @@ const KINDS = ["deliverable", "fee", "deadline", "revisions", "usage_rights", "p
 const STATUSES = ["proposed", "agreed", "rejected", "unclear"] as const;
 
 /** One ledger term with an edit form. Demo deals stay read-only. */
-function TermCard({ term, dealId, onSaved, demo }: { term: Term; dealId: string; onSaved: () => void; demo: boolean }) {
+function TermCard({
+  term,
+  dealId,
+  onSaved,
+  demo,
+  history,
+}: {
+  term: Term;
+  dealId: string;
+  onSaved: () => void;
+  demo: boolean;
+  history: { id: string; description: string; amount: number | null }[];
+}) {
   const [editing, setEditing] = useState(false);
   const [kind, setKind] = useState(term.kind);
   const [description, setDescription] = useState(term.description);
@@ -605,6 +619,18 @@ function TermCard({ term, dealId, onSaved, demo }: { term: Term; dealId: string;
       {!editing ? (
         <>
           <p className="mt-0.5 text-[13px] leading-snug">{term.description}</p>
+          {history.length > 0 && (
+            <details className="mt-1">
+              <summary className="cursor-pointer text-[11px] text-neutral-400">
+                earlier: {history.map((h) => (h.amount != null ? rm(Number(h.amount)) : h.description)).join(" → ")}
+              </summary>
+              <ol className="mt-1 space-y-0.5 pl-4 text-[11px] text-neutral-400">
+                {history.map((h) => (
+                  <li key={h.id} className="list-decimal">{h.description}</li>
+                ))}
+              </ol>
+            </details>
+          )}
           {term.messages && (
             <details className="mt-1.5">
               <summary className="cursor-pointer text-[11px] text-neutral-500">Show source message</summary>

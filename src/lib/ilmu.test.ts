@@ -218,12 +218,12 @@ describe("extractTerms", () => {
     expect(r.terms).toHaveLength(1);
   });
 
-  it("keeps the fee agreed via the creator's dictionary consent when the model mis-cites", async () => {
+  it("keeps the fee agreed when the dictionary finds the creator's direct consent", async () => {
     // the 1 Dec field test: the model marked the fee agreed citing the client's own offer (invalid),
-    // but the creator's "ok deal" reply IS a consent — the dictionary layer finds it
+    // but the creator's "ok can" reply IS a consent — the dictionary layer finds it
     const msgs: LedgerMessage[] = [
       { index: 0, sender: "client", body: "OK can lah, RM500 for 1 XHS video, due Fri 5 Dec" },
-      { index: 1, sender: "creator", body: "ok deal" },
+      { index: 1, sender: "creator", body: "ok can" },
     ];
     const reply = JSON.stringify({
       terms: [
@@ -243,9 +243,38 @@ describe("extractTerms", () => {
     const r = await extractTerms(cfg, msgs);
     expect(r.terms).toHaveLength(1);
     expect(r.terms[0].status).toBe("agreed");
-    // the dictionary layer cites the creator's "ok deal" message
+    // the dictionary layer cites the creator's "ok can" message
     expect(r.terms[0].decidedInMessageIndex).toBe(1);
-    expect(r.terms[0].decisionQuote).toBe("deal");
+    expect(r.terms[0].decisionQuote).toBe("ok can");
+  });
+
+  it("corrects a fee amount the quote does not name", async () => {
+    // measured drift: a run labelled a fee "RM300" with amount 380
+    const msgs: LedgerMessage[] = [
+      { index: 0, sender: "client", body: "our fee for this is RM380" },
+    ];
+    const reply = JSON.stringify({
+      terms: [
+        { kind: "fee", description: "RM300 fee", quote: "RM380", status: "proposed", amount: 300, sourceMessageIndex: 0 },
+      ],
+    });
+    vi.stubGlobal("fetch", vi.fn(async () => ok(reply)));
+    const r = await extractTerms(cfg, msgs);
+    expect(r.terms[0].amount).toBe(380);
+  });
+
+  it("unsets a fee amount the quote does not name when the quote holds several RM amounts", async () => {
+    const msgs: LedgerMessage[] = [
+      { index: 0, sender: "client", body: "RM250 now and RM100 later ok?" },
+    ];
+    const reply = JSON.stringify({
+      terms: [
+        { kind: "fee", description: "split fee", quote: "RM250 now and RM100 later", status: "proposed", amount: 350, sourceMessageIndex: 0 },
+      ],
+    });
+    vi.stubGlobal("fetch", vi.fn(async () => ok(reply)));
+    const r = await extractTerms(cfg, msgs);
+    expect(r.terms[0].amount).toBeNull();
   });
 
   it("returns the fee as agreed when the yes is in the later message from the other side", async () => {

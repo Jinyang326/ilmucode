@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { computeRmProtected } from "@/lib/money";
 import { loadDeal } from "@/lib/dealAccess";
 import { textMentionsTerm } from "@/lib/termDedupe";
+import { currentTerms } from "@/lib/currentTerms";
 
 type OutcomeBody = {
   dealId: string;
@@ -42,17 +43,22 @@ export async function POST(req: NextRequest) {
     });
     if (error) throw new Error(error.message);
 
-    // settle the flagged terms in the ledger
+    // settle the flagged terms in the ledger — the CURRENT rows only (for
+    // fee/deadline/payment_date the latest row of the kind is what is decided)
     let settled = 0;
     const descriptions = body.termDescriptions ?? [];
     if (descriptions.length > 0) {
-      const { data: openTerms } = await db
+      const { data: allTerms } = await db
         .from("terms")
-        .select("id, description, status")
-        .eq("deal_id", body.dealId)
-        .in("status", ["proposed", "unclear"]);
+        .select("id, kind, description, status, created_at")
+        .eq("deal_id", body.dealId);
+      const grouped = currentTerms(
+        (allTerms ?? []).map((t) => ({ ...t, createdAt: Date.parse(t.created_at) })),
+        (t) => t.createdAt
+      );
+      const openTerms = grouped.current.filter((t) => t.status === "proposed" || t.status === "unclear");
       const wanted: string[] = [];
-      for (const t of openTerms ?? []) {
+      for (const t of openTerms) {
         if (descriptions.some((d) => textMentionsTerm(d, t.description as string))) {
           wanted.push(t.id as string);
         }
