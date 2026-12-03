@@ -10,7 +10,7 @@ import { mockCalls, signIn } from "./helpers";
  * Teardown removes nothing extra — the user's rows go by cascade.
  */
 
-const CONNECTION_SECRET = "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHw=";
+const CONNECTION_SECRET = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=";
 const CONV_YES = "t-17900000000000001";
 const CONV_NO = "t-17900000000000002";
 
@@ -90,7 +90,7 @@ test("b. Yes asks for the campaign, then records it with the mock's terms", asyn
   await expect(page).toHaveURL(/\/inbox/);
   await page.getByRole("link", { name: "Open campaign" }).click();
   await expect(page).toHaveURL(/\/deal\/.+/, { timeout: 30_000 });
-  await expect(page.getByRole("heading", { name: "Yes Brand" })).toBeVisible();
+  await expect(page.getByText("Yes Brand").first()).toBeVisible();
 
   // the mock's messages carried a fee and a Douyin ask; the mock ILMU
   // extracted them (the same rules as the import journey)

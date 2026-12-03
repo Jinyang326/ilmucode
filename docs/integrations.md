@@ -1,23 +1,33 @@
 # Channels and integration
 
-BriefCheck reads only the chats the creator chooses to give it, and only drafts replies; she always sends. There is no official way to sync a personal WhatsApp or a personal Xiaohongshu account, so those chats come in by export, paste, share or screenshot.
+BriefCheck reads only the chats the creator chooses to give it, and only drafts replies; she always sends. There is no official way to sync a personal WhatsApp or a personal Xiaohongshu account, so WhatsApp chats arrive by export, paste or the Kapso Coexistence webhook, and Xiaohongshu chats by screenshot.
 
-Status below is `main` at 6e73de0 on 1 Dec 2026. Update this file in the same PR when a route ships. The team plan (Google Doc, Jinyang tab, "Channels and integration") holds the same table.
+Status below is `main` on 3 Dec 2026. Update this file in the same PR when a route ships. The Jinyang tab in the team Google Doc mirrors this table; both are updated in the same change.
 
 ## Import routes
 
-| App | Route in | Works on main today | Owner, day |
+| App | Route in | Status | Notes |
 |---|---|---|---|
-| WhatsApp | Export chat (without media), then paste the text or upload the .txt file. This is WhatsApp's own feature. | Paste: yes, if the text keeps WhatsApp's date lines. File upload: no. | Jin Yang, Wed 2 Dec |
-| Instagram DMs | Sync her own professional account through the official API. Only the 20 most recent messages in a chat can be read, so sync and save often. | No. The app menu lists Instagram, but the text must be pasted in WhatsApp format. | Jin Yang, Thu 3 Dec |
-| Xiaohongshu | Screenshots, read by ILMU flash. Official connectors cover enterprise and KOS employee accounts only. | No. The screen asks for typed or OCR text for now. | Eugene, Thu 3 Dec |
-| Any other app | Paste plain text. | No. Text without WhatsApp date lines returns "no messages parsed". | Jin Yang, Wed 2 Dec |
+| WhatsApp (paste / export) | Export chat (without media), then paste the text or upload the .txt file. | Built. | This is WhatsApp's own export feature. |
+| Instagram DMs | Sync her own professional account through the official Instagram API. | Built; not yet connected live (testers only until App Review). | Consent card first; the 20 newest messages of a chat are read only after she says Yes. |
+| Xiaohongshu | Screenshots, read by ILMU flash. Official connectors cover enterprise and KOS employee accounts only. | Built. | The screenshots are sent with X-ILMU-No-Capture; only the transcribed text is stored (masked). |
+| WhatsApp Business | Kapso Coexistence: a per-number webhook (`whatsapp.message.received` / `whatsapp.message.sent`) files new messages into the deal. | Built; tested live on 2 Dec (a team number: 2 chats, 2 deals). | History loads after she says Yes on the consent card; a 14-day keep-alive holds the connection; group chats are not supported. |
+| WeChat | ClawBot: what she sends to her own bot arrives as notes (text and screenshot OCR). | Built; not yet connected live. | She assigns each note to a deal in the inbox. |
+| Any other app | Paste plain text. | Built. | Lines without WhatsApp date lines are read as plain messages. |
 
 Where this lives in the code:
 
-- `src/app/import/page.tsx`: one text box. The app menu only sets `appSource`; it does not change how the text is read.
-- `src/app/api/import/route.ts`: JSON body `{ clientName, appSource, creatorName?, chatText }`. Returns 401 when signed out. Every source goes through `parseWhatsApp`. More than 500 messages is rejected.
-- `src/lib/chatImport.ts`: `parseWhatsApp` starts a message only on a WhatsApp date line. Other lines join the message above, or become system lines when there is none, so plain text gives zero messages.
+- `src/app/import/page.tsx`: paste box, .txt upload, screenshot upload; the app menu sets `appSource`.
+- `src/app/api/import/route.ts`: JSON body `{ clientName, appSource, creatorName?, chatText }`. Returns 401 when signed out. More than 500 messages is rejected.
+- `src/lib/chatImport.ts`: `parseWhatsApp` starts a message on a WhatsApp date line; `parsePlainText` reads plain lines (Me / named sender prefixes).
+- `src/app/api/webhooks/kapso/route.ts`: the Kapso webhook receiver (signature-verified, idempotent); `src/lib/providers/kapsoEvents.ts` files the events.
+- `src/lib/providers/instagram.ts` / `src/app/api/sync/route.ts`: the Instagram sync; `src/lib/ingest/consent.ts`: the consent cards and the Yes decision.
+- `src/lib/providers/wechat.ts`: the ClawBot connection and item sync.
+
+## Consent cards and open-ask alerts
+
+- A new conversation from any channel shows up as a card with who/when only — no message text is read or stored before she says Yes.
+- After Yes, new brand messages are filed and their terms extracted. An open ask (a still-open term whose source message is from the client) is flagged as a banner on the deal page — with pushed back / re-priced / accepted buttons — and as a count on the home page card. An alert hides once the term is settled, edited, or an outcome was logged for it.
 
 ## One-tap routes from her phone, with no connector
 
@@ -25,7 +35,7 @@ Where this lives in the code:
 - **iPhone Shortcut.** An iOS Shortcut, "Send to BriefCheck", set to show in the share sheet, sends the shared text or image to `/api/import` with Get Contents of URL (POST, with a JSON, Form or File body). It needs a per-user upload token, because the Shortcut does not carry the browser's sign-in. Stretch.
 - **Copy and paste.** Works from every app and stays the fallback.
 
-## Sending her reply (not built; Xiao You, before-you-reply screen)
+## Sending her reply (built; Xiao You, before-you-reply screen)
 
 - Copy button.
 - Open in WhatsApp: `https://wa.me/?text=${encodeURIComponent(draft)}` opens WhatsApp's contact picker with the draft filled in; she picks the chat and taps send.
@@ -34,12 +44,11 @@ Where this lives in the code:
 ## Not used
 
 - Unofficial WhatsApp bridges and linked-device tools. WhatsApp says unofficial apps can get an account banned.
-- Sending through the WhatsApp Business API or the Instagram API. WhatsApp allows only pre-approved templates, and only to users who opted in, once 24 hours have passed since their last message; Instagram allows a reply only within 24 hours of the user's message. BriefCheck needs neither, because she sends.
+- Sending through the Instagram API or the WhatsApp Business API for outbound messages. WhatsApp allows only pre-approved templates, and only to users who opted in, once 24 hours have passed since their last message; Instagram allows a reply only within 24 hours of the user's message. BriefCheck needs neither, because she sends. (Kapso Coexistence files INBOUND messages only; her own phone replies arrive as `whatsapp.message.sent` events, not as API sends.)
 
 ## Automation
 
-- None runs today: no cron, no reminders, no sync.
-- Vercel Hobby allows a cron job once a day at most, starting any time within the scheduled hour; a more frequent schedule fails at deploy. An hourly Instagram sync is not possible there, so sync when she opens the deal.
+- The Kapso webhook pushes WhatsApp messages in as they arrive (Kapso calls us; nothing polls for them). The inbox calls `POST /api/sync` when she opens the home page, which syncs her active connections. A daily Vercel cron (`GET /api/cron/sync`, 03:00 UTC, authorized with `Bearer ${CRON_SECRET}`) runs `syncAll` over every active connection. Vercel Hobby allows a cron job once a day at most, which is why the Instagram sync also runs on page open rather than hourly.
 - Proposed, not yet agreed: a missing-item check that lists what the chat does not yet cover (rate, deliverables, usage period, deadline, payment terms, revisions) and drafts a question to the brand. It needs no cron.
 
 ## Sources

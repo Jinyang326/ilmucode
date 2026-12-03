@@ -65,7 +65,15 @@ export function sameThing(a: string, b: string): boolean {
 export function dedupeTerms<T extends MergeableTerm>(terms: T[]): T[] {
   const out: T[] = [];
   for (const t of terms) {
-    const dup = out.find((o) => o.kind === t.kind && sameThing(o.description, t.description));
+    // two fee rows with different non-null amounts are different offers, never
+    // duplicates (measured: the merge kept the max amount with the other row's
+    // quote). currentTerms builds the history line from both.
+    const dup = out.find(
+      (o) =>
+        o.kind === t.kind &&
+        !(o.kind === "fee" && o.amount != null && t.amount != null && o.amount !== t.amount) &&
+        sameThing(o.description, t.description)
+    );
     if (!dup) {
       out.push({ ...t });
       continue;
@@ -78,14 +86,8 @@ export function dedupeTerms<T extends MergeableTerm>(terms: T[]): T[] {
       dup.decidedInMessageIndex = t.decidedInMessageIndex ?? null;
       dup.decisionQuote = t.decisionQuote ?? null;
     }
-    // fill a missing amount or amount of the row that carries one
+    // fill a missing amount of the row that carries one
     if (dup.amount == null && t.amount != null) dup.amount = t.amount;
-    if (dup.amount != null && t.amount != null && t.amount > dup.amount) {
-      // same thing quoted at different prices: keep the later/agreed one only
-      // when the higher-evidence row carries it; simplest deterministic rule
-      // is keep the max so an agreed price is never under-recorded.
-      dup.amount = t.amount;
-    }
   }
   return out;
 }
