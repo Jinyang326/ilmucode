@@ -5,7 +5,7 @@ import { mockCalls, signIn } from "./helpers";
 /**
  * The Instagram inbox journey on the throwaway account, with the Graph API
  * faked by the mock server: a seeded connection syncs, a consent card
- * appears (with no message text ever requested), Yes opens a deal built from
+ * appears on /inbox (with no message text ever requested), Yes opens a deal built from
  * the mock's messages, No makes the second card disappear untouched.
  * Teardown removes nothing extra — the user's rows go by cascade.
  */
@@ -60,12 +60,12 @@ test("a. seeded connection syncs and the consent cards appear without message te
   expect(error).toBeFalsy();
 
   await signIn(page);
-  await page.goto("/");
-  // the home page syncs once on load; both cards appear
-  await expect(page.getByText("Yes Brand messaged you.")).toBeVisible({ timeout: 30_000 });
-  await expect(page.getByText("No Brand messaged you.")).toBeVisible();
-  await expect(page.getByText("You don't follow each other.")).toBeVisible();
-  await expect(page.getByText("We haven't read this chat.")).toHaveCount(2);
+  await page.goto("/inbox");
+  // the inbox syncs once on load; both cards appear
+  await expect(page.getByText("Yes Brand messaged you")).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByText("No Brand messaged you")).toBeVisible();
+  await expect(page.getByText(/You don't follow each other/).first()).toBeVisible();
+  await expect(page.getByText("We have not read this conversation. Say no and we never will.")).toHaveCount(2);
 
   // no request asked for the text field itself ("message" as an exact field
   // token, so "messages.limit(1)..." does not count)
@@ -79,7 +79,7 @@ test("a. seeded connection syncs and the consent cards appear without message te
 
 test("b. Yes opens the deal with the mock's terms", async ({ page }) => {
   await signIn(page);
-  await page.goto("/");
+  await page.goto("/inbox");
 
   await page.getByRole("button", { name: "Yes, start recording" }).first().click();
   await expect(page).toHaveURL(/\/deal\/.+/, { timeout: 30_000 });
@@ -100,11 +100,11 @@ test("b. Yes opens the deal with the mock's terms", async ({ page }) => {
 
 test("c. No makes the second card disappear, its chat never read", async ({ page }) => {
   await signIn(page);
-  await page.goto("/");
+  await page.goto("/inbox");
 
-  await expect(page.getByText("No Brand messaged you.")).toBeVisible();
-  await page.getByRole("button", { name: "No" }).click();
-  await expect(page.getByText("No Brand messaged you.")).toHaveCount(0, { timeout: 10_000 });
+  await expect(page.getByText("No Brand messaged you")).toBeVisible();
+  await page.getByRole("button", { name: "No", exact: true }).click();
+  await expect(page.getByText("No Brand messaged you")).toHaveCount(0, { timeout: 10_000 });
 
   // still no text field was requested for the No conversation
   const TEXT_FIELD = /(^|[{,])message([,}]|$)/;

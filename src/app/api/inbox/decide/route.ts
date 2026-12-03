@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 
 import { currentUserId, supabaseAdmin } from "@/lib/supabase";
-import { decide, NotFoundError } from "@/lib/ingest/consent";
+import { AlreadyDecidedError, decide, NotFoundError } from "@/lib/ingest/consent";
 import { loadInstagramHistory } from "@/lib/providers/instagram";
 import { loadWhatsAppHistoryFor } from "@/lib/providers/kapsoEvents";
 
@@ -70,6 +70,9 @@ export async function POST(req: NextRequest) {
   } catch (e) {
     if (e instanceof NotFoundError) {
       return NextResponse.json({ error: e.message }, { status: 404 });
+    }
+    if (e instanceof AlreadyDecidedError) {
+      return NextResponse.json({ error: e.message }, { status: 409 });
     }
     return NextResponse.json({ error: (e as Error).message }, { status: 500 });
   }

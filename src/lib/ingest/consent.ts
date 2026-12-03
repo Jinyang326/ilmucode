@@ -56,6 +56,7 @@ export type DecideOptions = {
 
 /**
  * Record her answer on the consent card.
+ * Each person is asked once: an answered conversation throws AlreadyDecidedError.
  * - no: mark the conversation; its content is never read or stored
  * - yes: create the deal, link it, import the recent history
  * A conversation that belongs to another user looks like a 404.
@@ -74,6 +75,11 @@ export async function decide(
     .maybeSingle();
   if (!conversation || conversation.user_id !== userId) {
     throw new NotFoundError("conversation not found");
+  }
+  // each person is asked once: a conversation already answered yes or no
+  // is never decided again (a failed Yes goes back to pending, so it can)
+  if (conversation.consent === "yes" || conversation.consent === "no") {
+    throw new AlreadyDecidedError(`this conversation was already answered (${conversation.consent})`);
   }
 
   if (decision === "no") {
@@ -159,5 +165,12 @@ export class NotFoundError extends Error {
   constructor(message: string) {
     super(message);
     this.name = "NotFoundError";
+  }
+}
+
+export class AlreadyDecidedError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "AlreadyDecidedError";
   }
 }

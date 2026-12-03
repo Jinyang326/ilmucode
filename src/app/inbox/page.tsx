@@ -1,19 +1,22 @@
 "use client";
 
-import { Suspense, useEffect, useState } from "react";
+import { Suspense, useCallback, useEffect, useState } from "react";
 import Link from "next/link";
-import { useSearchParams } from "next/navigation";
-
-type Deal = { id: string; client_name: string; app_source: string; created_at: string; is_demo: boolean };
+import { useRouter, useSearchParams } from "next/navigation";
 
 /**
- * An item waiting in the inbox. Two kinds:
- *  - "consent": a conversation we have NOT read. Only metadata is known
- *    (who wrote, whether you follow each other), because the API lists
- *    conversations separately from their messages. She says yes before any
- *    content is fetched.
- *  - "assign": messages already brought in, waiting to be filed under a campaign.
+ * The inbox: everything waiting for her answer, from the apps she synced.
+ *  - "consent": a new person on a synced channel, known by who/when only —
+ *    the chat is NOT read. She answers once (yes or no) and the card never
+ *    comes back.
+ *  - "assign": a forwarded note (WeChat) waiting to be filed under a campaign.
+ * Order: strangers first (the API sorts), then notes.
+ * Connecting apps happens on the home page; this page only answers.
+ * ?sample=1 shows made-up items so the layout can be reviewed without data.
  */
+
+type Deal = { id: string; client_name: string };
+
 type ConsentItem = {
   kind: "consent";
   id: string;
@@ -34,14 +37,28 @@ type AssignItem = {
 
 type Item = ConsentItem | AssignItem;
 
-/** Shown only with ?sample=1, so the layout can be reviewed before the API exists. */
+type InboxResponse = {
+  connections: { id: string; provider: string; display_name: string | null; status: string }[];
+  pending: {
+    id: string;
+    provider: string | null;
+    peer_name: string | null;
+    peer_handle: string | null;
+    peer_follows: boolean | null;
+    follows_peer: boolean | null;
+    last_message_at: string | null;
+  }[];
+  items: { id: string; kind: string | null; preview: string; createdAt: string }[];
+  deals: Deal[];
+};
+
 const SAMPLE_ITEMS: Item[] = [
   {
     kind: "consent",
     id: "s1",
     app: "IG",
     handle: "letsgo_5678",
-    reason: "You don't follow each other",
+    reason: "You don't follow each other · 14:02",
   },
   {
     kind: "assign",
@@ -63,27 +80,169 @@ const SAMPLE_ITEMS: Item[] = [
   },
 ];
 
+const APP_LABEL: Record<string, string> = {
+  instagram: "IG",
+  whatsapp_business: "WA",
+  wechat: "WeChat",
+};
+
 const APP_COLOUR: Record<string, string> = {
   WA: "bg-green-700",
   IG: "bg-purple-700",
   XHS: "bg-red-700",
+  WeChat: "bg-emerald-600",
 };
+
+function when(iso: string | null): string {
+  if (!iso) return "";
+  const d = new Date(iso);
+  const today = new Date();
+  const sameDay = d.toDateString() === today.toDateString();
+  const time = d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false });
+  if (sameDay) return time;
+  const yesterday = new Date(today.getTime() - 86_400_000);
+  if (d.toDateString() === yesterday.toDateString()) return `yesterday ${time}`;
+  return `${d.toLocaleDateString([], { day: "numeric", month: "short" })} ${time}`;
+}
+
+function followReason(peerFollows: boolean | null, followsPeer: boolean | null): string {
+  if (peerFollows === false && followsPeer === false) return "You don't follow each other";
+  if (peerFollows === true && followsPeer === true) return "You follow each other";
+  if (peerFollows === true) return "They follow you";
+  if (followsPeer === true) return "You follow them";
+  return "New chat";
+}
+
+function toItems(data: InboxResponse): Item[] {
+  const consent: Item[] = data.pending.map((c) => ({
+    kind: "consent",
+    id: c.id,
+    app: APP_LABEL[c.provider ?? ""] ?? "Chat",
+    handle: c.peer_name || c.peer_handle || "Someone",
+    reason: [followReason(c.peer_follows, c.follows_peer), when(c.last_message_at)].filter(Boolean).join(" · "),
+  }));
+  const notes: Item[] = data.items.map((i) => ({
+    kind: "assign",
+    id: i.id,
+    app: "WeChat",
+    from: i.kind === "image" ? "Screenshot" : "WeChat note",
+    count: 1,
+    when: when(i.createdAt),
+    preview: i.preview ? [i.preview] : [],
+  }));
+  return [...consent, ...notes];
+}
+
+/** /api/sync answers 200 even when a channel failed; collect those errors. */
+async function syncErrors(res: Response): Promise<string | null> {
+  const body = (await res.json().catch(() => ({}))) as {
+    error?: string;
+    results?: { provider: string; ok: boolean; error?: string }[];
+  };
+  if (!res.ok) return body.error ?? "sync failed";
+  const failed = (body.results ?? []).filter((r) => !r.ok);
+  if (failed.length === 0) return null;
+  return failed.map((r) => `${APP_LABEL[r.provider] ?? r.provider} sync failed: ${r.error ?? "unknown error"}`).join(" · ");
+}
 
 function InboxBody() {
   const sample = useSearchParams().get("sample") === "1";
-  const [deals, setDeals] = useState<Deal[]>([]);
+  const router = useRouter();
+  const [data, setData] = useState<InboxResponse | null>(null);
+  const [signedOut, setSignedOut] = useState(false);
+  const [syncing, setSyncing] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [busyId, setBusyId] = useState<string | null>(null);
   const [open, setOpen] = useState<string | null>(null);
   const [choice, setChoice] = useState<string>("new");
+  const [newName, setNewName] = useState("");
 
-  useEffect(() => {
-    // the campaign picker is real even while the items are not
-    fetch("/api/deals")
-      .then((r) => r.json())
-      .then((d) => setDeals((d.deals ?? []).filter((x: Deal) => !x.is_demo)))
-      .catch(() => {});
+  const load = useCallback(async () => {
+    const res = await fetch("/api/inbox");
+    if (res.status === 401) {
+      setSignedOut(true);
+      return;
+    }
+    if (!res.ok) {
+      setError(((await res.json().catch(() => ({}))) as { error?: string }).error ?? "could not load the inbox");
+      return;
+    }
+    setData(await res.json());
   }, []);
 
-  const items: Item[] = sample ? SAMPLE_ITEMS : [];
+  const sync = useCallback(async () => {
+    setSyncing(true);
+    try {
+      const res = await fetch("/api/sync", { method: "POST" });
+      const message = await syncErrors(res);
+      if (message) setError(message);
+    } catch {
+      // offline: the inbox still shows what is stored
+    } finally {
+      setSyncing(false);
+      await load();
+    }
+  }, [load]);
+
+  useEffect(() => {
+    if (sample) return;
+    load();
+    sync();
+  }, [sample, load, sync]);
+
+  async function decide(id: string, decision: "yes" | "no") {
+    setError(null);
+    setBusyId(id);
+    try {
+      const res = await fetch("/api/inbox/decide", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ conversationId: id, decision }),
+      });
+      if (!res.ok) {
+        setError(((await res.json().catch(() => ({}))) as { error?: string }).error ?? "could not save your answer");
+        await load();
+        return;
+      }
+      const r = (await res.json()) as { dealId?: string };
+      if (decision === "yes" && r.dealId) {
+        router.push(`/deal/${r.dealId}`);
+        return;
+      }
+      await load();
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  async function fileIt(itemId: string) {
+    setError(null);
+    setBusyId(itemId);
+    try {
+      const res = await fetch("/api/inbox/assign", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(
+          choice === "new" ? { itemId, newDealName: newName.trim() || "WeChat chat" } : { itemId, dealId: choice }
+        ),
+      });
+      if (!res.ok) {
+        setError(((await res.json().catch(() => ({}))) as { error?: string }).error ?? "could not file it");
+        return;
+      }
+      setOpen(null);
+      setChoice("new");
+      setNewName("");
+      await load();
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  const items: Item[] = sample ? SAMPLE_ITEMS : data ? toItems(data) : [];
+  const deals: Deal[] = data?.deals ?? [];
+  const synced = (data?.connections ?? []).filter((c) => c.status === "active");
+  const needsReconnect = (data?.connections ?? []).find((c) => c.status === "error");
 
   return (
     <main className="mx-auto min-h-dvh max-w-md bg-[#FBFAF8] px-4 pb-16">
@@ -94,19 +253,54 @@ function InboxBody() {
           </svg>
         </Link>
         <h1 className="flex-grow text-[15px] font-semibold">Inbox</h1>
+        {!sample && (
+          <button
+            onClick={sync}
+            disabled={syncing}
+            className="text-[11px] font-medium text-neutral-500 underline disabled:no-underline disabled:opacity-60"
+          >
+            {syncing ? "Syncing…" : "Sync"}
+          </button>
+        )}
         {items.length > 0 && (
           <span className="rounded-full bg-amber-700 px-2 py-0.5 text-[11px] font-bold text-white">{items.length}</span>
         )}
       </header>
 
       <p className="mt-3 text-[11px] leading-snug text-neutral-500">
-        Messages forwarded in from each app land here. Filing them under the right campaign is what lets
-        BriefCheck read one deal across WhatsApp, Instagram and Xiaohongshu together.
+        New people from the apps you synced land here. Answer each one once: yes starts recording the deal,
+        no and you won&apos;t see them again.
       </p>
+
+      {!sample && synced.length > 0 && (
+        <div className="mt-2 flex flex-wrap gap-1">
+          {synced.map((c) => (
+            <span
+              key={c.id}
+              className={`rounded px-1.5 py-0.5 text-[9px] font-bold uppercase text-white ${APP_COLOUR[APP_LABEL[c.provider] ?? ""] ?? "bg-neutral-700"}`}
+            >
+              {APP_LABEL[c.provider] ?? c.provider}
+              {c.display_name ? ` · ${c.display_name}` : ""}
+            </span>
+          ))}
+        </div>
+      )}
 
       {sample && (
         <p className="mt-2 rounded bg-blue-50 px-2.5 py-1.5 text-[11px] leading-snug text-blue-800">
-          Sample items — these are made up, to show the layout. Nothing real arrives until the inbox API exists.
+          Sample items — these are made up, to show the layout.
+        </p>
+      )}
+      {error && <p className="mt-2 rounded bg-red-50 px-2.5 py-1.5 text-[11px] leading-snug text-red-700">{error}</p>}
+      {needsReconnect && (
+        <p className="mt-2 rounded bg-amber-50 px-2.5 py-1.5 text-[11px] leading-snug text-amber-800">
+          {APP_LABEL[needsReconnect.provider] ?? needsReconnect.provider} access expired —{" "}
+          <Link href="/" className="font-semibold underline">reconnect it on the home page</Link>.
+        </p>
+      )}
+      {signedOut && (
+        <p className="mt-2 text-[12px] text-neutral-600">
+          <Link href="/login" className="font-semibold underline">Sign in</Link> to see your inbox.
         </p>
       )}
 
@@ -118,7 +312,7 @@ function InboxBody() {
                 <span className={`rounded px-1.5 py-0.5 text-[9px] font-bold uppercase text-white ${APP_COLOUR[item.app] ?? "bg-neutral-700"}`}>
                   {item.app}
                 </span>
-                <span className="text-[13px] font-semibold">{item.handle} messaged you</span>
+                <span className="min-w-0 truncate text-[13px] font-semibold">{item.handle} messaged you</span>
               </div>
               <p className="mt-0.5 text-[11px] text-neutral-500">{item.reason}</p>
               <p className="mt-2 text-[13px] font-semibold">Is this a brand conversation?</p>
@@ -126,10 +320,18 @@ function InboxBody() {
                 We have not read this conversation. Say no and we never will.
               </p>
               <div className="mt-2.5 flex gap-2">
-                <button className="flex-grow rounded-lg bg-neutral-900 px-3 py-2 text-[12px] font-semibold text-white">
-                  Yes, start recording
+                <button
+                  onClick={() => !sample && decide(item.id, "yes")}
+                  disabled={busyId === item.id}
+                  className="flex-grow rounded-lg bg-neutral-900 px-3 py-2 text-[12px] font-semibold text-white disabled:opacity-50"
+                >
+                  {busyId === item.id ? "Recording…" : "Yes, start recording"}
                 </button>
-                <button className="rounded-lg border border-neutral-300 bg-white px-3 py-2 text-[12px] font-semibold text-neutral-600">
+                <button
+                  onClick={() => !sample && decide(item.id, "no")}
+                  disabled={busyId === item.id}
+                  className="rounded-lg border border-neutral-300 bg-white px-3 py-2 text-[12px] font-semibold text-neutral-600 disabled:opacity-50"
+                >
                   No
                 </button>
               </div>
@@ -168,7 +370,6 @@ function InboxBody() {
                       className="accent-neutral-900"
                     />
                     <span className="min-w-0 flex-grow truncate text-[12px] font-medium">{d.client_name}</span>
-                    <span className="shrink-0 text-[9px] font-bold uppercase text-neutral-400">{d.app_source}</span>
                   </label>
                 ))}
                 <label
@@ -185,25 +386,40 @@ function InboxBody() {
                   />
                   <span className="text-[12px] font-medium text-neutral-600">Start a new campaign</span>
                 </label>
-                {deals.length === 0 && (
-                  <p className="text-[11px] text-neutral-400">
-                    No campaigns yet — this will file into a new one.
-                  </p>
+                {choice === "new" && (
+                  <input
+                    value={newName}
+                    onChange={(e) => setNewName(e.target.value)}
+                    placeholder="Brand or client name"
+                    aria-label="New campaign name"
+                    className="w-full rounded-lg border border-neutral-300 px-2.5 py-2 text-[12px]"
+                  />
                 )}
               </div>
 
-              <button
-                disabled
-                title="Needs the inbox API"
-                className="mt-3 w-full rounded-lg bg-neutral-900 px-3 py-2.5 text-[13px] font-semibold text-white disabled:opacity-40"
-              >
-                File it
-              </button>
+              <div className="mt-3 flex gap-2">
+                <button
+                  onClick={() => !sample && fileIt(item.id)}
+                  disabled={sample || busyId === item.id}
+                  className="flex-grow rounded-lg bg-neutral-900 px-3 py-2.5 text-[13px] font-semibold text-white disabled:opacity-40"
+                >
+                  {busyId === item.id ? "Filing…" : "File it"}
+                </button>
+                <button
+                  onClick={() => setOpen(null)}
+                  className="rounded-lg border border-neutral-300 bg-white px-3 py-2.5 text-[12px] font-semibold text-neutral-600"
+                >
+                  Close
+                </button>
+              </div>
             </div>
           ) : (
             <button
               key={item.id}
-              onClick={() => setOpen(item.id)}
+              onClick={() => {
+                setOpen(item.id);
+                setChoice("new");
+              }}
               className="flex w-full items-center gap-2 rounded-xl border border-neutral-200 bg-white px-3 py-2.5 text-left"
             >
               <span className={`shrink-0 rounded px-1.5 py-0.5 text-[9px] font-bold uppercase text-white ${APP_COLOUR[item.app] ?? "bg-neutral-700"}`}>
@@ -222,12 +438,14 @@ function InboxBody() {
           )
         )}
 
-        {items.length === 0 && (
+        {items.length === 0 && !signedOut && (
           <div className="rounded-xl border border-dashed border-neutral-300 px-4 py-8 text-center">
-            <p className="text-[12px] text-neutral-400">Nothing waiting.</p>
-            <p className="mt-1 text-[11px] leading-snug text-neutral-400">
-              The inbox API is not built yet, so nothing arrives here on its own.
-            </p>
+            <p className="text-[12px] text-neutral-400">{data || sample ? "Nothing waiting." : "Loading…"}</p>
+            {data && synced.length === 0 && (
+              <p className="mt-1 text-[11px] leading-snug text-neutral-400">
+                No apps synced yet. <Link href="/" className="font-medium text-neutral-900 underline">Connect one on the home page</Link>.
+              </p>
+            )}
             <Link href="/inbox?sample=1" className="mt-2 inline-block text-[11px] font-medium text-neutral-900 underline">
               See what it looks like
             </Link>

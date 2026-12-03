@@ -355,3 +355,66 @@ The reply must protect the creator's agreed terms and price. Output the reply te
     })
   ).trim();
 }
+
+const SummarySchema = z.object({
+  summary: z.string().min(1),
+  mentions: z.object({
+    fee: z.boolean(),
+    deliverables: z.boolean(),
+    deadline: z.boolean(),
+    usage_rights: z.boolean(),
+    payment: z.boolean(),
+    revisions: z.boolean(),
+  }),
+});
+
+/** A short read of one deal, for the ledger under "RM protected". */
+export type ConversationSummary = z.infer<typeof SummarySchema>;
+export type SummaryMention = keyof ConversationSummary["mentions"];
+
+export const SUMMARY_SYSTEM_PROMPT = `You read a chat between a content creator ("Me") and a brand or client ("Them") about one deal.
+The chat may mix English, Chinese and Malay. Reply with JSON only, no code fences:
+{"summary":"...","mentions":{"fee":bool,"deliverables":bool,"deadline":bool,"usage_rights":bool,"payment":bool,"revisions":bool}}
+- "summary": at most 3 short sentences in plain English: who the client is and what they want, what is already agreed, and what is still open or only asked. Name amounts and dates when the chat gives them.
+- "mentions": true only if the chat itself talks about that topic, whether it is agreed or only asked. fee = price, rate or budget; deliverables = what to make (videos, posts, stories); deadline = dates or timing; usage_rights = how long or where the brand may use the content, ads, whitelisting, exclusivity; payment = when or how she gets paid; revisions = rounds of changes.
+Do not invent anything that is not in the chat.`;
+
+export function parseSummary(raw: string): ConversationSummary | null {
+  let json: unknown;
+  try {
+    json = JSON.parse(stripCodeFences(raw));
+  } catch {
+    return null;
+  }
+  const parsed = SummarySchema.safeParse(json);
+  if (!parsed.success) return null;
+  return { ...parsed.data, summary: parsed.data.summary.trim().slice(0, 400) };
+}
+
+/**
+ * Summarize a deal's chat in up to three sentences and flag which deal
+ * topics it covers (usage rights included). Messages must already be redacted; only the
+ * last 30 are sent. Flash first, fallback model second.
+ */
+export async function summarizeConversation(
+  cfg: IlmuConfig,
+  messages: { sender: "creator" | "client"; body: string }[]
+): Promise<ConversationSummary> {
+  const lines = messages
+    .slice(-30)
+    .map((m) => `${m.sender === "creator" ? "Me" : "Them"}: ${m.body}`)
+    .join("\n");
+  let lastErr: Error | null = null;
+  for (const model of [MODEL_PRIMARY, MODEL_FALLBACK]) {
+    try {
+      const raw = await callIlmu(cfg, model, SUMMARY_SYSTEM_PROMPT, lines, { maxTokens: 400, json: true });
+      const parsed = parseSummary(raw);
+      if (parsed) return parsed;
+      lastErr = new Error(`ILMU ${model} returned a summary that is not valid JSON`);
+    } catch (e) {
+      if (e instanceof IlmuError && e.isBilling) throw e;
+      lastErr = e as Error;
+    }
+  }
+  throw lastErr ?? new Error("summary failed");
+}

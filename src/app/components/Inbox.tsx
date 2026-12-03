@@ -1,11 +1,12 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { useRouter } from "next/navigation";
+import Link from "next/link";
 
 /**
- * The channels inbox: connection buttons, sync, consent cards and the WeChat
- * item picker. Deliberately small — Xiao You owns the page design. It calls
+ * The home page's social media block: connect buttons, the apps she synced,
+ * sync now, and a link to /inbox with how many items are waiting. The
+ * yes/no cards and the WeChat notes live on /inbox, not here. It calls
  * POST /api/sync once on load, then shows what /api/inbox returns.
  */
 
@@ -37,10 +38,8 @@ export default function Inbox({ signedIn }: { signedIn: boolean }) {
   const [wechatQr, setWechatQr] = useState<{ img: string; qrcode: string } | null>(null);
   const [wechatStatus, setWechatStatus] = useState<string | null>(null);
   const [wechatVerifyCode, setWechatVerifyCode] = useState<string | null>(null);
-  const [decidingId, setDecidingId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [connectError, setConnectError] = useState<string | null>(null);
-  const router = useRouter();
 
   const load = useCallback(async () => {
     const res = await fetch("/api/inbox");
@@ -59,13 +58,17 @@ export default function Inbox({ signedIn }: { signedIn: boolean }) {
     if (params.get("connect_error") === "instagram") {
       setConnectError("Instagram didn't connect. Try again, or check the account is a professional account in a business portfolio.");
     } else if (params.get("connected") === "whatsapp") {
-      setConnectedNote("WhatsApp Business connected. New chats show up here as cards.");
+      setConnectedNote("WhatsApp Business connected. New chats show up in your Inbox.");
     } else if (params.get("connect_failed") === "whatsapp") {
       setConnectError("WhatsApp Business didn't connect. Try again.");
     }
     // show the inbox at once; sync in the background and refresh after
     load();
     fetch("/api/sync", { method: "POST" })
+      .then(async (res) => {
+        const message = await syncErrorMessage(res);
+        if (message) setError(message);
+      })
       .catch(() => {})
       .finally(() => load());
   }, [signedIn, load]);
@@ -75,31 +78,11 @@ export default function Inbox({ signedIn }: { signedIn: boolean }) {
     setError(null);
     try {
       const res = await fetch("/api/sync", { method: "POST" });
-      if (!res.ok) setError(((await res.json().catch(() => ({}))) as { error?: string }).error ?? "sync failed");
+      const message = await syncErrorMessage(res);
+      if (message) setError(message);
       await load();
     } finally {
       setBusy(false);
-    }
-  }
-
-  async function decide(conversationId: string, decision: "yes" | "no") {
-    setError(null);
-    setDecidingId(conversationId);
-    try {
-      const res = await fetch("/api/inbox/decide", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ conversationId, decision }),
-      });
-      if (!res.ok) {
-        setError(((await res.json().catch(() => ({}))) as { error?: string }).error ?? "could not save the decision");
-        return;
-      }
-      const r = (await res.json()) as { dealId?: string };
-      await load();
-      if (decision === "yes" && r.dealId) router.push(`/deal/${r.dealId}`);
-    } finally {
-      setDecidingId(null);
     }
   }
 
@@ -115,7 +98,7 @@ export default function Inbox({ signedIn }: { signedIn: boolean }) {
       const r = (await res.json()) as { linkUrl?: string; connected?: boolean };
       if (r.connected) {
         // a number already connected in Kapso was picked up right away
-        setConnectedNote("WhatsApp Business connected. New chats show up here as cards.");
+        setConnectedNote("WhatsApp Business connected. New chats show up in your Inbox.");
         await load();
         return;
       }
@@ -200,31 +183,16 @@ export default function Inbox({ signedIn }: { signedIn: boolean }) {
     }
   }
 
-  async function assign(itemId: string, dealId: string) {
-    setError(null);
-    const res = await fetch("/api/inbox/assign", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(
-        dealId === "new" ? { itemId, newDealName: "WeChat chat" } : { itemId, dealId }
-      ),
-    });
-    if (!res.ok) {
-      setError(((await res.json().catch(() => ({}))) as { error?: string }).error ?? "could not assign the item");
-      return;
-    }
-    await load();
-  }
-
   if (!signedIn || data === null) return null;
 
   const connected = new Set(data.connections.map((c) => c.provider));
   const needsReconnect = data.connections.find((c) => c.status === "error");
+  const waiting = data.pending.length + data.items.length;
 
   return (
     <section className="mt-8">
       <div className="flex items-center justify-between">
-        <h2 className="text-lg font-semibold">Inbox</h2>
+        <h2 className="text-lg font-semibold">Your social media</h2>
         <button
           onClick={syncNow}
           disabled={busy}
@@ -318,69 +286,35 @@ export default function Inbox({ signedIn }: { signedIn: boolean }) {
         )}
       </div>
 
-      <ul className="mt-3 space-y-2">
-        {data.pending.map((c) => (
-          <li key={c.id} className="rounded-xl border p-4">
-            <p className="text-sm">
-              <span className="font-medium">{c.peer_name || c.peer_handle || "Someone"}</span> messaged you.
-            </p>
-            <p className="mt-1 text-xs text-neutral-500">
-              {c.peer_follows === false && c.follows_peer === false
-                ? "You don't follow each other."
-                : c.peer_follows === true
-                  ? "They follow you."
-                  : ""}
-              {c.last_message_at ? ` Last message ${new Date(c.last_message_at).toLocaleString()}.` : ""}
-            </p>
-            <p className="mt-1 text-xs text-neutral-400">We haven&apos;t read this chat.</p>
-            <div className="mt-2 flex gap-2">
-              <button
-                onClick={() => decide(c.id, "yes")}
-                disabled={decidingId === c.id}
-                className="rounded-lg bg-neutral-900 px-3 py-1.5 text-sm text-white disabled:opacity-50"
-              >
-                Yes, start recording
-              </button>
-              <button
-                onClick={() => decide(c.id, "no")}
-                disabled={decidingId === c.id}
-                className="rounded-lg border px-3 py-1.5 text-sm disabled:opacity-50"
-              >
-                No
-              </button>
-            </div>
-          </li>
-        ))}
-      </ul>
-
-      {data.items.length > 0 && (
-        <div className="mt-4">
-          <h3 className="text-sm font-semibold">Your WeChat notes</h3>
-          <ul className="mt-2 space-y-2">
-            {data.items.map((item) => (
-              <li key={item.id} className="rounded-xl border p-4">
-                <p className="text-sm">{item.preview}</p>
-                <select
-                  defaultValue=""
-                  onChange={(e) => e.target.value && assign(item.id, e.target.value)}
-                  className="mt-2 rounded-lg border px-2 py-1 text-sm"
-                  aria-label={`Assign this ${item.kind ?? "note"} to a deal`}
-                >
-                  <option value="" disabled>
-                    Assign to a deal…
-                  </option>
-                  <option value="new">New deal</option>
-                  {data.deals.map((d) => (
-                    <option key={d.id} value={d.id}>
-                      {d.client_name}
-                    </option>
-                  ))}
-                </select>
-              </li>
-            ))}
-          </ul>
-        </div>
-      )}
+      <Link
+        href="/inbox"
+        className="mt-3 flex items-center gap-2 rounded-xl border border-neutral-200 bg-white px-3 py-2.5"
+      >
+        <span className="flex-grow text-[13px] font-semibold">
+          {waiting > 0 ? `${waiting} waiting in your inbox` : "Inbox — nothing waiting"}
+        </span>
+        {waiting > 0 && (
+          <span className="rounded-full bg-amber-700 px-2 py-0.5 text-[11px] font-bold text-white">{waiting}</span>
+        )}
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#9A9A94" strokeWidth="2" aria-hidden="true">
+          <path d="M9 18l6-6-6-6" />
+        </svg>
+      </Link>
     </section>
   );
+}
+
+/**
+ * /api/sync answers 200 even when a channel failed: each failure sits in
+ * results[].error. Turn those (or a non-200) into one line for the inbox.
+ */
+async function syncErrorMessage(res: Response): Promise<string | null> {
+  const body = (await res.json().catch(() => ({}))) as {
+    error?: string;
+    results?: { provider: string; ok: boolean; error?: string }[];
+  };
+  if (!res.ok) return body.error ?? "sync failed";
+  const failed = (body.results ?? []).filter((r) => !r.ok);
+  if (failed.length === 0) return null;
+  return failed.map((r) => `${r.provider} sync failed: ${r.error ?? "unknown error"}`).join(" · ");
 }

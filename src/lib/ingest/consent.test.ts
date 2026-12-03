@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { upsertConversation, decide, NotFoundError } from "./consent";
+import { upsertConversation, decide, NotFoundError, AlreadyDecidedError } from "./consent";
 
 /**
  * A fake Supabase client with in-memory conversations and connections tables
@@ -327,6 +327,20 @@ describe("decide", () => {
     expect((err as Error).message).toContain("extraction failed");
     expect(conversations[0].consent).toBe("pending");
     expect(typeof conversations[0].deal_id).toBe("string");
+  });
+
+  it("asks each person once: an answered conversation cannot be decided again", async () => {
+    for (const answered of ["yes", "no"] as const) {
+      const { db, insertedDeals } = fakeDb({
+        conversations: [pendingConv({ consent: answered, deal_id: answered === "yes" ? "deal-1" : null })],
+        connections: [{ id: "conn-ig", provider: "instagram" }],
+      });
+      const loadHistory = vi.fn();
+      const err = await decide(db as never, "user-1", "conv-1", "yes", { loadHistory }).catch((e) => e);
+      expect(err).toBeInstanceOf(AlreadyDecidedError);
+      expect(loadHistory).not.toHaveBeenCalled();
+      expect(insertedDeals).toHaveLength(0);
+    }
   });
 
   it("404s for a conversation of another user", async () => {

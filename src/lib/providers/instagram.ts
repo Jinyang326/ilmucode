@@ -251,8 +251,10 @@ export async function loadInstagramHistory(
   const token = openSecret(input.token);
   const r = await graphGet<{
     messages: { data: { id: string; created_time: string; from?: { id?: string }; message?: string }[] };
-  }>(`/${input.conversationExternalId}`, { fields: "messages{id,created_time,from,message}" }, token);
+  }>(`/${input.conversationExternalId}`, { fields: "messages.limit(20){id,created_time,from,message}" }, token);
   const data = r.messages?.data ?? [];
+  // limit(20): Meta serves only the 20 newest messages; asking for more (the
+  // default page is 25) can fail the whole request.
   // newest first from the API; the deal keeps chronological order
   return data
     .filter((m) => typeof m.message === "string")

@@ -1,5 +1,6 @@
 "use client";
 
+import SummaryBox, { type SummaryMentions } from "../../components/SummaryBox";
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
@@ -27,6 +28,8 @@ type DealPayload = {
   outcomes: Outcome[];
   coverage: { app: string; dates: string[]; gaps: string[] };
 };
+
+type DealSummary = { summary: string | null; mentions?: SummaryMentions };
 
 type CheckResult = {
   scopeChanged: boolean;
@@ -91,6 +94,28 @@ export default function DealPage() {
   }, [id]);
 
   useEffect(load, [load]);
+
+  // the deal summary loads on its own (one ILMU call when the chat changed),
+  // so the ledger shows at once; it is fetched again when messages are added
+  const [summary, setSummary] = useState<DealSummary | null>(null);
+  const [summaryError, setSummaryError] = useState<string | null>(null);
+  const messageCount = data?.messages.length ?? 0;
+  useEffect(() => {
+    if (messageCount === 0) return;
+    let cancelled = false;
+    setSummaryError(null);
+    fetch(`/api/deals/${id}/summary`)
+      .then(async (r) => {
+        const d = await r.json();
+        if (cancelled) return;
+        if (!r.ok) setSummaryError(d.error ?? "Couldn't write the summary.");
+        else setSummary(d);
+      })
+      .catch(() => !cancelled && setSummaryError("Couldn't write the summary."));
+    return () => {
+      cancelled = true;
+    };
+  }, [id, messageCount]);
 
   async function runCheck() {
     setChecking(true);
@@ -247,6 +272,19 @@ export default function DealPage() {
             : "Counts up when you push back on or re-price a flagged ask."}
         </p>
       </div>
+
+      {data.messages.length > 0 && (
+        <div className="mt-2.5 rounded-xl border border-neutral-200 bg-white px-4 py-3">
+          <p className="text-[10px] font-semibold uppercase tracking-wide text-neutral-500">Deal summary</p>
+          {summaryError ? (
+            <p className="mt-1.5 text-[11px] leading-snug text-red-700">{summaryError}</p>
+          ) : summary === null ? (
+            <p className="mt-1.5 text-[11px] text-neutral-400">Writing the summary…</p>
+          ) : (
+            <SummaryBox summary={summary.summary} mentions={summary.mentions ?? null} compact />
+          )}
+        </div>
+      )}
 
       {data.coverage.gaps.length > 0 && (
         <div className="mt-2.5 flex gap-2 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2.5">

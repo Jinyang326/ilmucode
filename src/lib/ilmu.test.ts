@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import {
   DEFAULT_BASE_URL,
+  parseSummary,
   EXTRACTION_SYSTEM_PROMPT,
   MAX_MESSAGES_PER_CALL,
   MODEL_FALLBACK,
@@ -364,5 +365,22 @@ describe("readScreenshot", () => {
     expect(err).toBeInstanceOf(IlmuError);
     expect((err as IlmuError).isBilling).toBe(true);
     expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("parseSummary", () => {
+  it("reads the summary and the topic flags", () => {
+    const r = parseSummary(
+      '```json\n{"summary":"Brand wants one Reel.","mentions":{"fee":true,"deliverables":true,"deadline":false,"usage_rights":false,"payment":false,"revisions":false}}\n```'
+    );
+    expect(r).toEqual({
+      summary: "Brand wants one Reel.",
+      mentions: { fee: true, deliverables: true, deadline: false, usage_rights: false, payment: false, revisions: false },
+    });
+  });
+
+  it("returns null for a reply without every flag", () => {
+    expect(parseSummary('{"summary":"hi","mentions":{"fee":true}}')).toBeNull();
+    expect(parseSummary("not json")).toBeNull();
   });
 });
