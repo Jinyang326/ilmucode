@@ -52,13 +52,18 @@ export async function upsertConversation(db: SupabaseClient, input: UpsertInput)
 export type DecideOptions = {
   /** Loads the recent history of the conversation into the deal (only called for yes). */
   loadHistory: () => Promise<AppendMessage[]>;
+  /** Yes into a campaign she already has (must be hers). */
+  existingDealId?: string;
+  /** Yes into a new campaign with this name (default: the person's name or handle). */
+  newDealName?: string;
 };
 
 /**
  * Record her answer on the consent card.
  * Each person is asked once: an answered conversation throws AlreadyDecidedError.
  * - no: mark the conversation; its content is never read or stored
- * - yes: create the deal, link it, import the recent history
+ * - yes: file it into the campaign she picked (an existing one of hers, or a
+ *   new one with the name she typed), link it, import the recent history
  * A conversation that belongs to another user looks like a 404.
  */
 export async function decide(
@@ -101,18 +106,32 @@ export async function decide(
         : (connection?.provider as string) === "whatsapp_business"
           ? "whatsapp"
           : "wechat";
-    const { data: deal, error: dealErr } = await db
-      .from("deals")
-      .insert({
-        owner_id: userId,
-        client_name: conversation.peer_name || conversation.peer_handle || "Instagram contact",
-        app_source: appSource,
-        is_demo: false,
-      })
-      .select("id")
-      .single();
-    if (dealErr) throw new Error(dealErr.message);
-    dealId = deal.id as string;
+    // she picked a campaign: an existing one of hers, or a new one she named
+    let created = false;
+    if (opts.existingDealId) {
+      const { data: existing } = await db
+        .from("deals")
+        .select("id, owner_id")
+        .eq("id", opts.existingDealId)
+        .maybeSingle();
+      if (!existing || existing.owner_id !== userId) throw new NotFoundError("campaign not found");
+      dealId = existing.id as string;
+    } else {
+      const { data: deal, error: dealErr } = await db
+        .from("deals")
+        .insert({
+          owner_id: userId,
+          client_name:
+            opts.newDealName?.trim() || conversation.peer_name || conversation.peer_handle || "Instagram contact",
+          app_source: appSource,
+          is_demo: false,
+        })
+        .select("id")
+        .single();
+      if (dealErr) throw new Error(dealErr.message);
+      dealId = deal.id as string;
+      created = true;
+    }
 
     // link only when no deal is linked yet: a second Yes that raced us must
     // not leave two deals for one conversation
@@ -123,8 +142,9 @@ export async function decide(
       .is("deal_id", null)
       .select("id");
     if (!linked || linked.length === 0) {
-      // another request already linked a deal: drop ours, use theirs
-      await db.from("deals").delete().eq("id", dealId);
+      // another request already linked a deal: drop ours (never an existing
+      // campaign of hers), use theirs
+      if (created) await db.from("deals").delete().eq("id", dealId);
       const { data: reread } = await db
         .from("conversations")
         .select("deal_id")

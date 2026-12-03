@@ -8,6 +8,8 @@ import { upsertConversation, decide, NotFoundError, AlreadyDecidedError } from "
 function fakeDb(opts: {
   conversations?: Record<string, unknown>[];
   connections?: Record<string, unknown>[];
+  /** campaigns she already has (for a yes into an existing one) */
+  deals?: Record<string, unknown>[];
   /** when true, the conditional link update matches no row (double-yes race) */
   raceLink?: boolean;
 }) {
@@ -80,6 +82,11 @@ function fakeDb(opts: {
             // is(deal_id, null) matches both null and unset (the column default)
             rows = val === null ? rows.filter((r) => r[col] == null) : rows.filter((r) => r[col] === val);
           }
+          return rows[0] ?? null;
+        }
+        if (t === "deals") {
+          let rows = opts.deals ?? [];
+          for (const [col, val] of filters) rows = rows.filter((r) => r[col] === val);
           return rows[0] ?? null;
         }
         if (t === "connections") {
@@ -327,6 +334,44 @@ describe("decide", () => {
     expect((err as Error).message).toContain("extraction failed");
     expect(conversations[0].consent).toBe("pending");
     expect(typeof conversations[0].deal_id).toBe("string");
+  });
+
+  it("yes into an existing campaign of hers: no new deal, the chat joins it", async () => {
+    const { db, conversations, insertedDeals } = fakeDb({
+      conversations: [pendingConv({ peer_name: "Brand Person" })],
+      connections: [{ id: "conn-ig", provider: "instagram" }],
+      deals: [{ id: "deal-mine", owner_id: "user-1" }],
+    });
+    const r = await decide(db as never, "user-1", "conv-1", "yes", {
+      loadHistory: async () => [],
+      existingDealId: "deal-mine",
+    });
+    expect(insertedDeals).toHaveLength(0);
+    expect(r.dealId).toBe("deal-mine");
+    expect(conversations[0]).toMatchObject({ consent: "yes", deal_id: "deal-mine" });
+  });
+
+  it("yes into someone else's campaign is refused and nothing changes", async () => {
+    const { db, conversations, insertedDeals } = fakeDb({
+      conversations: [pendingConv()],
+      connections: [{ id: "conn-ig", provider: "instagram" }],
+      deals: [{ id: "deal-theirs", owner_id: "user-2" }],
+    });
+    const loadHistory = vi.fn();
+    const err = await decide(db as never, "user-1", "conv-1", "yes", { loadHistory, existingDealId: "deal-theirs" }).catch((e) => e);
+    expect(err).toBeInstanceOf(NotFoundError);
+    expect(loadHistory).not.toHaveBeenCalled();
+    expect(insertedDeals).toHaveLength(0);
+    expect(conversations[0].consent).toBe("pending");
+  });
+
+  it("yes into a new campaign uses the name she typed", async () => {
+    const { db, insertedDeals } = fakeDb({
+      conversations: [pendingConv({ peer_name: "Brand Person" })],
+      connections: [{ id: "conn-ig", provider: "instagram" }],
+    });
+    await decide(db as never, "user-1", "conv-1", "yes", { loadHistory: async () => [], newDealName: "  Glow Serum launch " });
+    expect(insertedDeals[0]).toMatchObject({ client_name: "Glow Serum launch", app_source: "instagram" });
   });
 
   it("asks each person once: an answered conversation cannot be decided again", async () => {

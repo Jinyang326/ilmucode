@@ -4,8 +4,9 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { supabaseBrowser } from "@/lib/supabaseBrowser";
 import Inbox from "./components/Inbox";
+import MoneyDonut, { type DonutSlice } from "./components/MoneyDonut";
 
-type Deal = { id: string; client_name: string; app_source: string; created_at: string; is_demo: boolean };
+type Deal = { id: string; client_name: string; app_source: string; created_at: string; is_demo: boolean; paid_at?: string | null };
 
 /** A deal plus the few figures the card shows. */
 type Card = Deal & {
@@ -15,11 +16,7 @@ type Card = Deal & {
   from: string | null;
   to: string | null;
   missing: number;
-  /**
-   * When the creator was actually paid. The schema has no payment record yet,
-   * so this is always null and "received last month" shows as unknown rather
-   * than guessing. Fill it from the API once payment tracking exists.
-   */
+  /** When the brand paid ("Mark as paid" on the ledger); null = not paid yet. */
   paidAt: string | null;
 };
 
@@ -39,6 +36,21 @@ export default function Home() {
   const [demoDeal, setDemoDeal] = useState<Deal | null>(null);
   const [signedIn, setSignedIn] = useState<boolean | null>(null);
   const [loadingCards, setLoadingCards] = useState(false);
+  // two pages behind the bottom bar; the hash keeps the page on reload/back
+  const [view, setView] = useState<"campaigns" | "money">("campaigns");
+  const [metric, setMetric] = useState<"received" | "agreed" | "expected">("agreed");
+  const [creating, setCreating] = useState(false);
+  const [newName, setNewName] = useState("");
+  const [createError, setCreateError] = useState<string | null>(null);
+  const [reloadKey, setReloadKey] = useState(0);
+  useEffect(() => {
+    if (window.location.hash === "#money") setView("money");
+  }, []);
+  function go(next: "campaigns" | "money") {
+    setView(next);
+    window.history.replaceState(null, "", next === "money" ? "#money" : window.location.pathname);
+    window.scrollTo({ top: 0 });
+  }
 
   useEffect(() => {
     fetch("/api/deals")
@@ -55,7 +67,7 @@ export default function Home() {
         // if a creator ever has many deals.
         const detailed = await Promise.all(
           mine.map(async (deal): Promise<Card> => {
-            const blank = { ...deal, fee: null, feeAgreed: false, messages: 0, from: null, to: null, missing: 0, paidAt: null };
+            const blank = { ...deal, fee: null, feeAgreed: false, messages: 0, from: null, to: null, missing: 0, paidAt: deal.paid_at ?? null };
             try {
               const res = await fetch(`/api/deals/${deal.id}`);
               if (!res.ok) return blank;
@@ -72,7 +84,7 @@ export default function Home() {
                 from: dates[0] ?? null,
                 to: dates.length ? dates[dates.length - 1] : null,
                 missing: EXPECTED_KINDS.filter((k) => !terms.some((t) => t.kind === k)).length,
-                paidAt: null,
+                paidAt: deal.paid_at ?? null,
               };
             } catch {
               return blank;
@@ -83,7 +95,25 @@ export default function Home() {
         setLoadingCards(false);
       })
       .catch(() => {});
-  }, []);
+  }, [reloadKey]);
+
+  async function createCampaign() {
+    const name = newName.trim();
+    if (!name) return;
+    setCreateError(null);
+    const res = await fetch("/api/deals", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name }),
+    });
+    if (!res.ok) {
+      setCreateError(((await res.json().catch(() => ({}))) as { error?: string }).error ?? "Couldn't create it.");
+      return;
+    }
+    setNewName("");
+    setCreating(false);
+    setReloadKey((k) => k + 1);
+  }
 
   async function signOut() {
     await supabaseBrowser().auth.signOut();
@@ -120,8 +150,58 @@ export default function Home() {
   const stillOpen = cards.filter((c) => !c.feeAgreed).length;
   const agreedThisMonthCards = thisMonth.filter((c) => c.feeAgreed && c.fee != null);
 
+  // one colour per campaign, by creation order, the same on every chart;
+  // past seven, campaigns fold into a grey "Other"
+  const SERIES = ["#257de0", "#f47230", "#00b894", "#f2a600", "#ee7fac", "#008a17", "#6a4ce2"];
+  const colourOf = new Map(
+    [...cards]
+      .sort((a, b) => a.created_at.localeCompare(b.created_at))
+      .slice(0, SERIES.length)
+      .map((c, i) => [c.id, SERIES[i]])
+  );
+  const toSlices = (list: Card[], note?: (c: Card) => string | undefined): DonutSlice[] => {
+    const own = list.filter((c) => colourOf.has(c.id));
+    const rest = list.filter((c) => !colourOf.has(c.id));
+    const slices: DonutSlice[] = own.map((c) => ({
+      key: c.id,
+      label: c.client_name,
+      amount: c.fee ?? 0,
+      colour: colourOf.get(c.id) as string,
+      note: note?.(c),
+    }));
+    if (rest.length > 0) {
+      slices.push({
+        key: "other",
+        label: `Other (${rest.length})`,
+        amount: rest.reduce((s, c) => s + (c.fee ?? 0), 0),
+        colour: "#a3a3a3",
+      });
+    }
+    return slices;
+  };
+  const receivedLastMonthCards = paidCards.filter((c) => sameMonth(c.paidAt as string, lastMonthRef) && c.fee != null);
+  const expectedLaterCards = cards.filter((c) => c.feeAgreed && c.fee != null && c.paidAt == null);
+  const chart =
+    metric === "received"
+      ? {
+          title: `Received in ${lastMonthRef.toLocaleDateString(undefined, { month: "long" })} · by campaign`,
+          slices: toSlices(receivedLastMonthCards, (c) => `Paid ${shortDate(c.paidAt as string)}`),
+          empty: "Nothing marked as paid last month. Open a campaign and tap “Mark as paid” when the brand pays.",
+        }
+      : metric === "agreed"
+        ? {
+            title: "Agreed this month · by campaign",
+            slices: toSlices(agreedThisMonthCards),
+            empty: "Nothing agreed yet this month.",
+          }
+        : {
+            title: "Expected later · by campaign",
+            slices: toSlices(expectedLaterCards, () => "Agreed, not paid yet"),
+            empty: "No agreed fee is waiting to be paid.",
+          };
+
   return (
-    <main className="mx-auto min-h-dvh max-w-md bg-[#FBFAF8] px-4 pb-16">
+    <main className="mx-auto min-h-dvh max-w-md bg-[#FBFAF8] px-4 pb-24">
       <header className="sticky top-0 z-10 -mx-4 flex items-center gap-2 border-b border-neutral-200 bg-white px-4 py-3">
         <h1 className="flex-grow text-[17px] font-bold">BriefCheck</h1>
         {signedIn === true && (
@@ -138,61 +218,58 @@ export default function Home() {
         </Link>
       </header>
 
-      <section className="mt-3 grid grid-cols-3 gap-1.5">
-        <div className="rounded-xl border border-neutral-200 bg-white px-2 py-2.5">
-          <p className="text-[9px] font-semibold uppercase leading-tight tracking-wide text-neutral-400">
-            Received<br />last month
-          </p>
-          <p className="mt-1 text-[15px] font-bold leading-none tabular-nums text-neutral-400">
-            {canShowReceived ? rm(receivedLastMonth) : "—"}
-          </p>
-        </div>
+      {view === "money" && (
+        <>
+          <section className="mt-3 grid grid-cols-3 gap-1.5">
+            {(
+              [
+                { key: "received", label: ["Received", "last month"], value: canShowReceived ? rm(receivedLastMonth) : "—" },
+                { key: "agreed", label: ["Agreed", "this month"], value: rm(agreedThisMonth) },
+                { key: "expected", label: ["Expected", "later"], value: rm(expectedLater) },
+              ] as const
+            ).map((m) => (
+              <button
+                key={m.key}
+                onClick={() => setMetric(m.key)}
+                aria-pressed={metric === m.key}
+                className={`rounded-xl bg-white px-2 py-2.5 text-left ${
+                  metric === m.key ? "border-2 border-neutral-900" : "border border-neutral-200"
+                }`}
+              >
+                <span
+                  className={`block text-[9px] font-semibold uppercase leading-tight tracking-wide ${
+                    metric === m.key ? "text-neutral-600" : "text-neutral-400"
+                  }`}
+                >
+                  {m.label[0]}
+                  <br />
+                  {m.label[1]}
+                </span>
+                <span
+                  className={`mt-1 block font-bold leading-none tabular-nums ${
+                    metric === m.key ? "text-[19px] text-neutral-900" : "text-[15px] text-neutral-500"
+                  }`}
+                >
+                  {m.value}
+                </span>
+              </button>
+            ))}
+          </section>
+          <p className="mt-1.5 text-[10px] text-neutral-400">Tap a box to chart it by campaign.</p>
 
-        <div className="rounded-xl border-2 border-neutral-900 bg-white px-2 py-2.5">
-          <p className="text-[9px] font-semibold uppercase leading-tight tracking-wide text-neutral-600">
-            Agreed<br />this month
-          </p>
-          <p className="mt-1 text-[19px] font-bold leading-none tabular-nums">{rm(agreedThisMonth)}</p>
-        </div>
-
-        <div className="rounded-xl border border-neutral-200 bg-white px-2 py-2.5">
-          <p className="text-[9px] font-semibold uppercase leading-tight tracking-wide text-neutral-400">
-            Expected<br />later
-          </p>
-          <p className="mt-1 text-[15px] font-bold leading-none tabular-nums text-neutral-600">{rm(expectedLater)}</p>
-        </div>
-      </section>
-
-      {cards.length === 0 ? (
-        <p className="mt-2 text-[11px] leading-snug text-neutral-500">No contract? Your chat IS the contract.</p>
-      ) : (
-        <details className="mt-2">
-          <summary className="cursor-pointer text-[11px] text-neutral-500">Details</summary>
-          <div className="mt-1.5 rounded-xl border border-neutral-200 bg-white px-3 py-2.5 text-[11px] leading-relaxed text-neutral-600">
-            {agreedThisMonthCards.length > 0 ? (
-              <ul>
-                {agreedThisMonthCards.map((c) => (
-                  <li key={c.id} className="flex gap-2">
-                    <span className="flex-grow truncate">{c.client_name}</span>
-                    <span className="shrink-0 font-semibold tabular-nums text-neutral-900">{rm(c.fee ?? 0)}</span>
-                  </li>
-                ))}
-              </ul>
-            ) : (
-              <p>Nothing agreed yet this month.</p>
-            )}
-            {stillOpen > 0 && (
-              <p className="mt-1.5 text-amber-700">{stillOpen} campaign{stillOpen === 1 ? "" : "s"} still negotiating — not counted.</p>
-            )}
-            {!canShowReceived && (
-              <p className="mt-1.5 border-t border-neutral-100 pt-1.5 text-neutral-400">
-                &ldquo;Received&rdquo; stays blank until the API records when a brand actually pays. Everything here is agreed, not banked.
-              </p>
-            )}
+          <div className="mt-3">
+            <MoneyDonut title={chart.title} slices={chart.slices} empty={chart.empty} />
           </div>
-        </details>
+          {stillOpen > 0 && (
+            <p className="mt-2 text-[11px] text-amber-700">
+              {stillOpen} campaign{stillOpen === 1 ? "" : "s"} still negotiating — not counted.
+            </p>
+          )}
+        </>
       )}
 
+      {view === "campaigns" && (
+        <>
       {demoDeal && (
         <Link
           href={`/deal/${demoDeal.id}`}
@@ -211,13 +288,49 @@ export default function Home() {
         <h2 className="flex-grow text-[11px] font-bold uppercase tracking-wide text-neutral-500">
           Campaigns{cards.length > 0 ? ` · ${cards.length}` : ""}
         </h2>
-        <Link
-          href={signedIn === false ? "/login" : "/import"}
-          className="rounded-lg bg-neutral-900 px-2.5 py-1 text-[11px] font-semibold text-white"
-        >
-          + Import chat
-        </Link>
+        {signedIn === false ? (
+          <Link href="/login" className="rounded-lg bg-neutral-900 px-2.5 py-1 text-[11px] font-semibold text-white">
+            + Create campaign
+          </Link>
+        ) : (
+          <button
+            onClick={() => {
+              setCreating((v) => !v);
+              setCreateError(null);
+            }}
+            className="rounded-lg bg-neutral-900 px-2.5 py-1 text-[11px] font-semibold text-white"
+          >
+            + Create campaign
+          </button>
+        )}
       </div>
+
+      {creating && (
+        <form
+          className="mt-2 flex gap-2"
+          onSubmit={(e) => {
+            e.preventDefault();
+            createCampaign();
+          }}
+        >
+          <input
+            autoFocus
+            value={newName}
+            onChange={(e) => setNewName(e.target.value)}
+            placeholder="Campaign name, e.g. Glow Serum launch"
+            aria-label="Campaign name"
+            className="min-w-0 flex-grow rounded-lg border border-neutral-300 bg-white px-2.5 py-2 text-[12px]"
+          />
+          <button
+            type="submit"
+            disabled={!newName.trim()}
+            className="rounded-lg bg-neutral-900 px-3 py-2 text-[12px] font-semibold text-white disabled:opacity-40"
+          >
+            Create
+          </button>
+        </form>
+      )}
+      {createError && <p className="mt-1.5 text-[11px] text-red-700">{createError}</p>}
 
       <ul className="mt-2 space-y-2">
         {cards.map((c) => (
@@ -253,9 +366,38 @@ export default function Home() {
         ))}
         {cards.length === 0 && !loadingCards && (
           <li className="rounded-xl border border-dashed border-neutral-300 px-4 py-6 text-center text-[12px] leading-snug text-neutral-400">
-            No campaigns yet. Import a WhatsApp export, paste text, or upload screenshots.
+            No campaigns yet. Tap “+ Create campaign”, or say yes to a chat in your Inbox.
           </li>
         )}
-      </ul>    </main>
+      </ul>
+        </>
+      )}
+
+      <nav
+        aria-label="Pages"
+        className="fixed inset-x-0 bottom-0 z-20 mx-auto flex max-w-md border-t border-neutral-200 bg-white pb-[env(safe-area-inset-bottom)]"
+      >
+        {(
+          [
+            { key: "campaigns", label: "Campaigns", icon: "M4 6h16M4 12h16M4 18h10" },
+            { key: "money", label: "Money", icon: "M12 3a9 9 0 1 0 9 9h-9z M14 3.2A9 9 0 0 1 20.8 10H14z" },
+          ] as const
+        ).map((t) => (
+          <button
+            key={t.key}
+            onClick={() => go(t.key)}
+            aria-current={view === t.key ? "page" : undefined}
+            className={`flex flex-1 flex-col items-center gap-0.5 py-2 text-[10px] font-semibold ${
+              view === t.key ? "text-neutral-900" : "text-neutral-400"
+            }`}
+          >
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+              <path d={t.icon} />
+            </svg>
+            {t.label}
+          </button>
+        ))}
+      </nav>
+    </main>
   );
 }

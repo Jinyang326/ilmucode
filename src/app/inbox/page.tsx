@@ -2,13 +2,14 @@
 
 import { Suspense, useCallback, useEffect, useState } from "react";
 import Link from "next/link";
-import { useRouter, useSearchParams } from "next/navigation";
+import { useSearchParams } from "next/navigation";
 
 /**
  * The inbox: everything waiting for her answer, from the apps she synced.
  *  - "consent": a new person on a synced channel, known by who/when only —
  *    the chat is NOT read. She answers once (yes or no) and the card never
- *    comes back.
+ *    comes back. Yes first asks which campaign: a new one she names, or one
+ *    she already has. The inbox stays open; nothing navigates away.
  *  - "assign": a forwarded note (WeChat) waiting to be filed under a campaign.
  * Order: strangers first (the API sorts), then notes.
  * Connecting apps happens on the home page; this page only answers.
@@ -147,7 +148,6 @@ async function syncErrors(res: Response): Promise<string | null> {
 
 function InboxBody() {
   const sample = useSearchParams().get("sample") === "1";
-  const router = useRouter();
   const [data, setData] = useState<InboxResponse | null>(null);
   const [signedOut, setSignedOut] = useState(false);
   const [syncing, setSyncing] = useState(false);
@@ -156,6 +156,8 @@ function InboxBody() {
   const [open, setOpen] = useState<string | null>(null);
   const [choice, setChoice] = useState<string>("new");
   const [newName, setNewName] = useState("");
+  const [picking, setPicking] = useState<string | null>(null);
+  const [filedNote, setFiledNote] = useState<{ dealId: string; name: string } | null>(null);
 
   const load = useCallback(async () => {
     const res = await fetch("/api/inbox");
@@ -190,14 +192,28 @@ function InboxBody() {
     sync();
   }, [sample, load, sync]);
 
+  function startPicking(item: ConsentItem) {
+    setOpen(null);
+    setPicking(item.id);
+    setChoice("new");
+    setNewName(item.handle === "Someone" ? "" : item.handle);
+  }
+
   async function decide(id: string, decision: "yes" | "no") {
     setError(null);
+    setFiledNote(null);
     setBusyId(id);
+    const target =
+      decision === "no"
+        ? {}
+        : choice === "new"
+          ? { newDealName: newName.trim() }
+          : { dealId: choice };
     try {
       const res = await fetch("/api/inbox/decide", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ conversationId: id, decision }),
+        body: JSON.stringify({ conversationId: id, decision, ...target }),
       });
       if (!res.ok) {
         setError(((await res.json().catch(() => ({}))) as { error?: string }).error ?? "could not save your answer");
@@ -206,9 +222,12 @@ function InboxBody() {
       }
       const r = (await res.json()) as { dealId?: string };
       if (decision === "yes" && r.dealId) {
-        router.push(`/deal/${r.dealId}`);
-        return;
+        const name = choice === "new" ? newName.trim() || "the new campaign" : deals.find((d) => d.id === choice)?.client_name ?? "your campaign";
+        setFiledNote({ dealId: r.dealId, name });
       }
+      setPicking(null);
+      setChoice("new");
+      setNewName("");
       await load();
     } finally {
       setBusyId(null);
@@ -291,6 +310,12 @@ function InboxBody() {
           Sample items — these are made up, to show the layout.
         </p>
       )}
+      {filedNote && (
+        <p className="mt-2 rounded bg-green-50 px-2.5 py-1.5 text-[11px] leading-snug text-green-800">
+          Recording into {filedNote.name}.{" "}
+          <Link href={`/deal/${filedNote.dealId}`} className="font-semibold underline">Open campaign</Link>
+        </p>
+      )}
       {error && <p className="mt-2 rounded bg-red-50 px-2.5 py-1.5 text-[11px] leading-snug text-red-700">{error}</p>}
       {needsReconnect && (
         <p className="mt-2 rounded bg-amber-50 px-2.5 py-1.5 text-[11px] leading-snug text-amber-800">
@@ -319,22 +344,90 @@ function InboxBody() {
               <p className="mt-0.5 text-[11px] leading-snug text-neutral-500">
                 We have not read this conversation. Say no and we never will.
               </p>
-              <div className="mt-2.5 flex gap-2">
-                <button
-                  onClick={() => !sample && decide(item.id, "yes")}
-                  disabled={busyId === item.id}
-                  className="flex-grow rounded-lg bg-neutral-900 px-3 py-2 text-[12px] font-semibold text-white disabled:opacity-50"
-                >
-                  {busyId === item.id ? "Recording…" : "Yes, start recording"}
-                </button>
-                <button
-                  onClick={() => !sample && decide(item.id, "no")}
-                  disabled={busyId === item.id}
-                  className="rounded-lg border border-neutral-300 bg-white px-3 py-2 text-[12px] font-semibold text-neutral-600 disabled:opacity-50"
-                >
-                  No
-                </button>
-              </div>
+              {picking === item.id ? (
+                <>
+                  <p className="mt-3 text-[12px] font-semibold">Which campaign?</p>
+                  <div className="mt-1.5 space-y-1.5">
+                    <label
+                      className={`flex cursor-pointer items-center gap-2 rounded-lg px-2.5 py-2 ${
+                        choice === "new" ? "border-[1.5px] border-neutral-900 bg-[#FBFAF8]" : "border border-dashed border-neutral-400"
+                      }`}
+                    >
+                      <input
+                        type="radio"
+                        name={`consent-${item.id}`}
+                        checked={choice === "new"}
+                        onChange={() => setChoice("new")}
+                        className="accent-neutral-900"
+                      />
+                      <span className="text-[12px] font-medium text-neutral-700">Create a new campaign</span>
+                    </label>
+                    {choice === "new" && (
+                      <input
+                        value={newName}
+                        onChange={(e) => setNewName(e.target.value)}
+                        placeholder="Campaign name, e.g. Glow Serum launch"
+                        aria-label="New campaign name"
+                        className="w-full rounded-lg border border-neutral-300 px-2.5 py-2 text-[12px]"
+                      />
+                    )}
+                    {deals.length > 0 && (
+                      <p className="pt-1 text-[10px] font-semibold uppercase tracking-wide text-neutral-400">
+                        Or add to an existing campaign
+                      </p>
+                    )}
+                    {deals.map((d) => (
+                      <label
+                        key={d.id}
+                        className={`flex cursor-pointer items-center gap-2 rounded-lg px-2.5 py-2 ${
+                          choice === d.id ? "border-[1.5px] border-neutral-900 bg-[#FBFAF8]" : "border border-neutral-200"
+                        }`}
+                      >
+                        <input
+                          type="radio"
+                          name={`consent-${item.id}`}
+                          checked={choice === d.id}
+                          onChange={() => setChoice(d.id)}
+                          className="accent-neutral-900"
+                        />
+                        <span className="min-w-0 flex-grow truncate text-[12px] font-medium">{d.client_name}</span>
+                      </label>
+                    ))}
+                  </div>
+                  <div className="mt-3 flex gap-2">
+                    <button
+                      onClick={() => !sample && decide(item.id, "yes")}
+                      disabled={sample || busyId === item.id || (choice === "new" && !newName.trim())}
+                      className="flex-grow rounded-lg bg-neutral-900 px-3 py-2 text-[12px] font-semibold text-white disabled:opacity-40"
+                    >
+                      {busyId === item.id ? "Recording…" : "Start recording"}
+                    </button>
+                    <button
+                      onClick={() => setPicking(null)}
+                      disabled={busyId === item.id}
+                      className="rounded-lg border border-neutral-300 bg-white px-3 py-2 text-[12px] font-semibold text-neutral-600"
+                    >
+                      Back
+                    </button>
+                  </div>
+                </>
+              ) : (
+                <div className="mt-2.5 flex gap-2">
+                  <button
+                    onClick={() => startPicking(item)}
+                    className="flex-grow rounded-lg bg-neutral-900 px-3 py-2 text-[12px] font-semibold text-white"
+                  >
+                    Yes, start recording
+                  </button>
+                  <button
+                    onClick={() => !sample && decide(item.id, "no")}
+                    disabled={busyId === item.id}
+                    className="rounded-lg border border-neutral-300 bg-white px-3 py-2 text-[12px] font-semibold text-neutral-600 disabled:opacity-50"
+                  >
+                    No
+                  </button>
+                </div>
+              )}
             </div>
           ) : open === item.id ? (
             <div key={item.id} className="rounded-xl border border-neutral-900 bg-white px-3 py-3">
@@ -417,8 +510,10 @@ function InboxBody() {
             <button
               key={item.id}
               onClick={() => {
+                setPicking(null);
                 setOpen(item.id);
                 setChoice("new");
+                setNewName("");
               }}
               className="flex w-full items-center gap-2 rounded-xl border border-neutral-200 bg-white px-3 py-2.5 text-left"
             >

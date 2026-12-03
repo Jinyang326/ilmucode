@@ -1,12 +1,11 @@
 import { expect, test } from "@playwright/test";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { mockCalls, signIn } from "./helpers";
+import { signIn } from "./helpers";
 
 /**
- * The main signed-in journey on the throwaway account: import a pasted chat,
- * set a rate card, run the before-you-reply check (ILMU mocked), edit a term,
- * delete the deal. Steps a–e are serial tests so each gets its own timeout
+ * The main signed-in journey on the throwaway account: import a pasted chat
+ * (ILMU mocked), edit a term, delete the deal. Steps a–c are serial tests so each gets its own timeout
  * budget against the dev server; everything written belongs to the throwaway
  * user and is deleted with it in teardown.
  */
@@ -34,50 +33,7 @@ test("a. import a pasted chat and land on the deal ledger", async ({ page }) => 
   await expect(page.getByText("1 XHS video").first()).toBeVisible();
 });
 
-test("b. set a rate card item Douyin video = 300", async ({ page }) => {
-  await signIn(page);
-  await page.goto(dealPath);
-
-  await page.getByRole("button", { name: "Rate card" }).click();
-  await page.getByPlaceholder("e.g. Douyin video").fill("Douyin video");
-  await page.getByPlaceholder("RM").fill("300");
-  // wait for the save's response: the page shows no confirmation, and the
-  // check in the next step must not race ahead of it
-  const rateCardSaved = page.waitForResponse(
-    (r) => r.url().includes("/api/rate-card") && r.request().method() === "POST"
-  );
-  await page.getByRole("button", { name: "Save rate card" }).click();
-  expect((await rateCardSaved).ok()).toBeTruthy();
-});
-
-test("c. before-you-reply flags the scope change and drafts a reply", async ({ page }) => {
-  await signIn(page);
-  await page.goto(dealPath);
-
-  await page.getByRole("button", { name: "Before you reply" }).click();
-  await page
-    .getByLabel("Paste the client's newest message")
-    .fill("Can add one Douyin video? Thursday can?");
-  await page.getByRole("button", { name: "Check before you reply" }).click();
-
-  // the banner shows a scope change and RM300 at risk
-  await expect(page.getByText("RM300 of unpaid work")).toBeVisible({ timeout: 30_000 });
-  await expect(page.getByText(/1 Douyin video → Douyin video RM300/)).toBeVisible();
-  // the drafted reply text from the mock
-  await expect(
-    page.getByText("Sure! An extra Douyin video is RM300 — shall I add it?")
-  ).toBeVisible();
-
-  // the mock saw at least one extraction call and one reply call. No request
-  // can have gone to api.ilmu.ai: the dev server is started with
-  // ILMU_BASE_URL pointing only at the mock, so every model call the app
-  // made — counted here — went to the mock.
-  const calls = (await mockCalls()).counts;
-  expect(calls.extract ?? 0).toBeGreaterThanOrEqual(1);
-  expect(calls.reply ?? 0).toBeGreaterThanOrEqual(1);
-});
-
-test("d. edit a term, reload, the change is still there", async ({ page }) => {
+test("b. edit a term, reload, the change is still there", async ({ page }) => {
   await signIn(page);
   await page.goto(dealPath);
 
@@ -106,7 +62,7 @@ test("d. edit a term, reload, the change is still there", async ({ page }) => {
   ).toBeVisible();
 });
 
-test("e. delete the deal; it is gone from the home page list", async ({ page }) => {
+test("c. delete the deal; it is gone from the home page list", async ({ page }) => {
   await signIn(page);
   await page.goto(dealPath);
 

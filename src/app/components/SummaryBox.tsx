@@ -18,7 +18,7 @@ const TOPICS: { key: keyof SummaryMentions; label: string }[] = [
   { key: "deliverables", label: "Deliverables" },
   { key: "deadline", label: "Deadline" },
   { key: "usage_rights", label: "Usage rights" },
-  { key: "payment", label: "Payment" },
+  { key: "payment", label: "Payment terms" },
   { key: "revisions", label: "Revisions" },
 ];
 

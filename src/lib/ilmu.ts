@@ -339,23 +339,6 @@ export async function readScreenshot(
   throw lastErr ?? new Error("screenshot reading failed");
 }
 
-/** Draft one reply in the client's language mix. First feature to cut if time runs out. Pass redacted text only. */
-export async function draftReply(
-  cfg: IlmuConfig,
-  clientMessage: string,
-  context: string,
-  tone: "polite" | "firm" | "neutral"
-): Promise<string> {
-  const system = `You draft ONE short chat reply for a Malaysian content creator to a client.
-Match the client's language mix (English/Chinese/Malay as used by the client). Tone: ${tone}.
-The reply must protect the creator's agreed terms and price. Output the reply text only.`;
-  return (
-    await callIlmu(cfg, MODEL_PRIMARY, system, `Client message: ${clientMessage}\n\nDeal context:\n${context}`, {
-      maxTokens: 300,
-    })
-  ).trim();
-}
-
 const SummarySchema = z.object({
   summary: z.string().min(1),
   mentions: z.object({

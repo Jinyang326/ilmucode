@@ -10,7 +10,9 @@ export const maxDuration = 300;
 
 /**
  * POST /api/inbox/decide — signed-in creators only.
- * Body: { conversationId, decision: "yes" | "no" }.
+ * Body: { conversationId, decision: "yes" | "no", dealId?, newDealName? }.
+ * A yes goes into the campaign she picked: dealId (one of hers) or a new
+ * campaign named newDealName. The inbox stays open; nothing navigates.
  * The history loader is picked by the connection's provider, so a Yes reads
  * that chat through its own provider code and nothing else.
  */
@@ -20,7 +22,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "Sign in to decide." }, { status: 401 });
   }
 
-  let body: { conversationId?: string; decision?: string };
+  let body: { conversationId?: string; decision?: string; dealId?: string; newDealName?: string };
   try {
     body = await req.json();
   } catch {
@@ -50,6 +52,8 @@ export async function POST(req: NextRequest) {
     }
 
     const result = await decide(db, userId, body.conversationId, body.decision, {
+      existingDealId: typeof body.dealId === "string" && body.dealId ? body.dealId : undefined,
+      newDealName: typeof body.newDealName === "string" ? body.newDealName.slice(0, 120) : undefined,
       loadHistory: async () => {
         if (connection.provider === "instagram") {
           return loadInstagramHistory(db, {

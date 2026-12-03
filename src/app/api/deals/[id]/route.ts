@@ -4,7 +4,7 @@ import { loadDeal } from "@/lib/dealAccess";
 
 /**
  * GET /api/deals/:id — full deal payload for the ledger screen:
- * deal, messages (timeline), terms (ledger), rate card, coverage check and
+ * deal, messages (timeline), terms (ledger), coverage check and
  * the RM protected total. Demo deals work without login.
  */
 export async function GET(
@@ -18,10 +18,9 @@ export async function GET(
     if (!access.ok) return access.response;
     const { db, deal } = access;
 
-    const [messages, terms, card, outcomes] = await Promise.all([
+    const [messages, terms, outcomes] = await Promise.all([
       db.from("messages").select().eq("deal_id", id).order("sent_at"),
       db.from("terms").select("*, messages(body, sent_at, sender)").eq("deal_id", id).order("created_at"),
-      db.from("rate_cards").select().eq("deal_id", id).order("created_at"),
       db.from("outcome_log").select().eq("deal_id", id).order("created_at"),
     ]);
 
@@ -33,7 +32,6 @@ export async function GET(
       deal,
       messages: messages.data ?? [],
       terms: terms.data ?? [],
-      rateCard: card.data ?? [],
       outcomes: outcomes.data ?? [],
       coverage: {
         app: deal.app_source,
