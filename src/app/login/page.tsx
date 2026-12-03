@@ -18,7 +18,7 @@ import { passwordRequirements, passwordMeetsRules } from "@/lib/loginRules";
  * a team member resets it with the service role key.
  */
 
-const TEAM_CONTACT = "the team on Discord (Xiao You, Jin Yang or Eugene)";
+const TEAM_EMAIL = "jinyangwong3839@gmail.com";
 
 export default function LoginPage() {
   const router = useRouter();
@@ -125,7 +125,11 @@ export default function LoginPage() {
 
       {mode === "signin" && (
         <p className="mt-4 text-center text-xs text-neutral-400">
-          Forgot your password? Message {TEAM_CONTACT} — we&apos;ll reset it for you in minutes.
+          Forgot your password? Email{" "}
+          <a href={`mailto:${TEAM_EMAIL}`} className="text-blue-600 underline">
+            {TEAM_EMAIL}
+          </a>{" "}
+          — we&apos;ll reset it for you in minutes.
         </p>
       )}
     </main>
