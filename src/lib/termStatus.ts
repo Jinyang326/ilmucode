@@ -64,15 +64,24 @@ const NEGATIONS = ["not sure", "不确定", "no deal"];
 /** RM amounts in a message, e.g. "RM350" or "RM 380.50". */
 const RM_AMOUNT = /rm\s?(\d+(?:\.\d+)?)/gi;
 
+/** The model's amount as a standalone number in the quote (not part of a longer one). */
+function quoteHoldsBareNumber(quote: string, amount: number): boolean {
+  const escaped = String(amount).replace(".", "\\.");
+  return new RegExp(`(^|[^0-9])${escaped}([^0-9]|$)`).test(quote);
+}
+
 /**
  * Amount from the quote (measured drift: one run labelled a fee "RM300" with
- * amount 380). After extraction, a fee term's amount only counts when it
- * appears as a number in its own quote; otherwise the single RM amount the
- * quote holds is used, and a quote with none or several leaves it unset.
+ * amount 380; another lost 380 and 400 because the quote named them without
+ * the "RM" prefix — "380能吗？", "如果能抬到400的话"). After extraction, a fee
+ * term's amount only counts when that number appears in its quote, with or
+ * without the RM prefix (bare digits count, but not as part of a longer
+ * number); otherwise the single RM amount the quote holds is used, and a
+ * quote with neither or several RM amounts leaves it unset.
  */
 export function amountFromQuote(amount: number | null | undefined, quote: string): number | null {
+  if (amount != null && quoteHoldsBareNumber(quote, amount)) return amount;
   const nums = quote.match(RM_AMOUNT);
-  if (nums && nums.some((n) => Number(n.replace(/rm\s?/i, "")) === amount)) return amount ?? null;
   if (nums && nums.length === 1) return Number(nums[0].replace(/rm\s?/i, ""));
   return null;
 }

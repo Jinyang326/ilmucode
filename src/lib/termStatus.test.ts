@@ -325,6 +325,19 @@ describe("amountFromQuote", () => {
     expect(amountFromQuote(380.5, "RM380.50")).toBe(380.5);
   });
 
+  it("keeps the amount when the quote names the bare number without RM (rojak)", () => {
+    // measured on the real chats: the model quoted "380能吗？" and
+    // "如果能抬到400的话 可以的" with amounts 380 and 400
+    expect(amountFromQuote(380, "380能吗？")).toBe(380);
+    expect(amountFromQuote(400, "如果能抬到400的话 可以的")).toBe(400);
+    expect(amountFromQuote(380, "400 too difficult, can do 380")).toBe(380);
+    expect(amountFromQuote(350, "包交通吗350")).toBe(350);
+  });
+
+  it("a bare number that is part of a longer number does not count", () => {
+    expect(amountFromQuote(38, "380能吗？")).toBeNull();
+  });
+
   it("takes the single RM amount from the quote when the amount is absent", () => {
     expect(amountFromQuote(300, "RM380 for the collab")).toBe(380);
     expect(amountFromQuote(null, "fee of RM420")).toBe(420);
