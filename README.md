@@ -6,10 +6,10 @@ BriefCheck turns a messy client chat into a live record of what was actually agr
 
 ## Core features (target: all 9 by 7 Dec)
 
-Status on 1 Dec: **Built** = in the code on `main`, not yet tried on a live deploy. **Planned** = not in the code yet.
+Status on 3 Dec: **Built** = in the code on `main`, not yet tried on a live deploy. **Planned** = not in the code yet.
 
-1. **Chat import** — Built: a pasted WhatsApp chat export (the text must keep WhatsApp's date lines). Planned: .txt upload, plain pasted text from any app, Xiaohongshu screenshots, Instagram DM sync. Routes, limits and owners: [docs/integrations.md](docs/integrations.md).
-2. **Deal ledger** — Built: every term tagged Proposed / Agreed / Rejected / Unclear, linked to its source message. A term whose quote is not found in its message is dropped (quote check). Planned: edit a term by hand.
+1. **Chat import** — Built: pasted text, .txt upload, and Xiaohongshu screenshot import. Routes, limits and owners: [docs/integrations.md](docs/integrations.md).
+2. **Deal ledger** — Built: every term tagged Proposed / Agreed / Rejected / Unclear, linked to its source message. A term whose quote is not found in its message is dropped (quote check). Terms can be edited by hand; fee and date rows show their earlier values as history.
 3. **Money at risk** — Built: rate card (one per deal for now; one per creator is planned); "Saying yes = RM650 of unpaid work".
 4. **Before-you-reply check** — Built: paste the client's newest message for an instant verdict.
 5. **Smart reply** — Built: one-tap draft in the client's language mix.
@@ -18,14 +18,18 @@ Status on 1 Dec: **Built** = in the code on `main`, not yet tried on a live depl
 8. **Demo deal** — Built: labelled sample data, opens without login.
 9. **Outcome log** — Built: pushed back / re-priced / accepted; "RM protected" is counted from these taps.
 
-## Channels (main, 1 Dec)
+## Channels (main, 3 Dec)
 
 | App | How chats get in | Works today |
 |---|---|---|
-| WhatsApp | Export chat, then paste the text or upload the .txt | Paste: yes. Upload: not yet |
-| Instagram DMs | Official API sync of her own professional account | Not yet |
-| Xiaohongshu | Screenshots, read by ILMU | Not yet |
-| Any other app | Paste plain text | Not yet (today the text needs WhatsApp date lines) |
+| WhatsApp (paste / export) | Export chat, then paste the text or upload the .txt | Yes |
+| WhatsApp Business | Kapso Coexistence: per-number webhook files new messages into the deal; the history loads after she says Yes on the consent card; 14-day keep-alive; no groups | Yes |
+| Instagram DMs | Official Instagram API: consent card first, and the 20 newest messages of a chat are read only after Yes | Yes (testers only until App Review) |
+| Xiaohongshu | Screenshots, read by ILMU | Yes |
+| WeChat | ClawBot: what she sends to her own bot, text and screenshot OCR | Yes |
+| Any other app | Paste plain text | Yes |
+
+Consent cards: a new conversation shows up as who/when only; its text is read only after she says Yes. Open-ask alerts: a new brand ask in a synced chat is flagged on the deal (banner with pushed-back / re-priced / accepted buttons) and on the home page card.
 
 BriefCheck only reads chats the creator gives it and only drafts replies; she always sends. Routes, limits and sources: [docs/integrations.md](docs/integrations.md).
 

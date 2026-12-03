@@ -1,8 +1,0 @@
-[0] CLIENT: Can you do 1 reel for RM300?
-[1] CREATOR: RM400 pls
-[2] CLIENT: Cannot
-[3] CLIENT: 我们现在有一个campaign需要请人
-[4] CREATOR: 自动回复您好,感谢联系我们
-[5] CLIENT: ok can, RM400 deal
-[6] CREATOR: 好的收到,post by Friday
-
