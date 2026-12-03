@@ -4,12 +4,22 @@ import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { supabaseBrowser } from "@/lib/supabaseBrowser";
+import { passwordRequirements, passwordMeetsRules } from "@/lib/loginRules";
 
 /**
  * Email + password sign-in and sign-up. Supabase's built-in email only reaches
  * project team members, so "Confirm email" must be off in Supabase Auth for
  * pilot users to sign up here.
+ *
+ * Sign-up enforces a real password: at least 8 characters with upper case,
+ * lower case and a digit or symbol — the account holds her client chats.
+ * Forgot password: self-serve email reset needs a domain-bound sender we
+ * deliberately did not buy for the hackathon, so the route is "contact us";
+ * a team member resets it with the service role key.
  */
+
+const TEAM_CONTACT = "the team on Discord (Xiao You, Jin Yang or Eugene)";
+
 export default function LoginPage() {
   const router = useRouter();
   const [mode, setMode] = useState<"signin" | "signup">("signin");
@@ -20,8 +30,14 @@ export default function LoginPage() {
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
-    setBusy(true);
     setError(null);
+    if (mode === "signup") {
+      if (!passwordMeetsRules(password)) {
+        setError("Please meet all the password rules below.");
+        return;
+      }
+    }
+    setBusy(true);
     const supabase = supabaseBrowser();
     const { data, error } =
       mode === "signin"
@@ -41,6 +57,9 @@ export default function LoginPage() {
     router.push("/");
     router.refresh();
   }
+
+  const rules = passwordRequirements(password);
+  const showRules = mode === "signup" && password.length > 0;
 
   return (
     <main className="mx-auto min-h-dvh max-w-md px-4 pb-16 pt-10">
@@ -65,13 +84,23 @@ export default function LoginPage() {
           <input
             type="password"
             required
-            minLength={6}
+            minLength={mode === "signup" ? 8 : 1}
             autoComplete={mode === "signin" ? "current-password" : "new-password"}
             className="mt-1 w-full rounded-lg border p-3"
             value={password}
             onChange={(e) => setPassword(e.target.value)}
           />
         </label>
+
+        {showRules && (
+          <ul className="space-y-1 rounded-lg border p-3 text-xs">
+            {rules.map((r) => (
+              <li key={r.label} className={r.ok ? "text-green-700" : "text-neutral-500"}>
+                {r.ok ? "✓" : "•"} {r.label}
+              </li>
+            ))}
+          </ul>
+        )}
 
         {error && <p className="rounded-lg bg-red-50 p-3 text-sm text-red-700">{error}</p>}
 
@@ -93,6 +122,12 @@ export default function LoginPage() {
       >
         {mode === "signin" ? "No account yet? Create one" : "Already have an account? Sign in"}
       </button>
+
+      {mode === "signin" && (
+        <p className="mt-4 text-center text-xs text-neutral-400">
+          Forgot your password? Message {TEAM_CONTACT} — we&apos;ll reset it for you in minutes.
+        </p>
+      )}
     </main>
   );
 }
