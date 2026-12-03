@@ -33,7 +33,7 @@ export default function SummaryBox({
 }) {
   if (!summary) {
     return (
-      <p className="mt-2 rounded-lg bg-neutral-100 px-2.5 py-2 text-[11px] text-neutral-500">
+      <p className="mt-2 rounded-lg bg-neutral-100 px-2.5 py-2 text-[11px] text-neutral-700">
         No summary yet.
       </p>
     );
@@ -54,7 +54,7 @@ export default function SummaryBox({
                     ? "bg-neutral-900 text-white"
                     : warn
                       ? "border border-amber-400 bg-amber-50 text-amber-800"
-                      : "border border-neutral-300 bg-white text-neutral-400"
+                      : "border border-neutral-300 bg-white text-neutral-600"
                 }`}
               >
                 {on ? "✓ " : ""}

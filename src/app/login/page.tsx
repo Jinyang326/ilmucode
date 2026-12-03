@@ -63,9 +63,9 @@ export default function LoginPage() {
 
   return (
     <main className="mx-auto min-h-dvh max-w-md px-4 pb-16 pt-10">
-      <Link href="/" className="text-sm text-neutral-400">← Back</Link>
+      <Link href="/" className="text-sm text-neutral-600">← Back</Link>
       <h1 className="mt-2 text-2xl font-bold">{mode === "signin" ? "Sign in" : "Create an account"}</h1>
-      <p className="mt-1 text-sm text-neutral-500">Your deals are private to your account.</p>
+      <p className="mt-1 text-sm text-neutral-700">Your deals are private to your account.</p>
 
       <form onSubmit={submit} className="mt-6 space-y-4">
         <label className="block">
@@ -95,7 +95,7 @@ export default function LoginPage() {
         {showRules && (
           <ul className="space-y-1 rounded-lg border p-3 text-xs">
             {rules.map((r) => (
-              <li key={r.label} className={r.ok ? "text-green-700" : "text-neutral-500"}>
+              <li key={r.label} className={r.ok ? "text-green-700" : "text-neutral-700"}>
                 {r.ok ? "✓" : "•"} {r.label}
               </li>
             ))}
@@ -118,13 +118,13 @@ export default function LoginPage() {
           setMode(mode === "signin" ? "signup" : "signin");
           setError(null);
         }}
-        className="mt-4 w-full text-center text-sm text-neutral-500 underline"
+        className="mt-4 w-full text-center text-sm text-neutral-700 underline"
       >
         {mode === "signin" ? "No account yet? Create one" : "Already have an account? Sign in"}
       </button>
 
       {mode === "signin" && (
-        <p className="mt-4 text-center text-xs text-neutral-400">
+        <p className="mt-4 text-center text-xs text-neutral-600">
           Forgot your password? Email{" "}
           <a href={`mailto:${TEAM_EMAIL}`} className="text-blue-600 underline">
             {TEAM_EMAIL}

@@ -276,7 +276,7 @@ function InboxBody() {
           <button
             onClick={sync}
             disabled={syncing}
-            className="text-[11px] font-medium text-neutral-500 underline disabled:no-underline disabled:opacity-60"
+            className="text-[11px] font-medium text-neutral-700 underline disabled:no-underline disabled:opacity-60"
           >
             {syncing ? "Syncing…" : "Sync"}
           </button>
@@ -286,7 +286,7 @@ function InboxBody() {
         )}
       </header>
 
-      <p className="mt-3 text-[11px] leading-snug text-neutral-500">
+      <p className="mt-3 text-[11px] leading-snug text-neutral-700">
         New people from the apps you synced land here. Answer each one once: yes starts recording the deal,
         no and you won&apos;t see them again.
       </p>
@@ -339,9 +339,9 @@ function InboxBody() {
                 </span>
                 <span className="min-w-0 truncate text-[13px] font-semibold">{item.handle} messaged you</span>
               </div>
-              <p className="mt-0.5 text-[11px] text-neutral-500">{item.reason}</p>
+              <p className="mt-0.5 text-[11px] text-neutral-700">{item.reason}</p>
               <p className="mt-2 text-[13px] font-semibold">Is this a brand conversation?</p>
-              <p className="mt-0.5 text-[11px] leading-snug text-neutral-500">
+              <p className="mt-0.5 text-[11px] leading-snug text-neutral-700">
                 We have not read this conversation. Say no and we never will.
               </p>
               {picking === item.id ? (
@@ -372,7 +372,7 @@ function InboxBody() {
                       />
                     )}
                     {deals.length > 0 && (
-                      <p className="pt-1 text-[10px] font-semibold uppercase tracking-wide text-neutral-400">
+                      <p className="pt-1 text-[10px] font-semibold uppercase tracking-wide text-neutral-600">
                         Or add to an existing campaign
                       </p>
                     )}
@@ -436,7 +436,7 @@ function InboxBody() {
                   {item.app}
                 </span>
                 <span className="text-[13px] font-semibold">{item.from}</span>
-                <span className="flex-grow text-[11px] text-neutral-500">
+                <span className="flex-grow text-[11px] text-neutral-700">
                   {item.count} message{item.count === 1 ? "" : "s"} · {item.when}
                 </span>
               </div>
@@ -524,9 +524,9 @@ function InboxBody() {
                 <span className="block truncate text-[13px] font-semibold">
                   {item.from} · {item.count} message{item.count === 1 ? "" : "s"}
                 </span>
-                <span className="block text-[11px] text-neutral-500">{item.when} · not filed yet</span>
+                <span className="block text-[11px] text-neutral-700">{item.when} · not filed yet</span>
               </span>
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#9A9A94" strokeWidth="2" className="shrink-0" aria-hidden="true">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#525252" strokeWidth="2" className="shrink-0" aria-hidden="true">
                 <path d="M9 18l6-6-6-6" />
               </svg>
             </button>
@@ -535,9 +535,9 @@ function InboxBody() {
 
         {items.length === 0 && !signedOut && (
           <div className="rounded-xl border border-dashed border-neutral-300 px-4 py-8 text-center">
-            <p className="text-[12px] text-neutral-400">{data || sample ? "Nothing waiting." : "Loading…"}</p>
+            <p className="text-[12px] text-neutral-600">{data || sample ? "Nothing waiting." : "Loading…"}</p>
             {data && synced.length === 0 && (
-              <p className="mt-1 text-[11px] leading-snug text-neutral-400">
+              <p className="mt-1 text-[11px] leading-snug text-neutral-600">
                 No apps synced yet. <Link href="/" className="font-medium text-neutral-900 underline">Connect one on the home page</Link>.
               </p>
             )}
@@ -553,7 +553,7 @@ function InboxBody() {
 
 export default function InboxPage() {
   return (
-    <Suspense fallback={<main className="mx-auto max-w-md p-6 text-neutral-400">Loading…</main>}>
+    <Suspense fallback={<main className="mx-auto max-w-md p-6 text-neutral-600">Loading…</main>}>
       <InboxBody />
     </Suspense>
   );

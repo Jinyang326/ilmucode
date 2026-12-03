@@ -12,11 +12,17 @@
   --font-mono: var(--font-geist-mono);
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
-  }
+/* The app is designed light-only: every card is white. A dark-mode
+   foreground (#ededed) made un-styled text near-invisible on those cards on
+   phones set to dark mode, so the colours stay light everywhere. */
+:root {
+  color-scheme: light;
+}
+
+/* placeholders a little darker than the browser default, so they read on white */
+input::placeholder,
+textarea::placeholder {
+  color: #737373;
 }
 
 body {

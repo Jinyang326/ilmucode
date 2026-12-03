@@ -150,10 +150,12 @@ export default function Home() {
     .reduce((s, acc) => s + (acc.fee ?? 0), 0);
   const canShowReceived = paidCards.length > 0;
 
-  // Agreed and still unpaid — what is coming, whenever the brand pays.
-  const expectedLater = cards
-    .filter((c) => c.feeAgreed && c.fee != null && c.paidAt == null)
-    .reduce((s, acc) => s + (acc.fee ?? 0), 0);
+  // Money that may still come in: agreed but not paid (sure), plus fees
+  // still being negotiated (maybe). Paid campaigns are out.
+  const expectedLaterCards = cards.filter((c) => c.fee != null && c.paidAt == null);
+  const expectedSure = expectedLaterCards.filter((c) => c.feeAgreed).reduce((s, acc) => s + (acc.fee ?? 0), 0);
+  const expectedMaybe = expectedLaterCards.filter((c) => !c.feeAgreed).reduce((s, acc) => s + (acc.fee ?? 0), 0);
+  const expectedLater = expectedSure + expectedMaybe;
 
   const stillOpen = cards.filter((c) => !c.feeAgreed).length;
   const agreedThisMonthCards = thisMonth.filter((c) => c.feeAgreed && c.fee != null);
@@ -188,7 +190,6 @@ export default function Home() {
     return slices;
   };
   const receivedLastMonthCards = paidCards.filter((c) => sameMonth(c.paidAt as string, lastMonthRef) && c.fee != null);
-  const expectedLaterCards = cards.filter((c) => c.feeAgreed && c.fee != null && c.paidAt == null);
   const chart =
     metric === "received"
       ? {
@@ -204,8 +205,8 @@ export default function Home() {
           }
         : {
             title: "Expected later · by campaign",
-            slices: toSlices(expectedLaterCards, () => "Agreed, not paid yet"),
-            empty: "No agreed fee is waiting to be paid.",
+            slices: toSlices(expectedLaterCards, (c) => (c.feeAgreed ? "Agreed — not paid yet" : "Still negotiating")),
+            empty: "No fee is waiting to come in. A campaign shows here once its chat names a fee.",
           };
 
   return (
@@ -213,7 +214,7 @@ export default function Home() {
       <header className="sticky top-0 z-10 -mx-4 flex items-center gap-2 border-b border-neutral-200 bg-white px-4 py-3">
         <h1 className="flex-grow text-[17px] font-bold">BriefCheck</h1>
         {signedIn === true && (
-          <button onClick={signOut} className="text-[11px] text-neutral-500 underline">Sign out</button>
+          <button onClick={signOut} className="text-[11px] text-neutral-700 underline">Sign out</button>
         )}
         {signedIn === false && (
           <Link href="/login" className="text-[11px] font-medium text-neutral-900 underline">Sign in</Link>
@@ -246,7 +247,7 @@ export default function Home() {
               >
                 <span
                   className={`block text-[9px] font-semibold uppercase leading-tight tracking-wide ${
-                    metric === m.key ? "text-neutral-600" : "text-neutral-400"
+                    metric === m.key ? "text-neutral-600" : "text-neutral-600"
                   }`}
                 >
                   {m.label[0]}
@@ -255,7 +256,7 @@ export default function Home() {
                 </span>
                 <span
                   className={`mt-1 block font-bold leading-none tabular-nums ${
-                    metric === m.key ? "text-[19px] text-neutral-900" : "text-[15px] text-neutral-500"
+                    metric === m.key ? "text-[19px] text-neutral-900" : "text-[15px] text-neutral-700"
                   }`}
                 >
                   {m.value}
@@ -263,14 +264,26 @@ export default function Home() {
               </button>
             ))}
           </section>
-          <p className="mt-1.5 text-[10px] text-neutral-400">Tap a box to chart it by campaign.</p>
+          <p className="mt-1.5 text-[10px] text-neutral-600">Tap a box to chart it by campaign.</p>
 
           <div className="mt-3">
             <MoneyDonut title={chart.title} slices={chart.slices} empty={chart.empty} />
           </div>
-          {stillOpen > 0 && (
-            <p className="mt-2 text-[11px] text-amber-700">
-              {stillOpen} campaign{stillOpen === 1 ? "" : "s"} still negotiating — not counted.
+          {metric === "expected" && expectedLater > 0 && (
+            <div className="mt-2 grid grid-cols-2 gap-1.5">
+              <div className="rounded-xl border border-neutral-200 bg-white px-3 py-2">
+                <p className="text-[10px] font-semibold uppercase tracking-wide text-neutral-700">Agreed, not paid</p>
+                <p className="mt-0.5 text-[15px] font-bold tabular-nums text-neutral-900">{rm(expectedSure)}</p>
+              </div>
+              <div className="rounded-xl border border-amber-300 bg-amber-50 px-3 py-2">
+                <p className="text-[10px] font-semibold uppercase tracking-wide text-amber-800">Still negotiating</p>
+                <p className="mt-0.5 text-[15px] font-bold tabular-nums text-amber-900">{rm(expectedMaybe)}</p>
+              </div>
+            </div>
+          )}
+          {metric !== "expected" && stillOpen > 0 && (
+            <p className="mt-2 text-[11px] text-amber-800">
+              {stillOpen} campaign{stillOpen === 1 ? "" : "s"} still negotiating — counted under Expected later.
             </p>
           )}
         </>
@@ -293,7 +306,7 @@ export default function Home() {
       <Inbox signedIn={signedIn === true} />
 
       <div className="mt-5 flex items-center gap-2">
-        <h2 className="flex-grow text-[11px] font-bold uppercase tracking-wide text-neutral-500">
+        <h2 className="flex-grow text-[11px] font-bold uppercase tracking-wide text-neutral-700">
           Campaigns{cards.length > 0 ? ` · ${cards.length}` : ""}
         </h2>
         {signedIn === false ? (
@@ -357,7 +370,7 @@ export default function Home() {
                   {c.feeAgreed ? "Agreed" : "Open"}
                 </span>
               </div>
-              <div className="mt-1.5 flex items-center gap-1.5 text-[11px] text-neutral-500">
+              <div className="mt-1.5 flex items-center gap-1.5 text-[11px] text-neutral-700">
                 <span className="rounded bg-neutral-800 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wide text-white">
                   {c.app_source}
                 </span>
@@ -378,7 +391,7 @@ export default function Home() {
           </li>
         ))}
         {cards.length === 0 && !loadingCards && (
-          <li className="rounded-xl border border-dashed border-neutral-300 px-4 py-6 text-center text-[12px] leading-snug text-neutral-400">
+          <li className="rounded-xl border border-dashed border-neutral-300 px-4 py-6 text-center text-[12px] leading-snug text-neutral-600">
             No campaigns yet. Tap “+ Create campaign”, or say yes to a chat in your Inbox.
           </li>
         )}
@@ -401,7 +414,7 @@ export default function Home() {
             onClick={() => go(t.key)}
             aria-current={view === t.key ? "page" : undefined}
             className={`flex flex-1 flex-col items-center gap-0.5 py-2 text-[10px] font-semibold ${
-              view === t.key ? "text-neutral-900" : "text-neutral-400"
+              view === t.key ? "text-neutral-900" : "text-neutral-600"
             }`}
           >
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">

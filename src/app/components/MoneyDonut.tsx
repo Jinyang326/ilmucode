@@ -48,10 +48,10 @@ export default function MoneyDonut({
 
   return (
     <div className="rounded-xl border border-neutral-200 bg-white px-4 py-4">
-      <p className="text-[10px] font-semibold uppercase tracking-wide text-neutral-500">{title}</p>
+      <p className="text-[10px] font-semibold uppercase tracking-wide text-neutral-700">{title}</p>
 
       {total === 0 ? (
-        <p className="mt-3 rounded-lg border border-dashed border-neutral-300 px-3 py-6 text-center text-[11px] leading-snug text-neutral-400">
+        <p className="mt-3 rounded-lg border border-dashed border-neutral-300 px-3 py-6 text-center text-[11px] leading-snug text-neutral-600">
           {empty}
         </p>
       ) : (
@@ -83,14 +83,14 @@ export default function MoneyDonut({
               ))}
             </svg>
             <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center px-6 text-center">
-              <span className="max-w-full truncate text-[10px] font-semibold uppercase tracking-wide text-neutral-500">
+              <span className="max-w-full truncate text-[10px] font-semibold uppercase tracking-wide text-neutral-700">
                 {activeSlice ? activeSlice.label : "Total"}
               </span>
               <span className="mt-0.5 text-[18px] font-bold tabular-nums text-neutral-900">
                 {rm(activeSlice ? activeSlice.amount : total)}
               </span>
               {activeSlice && (
-                <span className="text-[10px] tabular-nums text-neutral-500">
+                <span className="text-[10px] tabular-nums text-neutral-700">
                   {Math.round((activeSlice.amount / total) * 100)}%
                 </span>
               )}
@@ -108,9 +108,9 @@ export default function MoneyDonut({
                 <span className="h-2.5 w-2.5 shrink-0 rounded-sm" style={{ background: s.colour }} aria-hidden="true" />
                 <span className="min-w-0 flex-grow">
                   <span className="block truncate font-medium text-neutral-800">{s.label}</span>
-                  {s.note && <span className="block text-[10px] text-neutral-400">{s.note}</span>}
+                  {s.note && <span className="block text-[10px] text-neutral-600">{s.note}</span>}
                 </span>
-                <span className="shrink-0 text-[11px] tabular-nums text-neutral-500">
+                <span className="shrink-0 text-[11px] tabular-nums text-neutral-700">
                   {Math.round((s.amount / total) * 100)}%
                 </span>
                 <span className="w-20 shrink-0 text-right font-semibold tabular-nums text-neutral-900">{rm(s.amount)}</span>

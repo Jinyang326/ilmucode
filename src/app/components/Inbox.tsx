@@ -24,6 +24,31 @@ type InboxData = {
   deals: { id: string; client_name: string }[];
 };
 
+const WHATSAPP_CONSENT_KEY = "briefcheck.whatsappConsent";
+
+const CONNECT_BUTTON =
+  "shrink-0 rounded-full bg-neutral-900 px-3.5 py-1.5 text-[12px] font-semibold text-white disabled:opacity-50";
+
+const APP_STYLE: Record<string, { short: string; bg: string; hint: string }> = {
+  instagram: {
+    short: "IG",
+    bg: "bg-gradient-to-br from-[#f58529] via-[#dd2a7b] to-[#8134af]",
+    hint: "DMs from your professional account",
+  },
+  whatsapp_business: { short: "WA", bg: "bg-[#1f8f4e]", hint: "Chats on your WhatsApp Business number" },
+  wechat: { short: "WeChat", bg: "bg-[#07a35a] text-[9px]", hint: "Notes you forward to your ClawBot" },
+};
+
+function syncedAgo(iso: string | null): string {
+  if (!iso) return "Not synced yet";
+  const min = Math.round((Date.now() - new Date(iso).getTime()) / 60_000);
+  if (min < 1) return "Synced just now";
+  if (min < 60) return `Synced ${min} min ago`;
+  const h = Math.round(min / 60);
+  if (h < 24) return `Synced ${h} h ago`;
+  return `Synced ${new Date(iso).toLocaleDateString(undefined, { day: "numeric", month: "short" })}`;
+}
+
 const PROVIDERS = [
   { key: "instagram", label: "Instagram", connect: "/api/connect/instagram/start" },
   { key: "whatsapp_business", label: "WhatsApp Business", connect: null },
@@ -35,6 +60,8 @@ export default function Inbox({ signedIn }: { signedIn: boolean }) {
   const [busy, setBusy] = useState(false);
   const [whatsappLink, setWhatsappLink] = useState<string | null>(null);
   const [connectedNote, setConnectedNote] = useState<string | null>(null);
+  // WhatsApp asks for her permission once; the answer is kept in this browser
+  const [askWhatsApp, setAskWhatsApp] = useState(false);
   const [wechatQr, setWechatQr] = useState<{ img: string; qrcode: string } | null>(null);
   const [wechatStatus, setWechatStatus] = useState<string | null>(null);
   const [wechatVerifyCode, setWechatVerifyCode] = useState<string | null>(null);
@@ -84,6 +111,28 @@ export default function Inbox({ signedIn }: { signedIn: boolean }) {
     } finally {
       setBusy(false);
     }
+  }
+
+  /** WhatsApp: ask once (kept in this browser), then go to the setup link. */
+  function startWhatsApp() {
+    let allowed = false;
+    try {
+      allowed = window.localStorage.getItem(WHATSAPP_CONSENT_KEY) === "yes";
+    } catch {
+      // storage unavailable: ask every time rather than assume consent
+    }
+    if (allowed) connectWhatsApp();
+    else setAskWhatsApp(true);
+  }
+
+  function allowWhatsApp() {
+    try {
+      window.localStorage.setItem(WHATSAPP_CONSENT_KEY, "yes");
+    } catch {
+      // the answer still holds for this connect
+    }
+    setAskWhatsApp(false);
+    connectWhatsApp();
   }
 
   async function connectWhatsApp() {
@@ -185,21 +234,34 @@ export default function Inbox({ signedIn }: { signedIn: boolean }) {
 
   if (!signedIn || data === null) return null;
 
-  const connected = new Set(data.connections.map((c) => c.provider));
   const needsReconnect = data.connections.find((c) => c.status === "error");
   const waiting = data.pending.length + data.items.length;
 
   return (
-    <section className="mt-8">
+    <section className="mt-5">
       <div className="flex items-center justify-between">
-        <h2 className="text-lg font-semibold">Your social media</h2>
-        <button
-          onClick={syncNow}
-          disabled={busy}
-          className="rounded-lg border px-3 py-1.5 text-sm disabled:text-neutral-400"
-        >
-          {busy ? "Syncing…" : "Sync now"}
-        </button>
+        <h2 className="text-[11px] font-bold uppercase tracking-wide text-neutral-700">Your social media</h2>
+        {data.connections.length > 0 && (
+          <button
+            onClick={syncNow}
+            disabled={busy}
+            className="flex items-center gap-1.5 rounded-full border border-neutral-300 bg-white px-3 py-1 text-[12px] font-semibold text-neutral-900 disabled:opacity-60"
+          >
+            <svg
+              width="13"
+              height="13"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2.2"
+              className={busy ? "animate-spin" : ""}
+              aria-hidden="true"
+            >
+              <path d="M21 12a9 9 0 1 1-2.64-6.36M21 4v5h-5" />
+            </svg>
+            {busy ? "Syncing…" : "Sync now"}
+          </button>
+        )}
       </div>
       {error && <p className="mt-2 text-sm text-red-600">{error}</p>}
       {connectError && <p className="mt-2 rounded-lg border border-amber-200 bg-amber-50 p-2 text-sm">{connectError}</p>}
@@ -245,46 +307,88 @@ export default function Inbox({ signedIn }: { signedIn: boolean }) {
       {wechatStatus && <p className="mt-2 text-sm text-neutral-600">{wechatStatus}</p>}
       {connectedNote && <p className="mt-2 text-sm text-green-700">{connectedNote}</p>}
 
-      <div className="mt-3 flex flex-wrap gap-2">
-        {PROVIDERS.filter((p) => !connected.has(p.key)).map((p) =>
-          p.key === "whatsapp_business" ? (
-            <button
-              key={p.key}
-              onClick={connectWhatsApp}
-              disabled={busy}
-              className="rounded-lg border px-3 py-1.5 text-sm disabled:opacity-50"
-            >
-              Connect {p.label}
-            </button>
-          ) : p.key === "wechat" ? (
-            <button
-              key={p.key}
-              onClick={connectWeChat}
-              disabled={busy}
-              className="rounded-lg border px-3 py-1.5 text-sm disabled:opacity-50"
-            >
-              Connect {p.label}
-            </button>
-          ) : p.connect ? (
-            <a
-              key={p.key}
-              href={p.connect}
-              className="rounded-lg border px-3 py-1.5 text-sm"
-            >
-              Connect {p.label}
-            </a>
-          ) : (
-            <span key={p.key} className="rounded-lg border border-dashed px-3 py-1.5 text-sm text-neutral-400">
-              Connect {p.label} (soon)
-            </span>
-          )
-        )}
-        {connected.size > 0 && (
-          <span className="rounded-lg bg-neutral-100 px-3 py-1.5 text-xs text-neutral-500">
-            {data.connections.map((c) => c.display_name ?? c.provider).join(", ")}
-          </span>
-        )}
-      </div>
+      <ul className="mt-2 divide-y divide-neutral-100 overflow-hidden rounded-xl border border-neutral-200 bg-white">
+        {PROVIDERS.map((p) => {
+          const conn = data.connections.find((c) => c.provider === p.key);
+          const style = APP_STYLE[p.key];
+          const broken = conn?.status === "error";
+          const connectButton = (label: string) =>
+            p.key === "instagram" ? (
+              <a href={p.connect ?? "#"} className={CONNECT_BUTTON}>
+                {label}
+              </a>
+            ) : (
+              <button
+                onClick={() => (p.key === "whatsapp_business" ? startWhatsApp() : connectWeChat())}
+                disabled={busy}
+                className={CONNECT_BUTTON}
+              >
+                {label}
+              </button>
+            );
+          return (
+            <li key={p.key} className="px-3 py-2.5">
+              <div className="flex items-center gap-2.5">
+                <span
+                  className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-[11px] font-bold text-white ${style.bg}`}
+                  aria-hidden="true"
+                >
+                  {style.short}
+                </span>
+                <span className="min-w-0 flex-grow">
+                  <span className="block text-[14px] font-semibold text-neutral-900">{p.label}</span>
+                  <span className={`block truncate text-[12px] ${broken ? "text-amber-800" : "text-neutral-700"}`}>
+                    {!conn
+                      ? style.hint
+                      : broken
+                        ? "Access expired — reconnect"
+                        : `${conn.display_name ? `${conn.display_name} · ` : ""}${syncedAgo(conn.last_synced_at)}`}
+                  </span>
+                </span>
+                {!conn ? (
+                  connectButton("Connect")
+                ) : broken ? (
+                  connectButton("Reconnect")
+                ) : (
+                  <span className="flex shrink-0 items-center gap-1 rounded-full bg-green-100 px-2.5 py-1 text-[12px] font-semibold text-green-800">
+                    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" aria-hidden="true">
+                      <path d="M5 12l5 5L20 7" />
+                    </svg>
+                    Connected
+                  </span>
+                )}
+              </div>
+
+              {p.key === "whatsapp_business" && askWhatsApp && (
+                <div className="mt-2.5 rounded-lg border border-neutral-300 bg-[#FBFAF8] px-3 py-2.5">
+                  <p className="text-[13px] font-semibold text-neutral-900">Allow BriefCheck to read your WhatsApp Business chats?</p>
+                  <ul className="mt-1.5 list-disc space-y-0.5 pl-4 text-[12px] leading-snug text-neutral-800">
+                    <li>New chats show up in your Inbox first. Nothing is read until you say yes to that chat.</li>
+                    <li>Names and phone numbers are masked before the AI reads anything.</li>
+                    <li>BriefCheck never sends a message for you.</li>
+                  </ul>
+                  <p className="mt-1.5 text-[11px] text-neutral-700">You only need to answer this once.</p>
+                  <div className="mt-2.5 flex gap-2">
+                    <button
+                      onClick={allowWhatsApp}
+                      disabled={busy}
+                      className="flex-grow rounded-lg bg-neutral-900 px-3 py-2 text-[13px] font-semibold text-white disabled:opacity-50"
+                    >
+                      Allow and continue
+                    </button>
+                    <button
+                      onClick={() => setAskWhatsApp(false)}
+                      className="rounded-lg border border-neutral-300 bg-white px-3 py-2 text-[13px] font-semibold text-neutral-800"
+                    >
+                      Not now
+                    </button>
+                  </div>
+                </div>
+              )}
+            </li>
+          );
+        })}
+      </ul>
 
       <Link
         href="/inbox"
@@ -296,7 +400,7 @@ export default function Inbox({ signedIn }: { signedIn: boolean }) {
         {waiting > 0 && (
           <span className="rounded-full bg-amber-700 px-2 py-0.5 text-[11px] font-bold text-white">{waiting}</span>
         )}
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#9A9A94" strokeWidth="2" aria-hidden="true">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#525252" strokeWidth="2" aria-hidden="true">
           <path d="M9 18l6-6-6-6" />
         </svg>
       </Link>

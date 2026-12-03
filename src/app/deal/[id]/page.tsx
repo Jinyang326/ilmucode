@@ -169,12 +169,12 @@ export default function DealPage() {
 
   if (loadError)
     return (
-      <main className="mx-auto max-w-md p-6 text-sm text-neutral-500">
-        <Link href="/" className="text-neutral-400">← All deals</Link>
+      <main className="mx-auto max-w-md p-6 text-sm text-neutral-700">
+        <Link href="/" className="text-neutral-600">← All deals</Link>
         <p className="mt-4">{loadError}</p>
       </main>
     );
-  if (!data) return <main className="mx-auto max-w-md p-6 text-neutral-400">Loading deal…</main>;
+  if (!data) return <main className="mx-auto max-w-md p-6 text-neutral-600">Loading deal…</main>;
 
   const rmProtected = data.outcomes
     .filter((o) => o.outcome !== "accepted")
@@ -196,7 +196,7 @@ export default function DealPage() {
         </Link>
         <span className="min-w-0 flex-grow">
           <span className="block truncate text-[15px] font-semibold leading-tight">{data.deal.client_name}</span>
-          <span className="block truncate text-[11px] text-neutral-500">{data.messages.length} messages</span>
+          <span className="block truncate text-[11px] text-neutral-700">{data.messages.length} messages</span>
         </span>
         <span className="shrink-0 rounded bg-neutral-800 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wide text-white">
           {data.deal.app_source}
@@ -252,9 +252,9 @@ export default function DealPage() {
       )}
 
       <div className="mt-3 rounded-xl border border-neutral-200 bg-white px-4 py-3">
-        <p className="text-[10px] font-semibold uppercase tracking-wide text-neutral-500">RM protected on this deal</p>
+        <p className="text-[10px] font-semibold uppercase tracking-wide text-neutral-700">RM protected on this deal</p>
         <p className="mt-1 text-[28px] font-bold leading-none tracking-tight">{rm(rmProtected)}</p>
-        <p className="mt-1.5 text-[11px] leading-snug text-neutral-500">
+        <p className="mt-1.5 text-[11px] leading-snug text-neutral-700">
           {rmProtected > 0
             ? `From ${data.outcomes.filter((o) => o.outcome !== "accepted").length} flag(s) you pushed back on or re-priced.`
             : "Counts up when you push back on or re-price a flagged ask."}
@@ -263,11 +263,11 @@ export default function DealPage() {
 
       {data.messages.length > 0 && (
         <div className="mt-2.5 rounded-xl border border-neutral-200 bg-white px-4 py-3">
-          <p className="text-[10px] font-semibold uppercase tracking-wide text-neutral-500">Deal summary</p>
+          <p className="text-[10px] font-semibold uppercase tracking-wide text-neutral-700">Deal summary</p>
           {summaryError ? (
             <p className="mt-1.5 text-[11px] leading-snug text-red-700">{summaryError}</p>
           ) : summary === null ? (
-            <p className="mt-1.5 text-[11px] text-neutral-400">Writing the summary…</p>
+            <p className="mt-1.5 text-[11px] text-neutral-600">Writing the summary…</p>
           ) : (
             <SummaryBox summary={summary.summary} mentions={summary.mentions ?? null} compact />
           )}
@@ -287,7 +287,7 @@ export default function DealPage() {
               <button
                 onClick={() => setPaid(false)}
                 disabled={savingPaid}
-                className="text-[11px] text-neutral-500 underline disabled:opacity-50"
+                className="text-[11px] text-neutral-700 underline disabled:opacity-50"
               >
                 Undo
               </button>
@@ -321,7 +321,7 @@ export default function DealPage() {
       )}
 
       <section className="mt-3 space-y-3">
-          <p className="text-[11px] text-neutral-400">Every term links to the message it came from.</p>
+          <p className="text-[11px] text-neutral-600">Every term links to the message it came from.</p>
           {(() => {
             const agreed = data.terms.filter((t) => t.status === "agreed");
             const pending = data.terms.filter((t) => t.status === "proposed" || t.status === "unclear");
@@ -342,9 +342,9 @@ export default function DealPage() {
               <>
                 <Group title="Agreed" items={agreed} tone="text-green-700" />
                 <Group title="Pending" items={pending} tone="text-amber-700" />
-                <Group title="Declined" items={rejected} tone="text-neutral-500" />
+                <Group title="Declined" items={rejected} tone="text-neutral-700" />
                 {data.terms.length === 0 && (
-                  <p className="rounded-xl border border-dashed p-6 text-center text-sm text-neutral-400">
+                  <p className="rounded-xl border border-dashed p-6 text-center text-sm text-neutral-600">
                     No terms extracted yet.
                   </p>
                 )}
@@ -412,7 +412,7 @@ function TermCard({
   return (
     <div className={`rounded-lg border border-l-[3px] bg-white px-3 py-2.5 ${STATUS_BAR[term.status]}`}>
       <div className="flex items-center gap-2">
-        <span className="text-[10px] font-semibold uppercase tracking-wide text-neutral-400">{term.kind.replace("_", " ")}</span>
+        <span className="text-[10px] font-semibold uppercase tracking-wide text-neutral-600">{term.kind.replace("_", " ")}</span>
         {term.status === "unclear" && (
           <span className={`rounded px-1.5 py-0.5 text-[10px] font-medium ${STATUS_STYLE[term.status]}`}>unclear</span>
         )}
@@ -421,7 +421,7 @@ function TermCard({
           <span className="text-sm font-bold tabular-nums">{rm(Number(term.amount))}</span>
         )}
         {!demo && !editing && (
-          <button onClick={() => setEditing(true)} className="text-[11px] font-medium text-neutral-500 underline">Edit</button>
+          <button onClick={() => setEditing(true)} className="text-[11px] font-medium text-neutral-700 underline">Edit</button>
         )}
       </div>
       {!editing ? (
@@ -429,10 +429,10 @@ function TermCard({
           <p className="mt-0.5 text-[13px] leading-snug">{term.description}</p>
           {history.length > 0 && (
             <details className="mt-1">
-              <summary className="cursor-pointer text-[11px] text-neutral-400">
+              <summary className="cursor-pointer text-[11px] text-neutral-600">
                 earlier: {history.map((h) => (h.amount != null ? rm(Number(h.amount)) : h.description)).join(" → ")}
               </summary>
-              <ol className="mt-1 space-y-0.5 pl-4 text-[11px] text-neutral-400">
+              <ol className="mt-1 space-y-0.5 pl-4 text-[11px] text-neutral-600">
                 {history.map((h) => (
                   <li key={h.id} className="list-decimal">{h.description}</li>
                 ))}
@@ -441,11 +441,11 @@ function TermCard({
           )}
           {term.messages && (
             <details className="mt-1.5">
-              <summary className="cursor-pointer text-[11px] text-neutral-500">Show source message</summary>
+              <summary className="cursor-pointer text-[11px] text-neutral-700">Show source message</summary>
               <blockquote className="mt-1.5 rounded bg-neutral-50 p-2 text-[11px] leading-snug text-neutral-600">
                 “{term.quote}”
                 <br />
-                <span className="text-neutral-400">
+                <span className="text-neutral-600">
                   {term.messages.sender} · {new Date(term.messages.sent_at).toLocaleString()}
                 </span>
               </blockquote>

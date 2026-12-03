@@ -155,7 +155,7 @@ export default function ImportPage() {
   return (
     <main className="mx-auto min-h-dvh max-w-md px-4 pb-16 pt-10">
       <h1 className="text-2xl font-bold">Import a chat</h1>
-      <p className="mt-1 text-sm text-neutral-500">
+      <p className="mt-1 text-sm text-neutral-700">
         WhatsApp export (.txt), pasted text, or Xiaohongshu screenshots. Phone numbers, emails,
         IC numbers and bank details are auto-masked before the AI sees anything.
       </p>
@@ -196,10 +196,10 @@ export default function ImportPage() {
               placeholder="tap a name below, or type it exactly as it appears"
             />
           </label>
-          {checkingNames && <p className="mt-1 text-xs text-neutral-400">Checking the chat…</p>}
+          {checkingNames && <p className="mt-1 text-xs text-neutral-600">Checking the chat…</p>}
           {preview && preview.senderNames.length > 0 && (
             <div className="mt-2">
-              <p className="text-xs text-neutral-500">Who is you? Tap your name:</p>
+              <p className="text-xs text-neutral-700">Who is you? Tap your name:</p>
               <div className="mt-1 flex flex-wrap gap-2">
                 {preview.senderNames.map((n) => (
                   <button
@@ -212,7 +212,7 @@ export default function ImportPage() {
                   </button>
                 ))}
               </div>
-              <p className="mt-1 text-xs text-neutral-400">
+              <p className="mt-1 text-xs text-neutral-600">
                 {preview.creatorCount} of {preview.messageCount} messages are yours.
               </p>
             </div>
@@ -234,7 +234,7 @@ export default function ImportPage() {
                 className="mt-1 w-full rounded-lg border border-dashed p-3 text-sm file:mr-3 file:rounded-md file:border-0 file:bg-neutral-900 file:px-3 file:py-1.5 file:text-white"
               />
               {shotFiles.length > 0 && (
-                <ol className="mt-1 list-decimal list-inside text-xs text-neutral-500">
+                <ol className="mt-1 list-decimal list-inside text-xs text-neutral-700">
                   {shotFiles.map((f) => (
                     <li key={f.name}>{f.name}</li>
                   ))}
@@ -270,7 +270,7 @@ export default function ImportPage() {
             onChange={(e) => { setChatText(e.target.value); setFileName(null); }}
             placeholder={'12/28/25, 9:14 PM - Brand Manager: can you also do a Douyin video?'}
           />
-          <span className="mt-1 block text-xs text-neutral-400">
+          <span className="mt-1 block text-xs text-neutral-600">
             {appSource === "xiaohongshu"
               ? "Check the text before importing: Me = you (right side), Client = the brand (left side)."
               : "WhatsApp: Settings → Chats → Chat history → Export chat → Without media. Plain text without date lines also works — each line becomes one message."}
