@@ -24,6 +24,9 @@ type DealPayload = {
   deal: { id: string; client_name: string; app_source: string; is_demo: boolean };
   messages: Message[];
   terms: Term[];
+  /** earlier rows of the same grouped kind, for the current row's history line */
+  termHistory: Record<string, { id: string; description: string; amount: number | null }[]>;
+  alerts: OpenAlert[];
   rateCard: { id: string; item: string; amount: number }[];
   outcomes: Outcome[];
   coverage: { app: string; dates: string[]; gaps: string[] };
@@ -39,6 +42,15 @@ type CheckResult = {
   changes: { description: string; matchedItem: string | null; amount: number }[];
   suggestedReply: string | null;
   droppedByQuoteCheck: number;
+};
+
+/** One open-ask alert from the brand, computed on read by the API. */
+type OpenAlert = {
+  termId: string;
+  flag: string;
+  description: string;
+  amount: number | null;
+  previous: { description: string; amount: number | null } | null;
 };
 
 /** left colour bar per status, so the group a term is in reads at a glance on a phone */
@@ -185,6 +197,35 @@ export default function DealPage() {
     await logOutcome("re_priced", n);
   }
 
+  /** Log the outcome of an open-ask alert from the banner (pushed back / re-priced / accepted). */
+  async function resolveAlert(
+    alert: OpenAlert,
+    outcome: "pushed_back" | "re_priced" | "accepted",
+    newPrice?: number
+  ) {
+    const res = await fetch("/api/outcome", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        dealId: id,
+        flagKind: alert.flag,
+        amountAtRisk: newPrice ?? alert.amount ?? 0,
+        outcome,
+        // exact ids: a description match could catch a similar-sounding ask
+        termIds: [alert.termId],
+        newPrice,
+      }),
+    });
+    if (await reportError(res)) return;
+    const d = await res.json().catch(() => ({}));
+    setOutcomeNote(
+      d.settled > 0
+        ? `Recorded — ${d.settled} term(s) in your ledger now show this decision.`
+        : "Recorded."
+    );
+    load();
+  }
+
   async function sendConfirmation() {
     if (!check?.suggestedReply) return;
     const recap = replyDraft || check.suggestedReply;
@@ -263,6 +304,40 @@ export default function DealPage() {
         </p>
       )}
 
+      {data.alerts?.length > 0 && (
+        <div className="mt-3 rounded-xl border-2 border-red-400 bg-red-50 px-3 py-2.5">
+          <p className="text-[13px] font-semibold text-red-800">New ask from the brand</p>
+          <ul className="mt-1.5 space-y-2">
+            {data.alerts.map((a) => (
+              <li key={a.termId} className="text-[11px] leading-snug text-red-900">
+                <span className="font-semibold">
+                  {a.description}
+                  {a.amount != null ? `, ${rm(a.amount)} unpaid` : ""}
+                </span>
+                {a.previous && (
+                  <span className="block text-red-700">
+                    (current: {a.previous.description}
+                    {a.previous.amount != null ? ` ${rm(a.previous.amount)}` : ""})
+                  </span>
+                )}
+                <div className="mt-1 flex flex-wrap gap-1.5">
+                  {(["pushed_back", "re_priced", "accepted"] as const).map((o) => (
+                    <button
+                      key={o}
+                      onClick={() => resolveAlert(a, o)}
+                      className="rounded-lg border border-red-300 bg-white px-2 py-1 text-[10px] font-medium text-red-800"
+                    >
+                      {o === "pushed_back" ? "Pushed back" : o === "re_priced" ? "Re-priced" : "Accepted"}
+                    </button>
+                  ))}
+                </div>
+              </li>
+            ))}
+          </ul>
+          <p className="mt-1.5 text-[10px] text-red-600">These asks are not agreed yet. Decide before you reply.</p>
+        </div>
+      )}
+
       <div className="mt-3 rounded-xl border border-neutral-200 bg-white px-4 py-3">
         <p className="text-[10px] font-semibold uppercase tracking-wide text-neutral-500">RM protected on this deal</p>
         <p className="mt-1 text-[28px] font-bold leading-none tracking-tight">{rm(rmProtected)}</p>
@@ -329,7 +404,7 @@ export default function DealPage() {
                     {title} · {items.length}
                   </h3>
                   <div className="mt-1.5 space-y-1.5">
-                    {items.map((t) => <TermCard key={t.id} term={t} dealId={id} onSaved={load} demo={data.deal.is_demo} />)}
+                    {items.map((t) => <TermCard key={t.id} term={t} dealId={id} onSaved={load} demo={data.deal.is_demo} history={data.termHistory?.[t.id] ?? []} />)}
                   </div>
                 </div>
               )
@@ -594,7 +669,19 @@ const KINDS = ["deliverable", "fee", "deadline", "revisions", "usage_rights", "p
 const STATUSES = ["proposed", "agreed", "rejected", "unclear"] as const;
 
 /** One ledger term with an edit form. Demo deals stay read-only. */
-function TermCard({ term, dealId, onSaved, demo }: { term: Term; dealId: string; onSaved: () => void; demo: boolean }) {
+function TermCard({
+  term,
+  dealId,
+  onSaved,
+  demo,
+  history,
+}: {
+  term: Term;
+  dealId: string;
+  onSaved: () => void;
+  demo: boolean;
+  history: { id: string; description: string; amount: number | null }[];
+}) {
   const [editing, setEditing] = useState(false);
   const [kind, setKind] = useState(term.kind);
   const [description, setDescription] = useState(term.description);
@@ -643,6 +730,18 @@ function TermCard({ term, dealId, onSaved, demo }: { term: Term; dealId: string;
       {!editing ? (
         <>
           <p className="mt-0.5 text-[13px] leading-snug">{term.description}</p>
+          {history.length > 0 && (
+            <details className="mt-1">
+              <summary className="cursor-pointer text-[11px] text-neutral-400">
+                earlier: {history.map((h) => (h.amount != null ? rm(Number(h.amount)) : h.description)).join(" → ")}
+              </summary>
+              <ol className="mt-1 space-y-0.5 pl-4 text-[11px] text-neutral-400">
+                {history.map((h) => (
+                  <li key={h.id} className="list-decimal">{h.description}</li>
+                ))}
+              </ol>
+            </details>
+          )}
           {term.messages && (
             <details className="mt-1.5">
               <summary className="cursor-pointer text-[11px] text-neutral-500">Show source message</summary>

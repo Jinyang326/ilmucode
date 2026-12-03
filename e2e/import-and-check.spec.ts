@@ -21,13 +21,13 @@ test("a. import a pasted chat and land on the deal ledger", async ({ page }) => 
   await page.goto("/import");
   await page.getByLabel("Client / brand name").fill("SampleBrand");
   await page.getByLabel("Where is this chat from?").selectOption("paste");
-  await page.getByLabel("Your WhatsApp / chat display name").fill("Me");
+  await page.getByLabel("Your name in this chat").fill("Me");
   await page.getByLabel("Or paste the chat text").fill(chatText);
   await page.getByRole("button", { name: "Build the deal ledger" }).click();
 
   await expect(page).toHaveURL(/\/deal\/.+/, { timeout: 30_000 });
   dealPath = new URL(page.url()).pathname;
-  await expect(page.getByRole("heading", { name: "SampleBrand" })).toBeVisible();
+  await expect(page.getByText("SampleBrand").first()).toBeVisible();
   // the ledger shows the RM500 fee term and the XHS video term (client and
   // creator both named the price, so the fee term appears twice)
   await expect(page.getByText("RM500 fee").first()).toBeVisible();
@@ -84,13 +84,13 @@ test("d. edit a term, reload, the change is still there", async ({ page }) => {
   // mark the fee agreed through the page's Edit control
   await page.getByRole("button", { name: "Ledger" }).click();
   await page
-    .locator("div.rounded-xl.border", { hasText: "RM500 fee" })
+    .locator("div.rounded-lg.border", { hasText: "RM500 fee" })
     .first()
     .getByRole("button", { name: "Edit" })
     .click();
   // in edit mode the description is an input value, not text, so find the
   // editing card by its Save button; its second select is the status
-  const editingCard = page.locator("div.rounded-xl.border").filter({
+  const editingCard = page.locator("div.rounded-lg.border").filter({
     has: page.getByRole("button", { name: "Save" }),
   });
   await editingCard.locator("select").nth(1).selectOption("agreed");
@@ -102,7 +102,7 @@ test("d. edit a term, reload, the change is still there", async ({ page }) => {
 
   await page.reload();
   await expect(
-    page.locator("div.rounded-xl.border", { hasText: "RM500 fee" }).filter({ hasText: "agreed" })
+    page.locator("div.rounded-lg.border.border-l-green-600", { hasText: "RM500 fee" })
   ).toBeVisible();
 });
 

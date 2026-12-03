@@ -49,6 +49,34 @@ describe("dedupeTerms", () => {
     expect(merged[0].decidedInMessageIndex).toBe(6);
   });
 
+  it("two fee rows with different non-null amounts are different offers: both stay, each with its own quote", () => {
+    // measured: the old merge kept the max amount with the other row's quote
+    const merged = dedupeTerms([
+      t({ kind: "fee", description: "Client counter-offer RM300", status: "proposed", amount: 300, quote: "counter 300" }),
+      t({ kind: "fee", description: "Client counter-offer RM380", status: "proposed", amount: 380, quote: "counter 380" }),
+    ]);
+    expect(merged).toHaveLength(2);
+    expect(merged[0].amount).toBe(300);
+    expect(merged[0].quote).toBe("counter 300");
+    expect(merged[1].amount).toBe(380);
+    expect(merged[1].quote).toBe("counter 380");
+  });
+
+  it("fee rows with the same amount or one without an amount still merge", () => {
+    const merged = dedupeTerms([
+      t({ kind: "fee", description: "Client counter-offer RM300", status: "proposed", amount: 300, quote: "counter 300" }),
+      t({ kind: "fee", description: "Client counter-offer is RM300", status: "agreed", amount: 300, quote: "agreed 300" }),
+    ]);
+    expect(merged).toHaveLength(1);
+    expect(merged[0].status).toBe("agreed");
+    const fill = dedupeTerms([
+      t({ kind: "fee", description: "Client counter-offer RM300", status: "proposed", amount: null, quote: "counter" }),
+      t({ kind: "fee", description: "Client counter-offer RM300 extra", status: "proposed", amount: 300, quote: "counter 300" }),
+    ]);
+    expect(fill).toHaveLength(1);
+    expect(fill[0].amount).toBe(300);
+  });
+
   it("keeps unrelated terms untouched and in order", () => {
     const merged = dedupeTerms([
       t({ description: "1 XHS video for skincare launch", status: "agreed" }),

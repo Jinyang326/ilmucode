@@ -12,7 +12,7 @@
 import { z } from "zod";
 import { checkQuote } from "./quoteCheck";
 import { dedupeTerms } from "./termDedupe";
-import { settleStatus, settleWithDictionary } from "./termStatus";
+import { settleStatus, settleWithDictionary, amountFromQuote } from "./termStatus";
 
 export const MODEL_PRIMARY = process.env.ILMU_MODEL_PRIMARY ?? "ilmu-glm-5.3-flash";
 export const MODEL_FALLBACK = process.env.ILMU_MODEL_FALLBACK ?? "ilmu-v3.1";
@@ -297,7 +297,11 @@ export async function extractTerms(
       kept.map((t) => settleStatus(t, windowMessages)),
       windowMessages
     );
-    return { kept: settled, dropped, model: r.model };
+    // a fee amount the quote does not name is corrected from the quote, or unset
+    const corrected = settled.map((t) =>
+      t.kind === "fee" ? { ...t, amount: amountFromQuote(t.amount, t.quote) } : t
+    );
+    return { kept: corrected, dropped, model: r.model };
   });
   // the model extracts one real thing as several rows ("Raw files" proposed,
   // "RM200 extra for raw files" agreed); measured on real chats this is the

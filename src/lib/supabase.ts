@@ -38,6 +38,22 @@ export async function currentUserId(): Promise<string | null> {
 }
 
 /**
+ * The signed-in user's verified claims (id and email), or null for a visitor
+ * who is not signed in. The email comes from the verified session token, so
+ * it can be trusted for TEAM_EMAILS checks.
+ */
+export async function currentUserClaims(): Promise<{ id: string; email: string | null } | null> {
+  try {
+    const supabase = await supabaseRouteClient();
+    const { data, error } = await supabase.auth.getClaims();
+    if (error || !data?.claims?.sub) return null;
+    return { id: data.claims.sub, email: (data.claims.email as string | undefined) ?? null };
+  } catch {
+    return null;
+  }
+}
+
+/**
  * Admin client (service role) for server-side reads and writes. It bypasses
  * row-level security, so every route must check access with lib/dealAccess first.
  */

@@ -60,6 +60,13 @@ const GRAPH = {
   },
 };
 
+// ---- fake Kapso WhatsApp history (the Yes decision loads it after consent) ----
+const KAPSO_CONV_ID = "kc-e2e-1";
+const KAPSO_HISTORY = [
+  { id: "wa-mid-1", timestamp: "1795574400", text: "Hi! Can you do 1 XHS video for RM500?" },
+  { id: "wa-mid-2", timestamp: "1795574460", text: "Ok can! Post by 5 Dec ya" },
+];
+
 /** Terms for one message, with quotes that are exact substrings of its body. */
 function termsForMessage(index, body) {
   const terms = [];
@@ -82,6 +89,19 @@ function termsForMessage(index, body) {
       kind: "deliverable",
       description: "1 Douyin video",
       quote: douyin[0],
+      status: "proposed",
+      amount: null,
+      sourceMessageIndex: index,
+      decidedInMessageIndex: null,
+      decisionQuote: null,
+    });
+  }
+  const tiktok = body.match(/TikTok/i);
+  if (tiktok) {
+    terms.push({
+      kind: "deliverable",
+      description: "1 TikTok video",
+      quote: "TikTok",
       status: "proposed",
       amount: null,
       sourceMessageIndex: index,
@@ -126,9 +146,31 @@ const server = http.createServer((req, res) => {
     return;
   }
 
-  // ---- fake Instagram Graph API ----
-  if (req.method === "GET" && req.url.startsWith("/v26.0/")) {
+  // ---- fake Kapso message history (fields=kapso(direction,content)) ----
+  if (req.method === "GET" && req.url.startsWith("/meta/whatsapp/")) {
     const url = new URL(req.url, "http://127.0.0.1");
+    const path = url.pathname;
+    if (path.endsWith(`/messages`) && url.searchParams.get("conversation_id") === KAPSO_CONV_ID) {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(
+        JSON.stringify({
+          data: KAPSO_HISTORY.map((m) => ({
+            id: m.id,
+            timestamp: m.timestamp,
+            text: { body: m.text },
+            kapso: { direction: m.id === "wa-mid-2" ? "outbound" : "inbound" },
+          })),
+        })
+      );
+      return;
+    }
+    res.writeHead(404, { "Content-Type": "application/json" });
+    res.end(JSON.stringify({ error: "not found" }));
+    return;
+  }
+
+  // ---- fake Instagram Graph API ----
+  if (req.method === "GET" && req.url.startsWith("/v26.0/")) {    const url = new URL(req.url, "http://127.0.0.1");
     const path = url.pathname.replace(/^\/v26\.0/, "");
     const fields = url.searchParams.get("fields") ?? "";
     // record what fields were asked, so the spec proves message was never

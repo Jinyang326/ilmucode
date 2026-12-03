@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { computeRmProtected } from "@/lib/money";
 import { loadDeal } from "@/lib/dealAccess";
 import { textMentionsTerm } from "@/lib/termDedupe";
+import { currentTerms } from "@/lib/currentTerms";
 
 type OutcomeBody = {
   dealId: string;
@@ -10,6 +11,8 @@ type OutcomeBody = {
   outcome: "pushed_back" | "re_priced" | "accepted";
   /** the negotiated price, for re_priced */
   newPrice?: number;
+  /** exact term ids to settle — the alert banner sends these, so a similar-sounding ask is never caught by mistake */
+  termIds?: string[];
   /** descriptions of the flagged terms, used to find which ledger rows this decision settles */
   termDescriptions?: string[];
 };
@@ -42,19 +45,35 @@ export async function POST(req: NextRequest) {
     });
     if (error) throw new Error(error.message);
 
-    // settle the flagged terms in the ledger
+    // settle the flagged terms in the ledger — the CURRENT rows only (for
+    // fee/deadline/payment_date the latest row of the kind is what is decided).
+    // termIds settle EXACTLY those rows (the alert banner); termDescriptions
+    // fall back to a description match (the before-you-reply flow), which can
+    // catch a similar-sounding ask — that is why the banner uses ids.
     let settled = 0;
+    const ids = (body.termIds ?? []).filter((tid) => typeof tid === "string" && tid.length > 0);
     const descriptions = body.termDescriptions ?? [];
-    if (descriptions.length > 0) {
-      const { data: openTerms } = await db
+    if (ids.length > 0 || descriptions.length > 0) {
+      const { data: allTerms } = await db
         .from("terms")
-        .select("id, description, status")
-        .eq("deal_id", body.dealId)
-        .in("status", ["proposed", "unclear"]);
+        .select("id, kind, description, status, created_at")
+        .eq("deal_id", body.dealId);
+      const grouped = currentTerms(
+        (allTerms ?? []).map((t) => ({ ...t, createdAt: Date.parse(t.created_at) })),
+        (t) => t.createdAt
+      );
+      const openTerms = grouped.current.filter((t) => t.status === "proposed" || t.status === "unclear");
       const wanted: string[] = [];
-      for (const t of openTerms ?? []) {
-        if (descriptions.some((d) => textMentionsTerm(d, t.description as string))) {
-          wanted.push(t.id as string);
+      if (ids.length > 0) {
+        const idSet = new Set(ids);
+        for (const t of openTerms) {
+          if (idSet.has(t.id as string)) wanted.push(t.id as string);
+        }
+      } else {
+        for (const t of openTerms) {
+          if (descriptions.some((d) => textMentionsTerm(d, t.description as string))) {
+            wanted.push(t.id as string);
+          }
         }
       }
       if (wanted.length > 0) {
