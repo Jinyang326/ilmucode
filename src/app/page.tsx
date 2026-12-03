@@ -5,7 +5,7 @@ import Link from "next/link";
 import { supabaseBrowser } from "@/lib/supabaseBrowser";
 import Inbox from "./components/Inbox";
 
-type Deal = { id: string; client_name: string; app_source: string; created_at: string; is_demo: boolean };
+type Deal = { id: string; client_name: string; app_source: string; created_at: string; is_demo: boolean; openAlerts?: number };
 
 /** A deal plus the few figures the card shows. */
 type Card = Deal & {
@@ -244,6 +244,11 @@ export default function Home() {
                   {c.messages} messages
                   {c.from && c.to ? ` · ${shortDate(c.from)} – ${shortDate(c.to)}` : ""}
                 </span>
+                {(c.openAlerts ?? 0) > 0 && (
+                  <span className="shrink-0 rounded bg-red-100 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wide text-red-700">
+                    {c.openAlerts} open ask{c.openAlerts === 1 ? "" : "s"}
+                  </span>
+                )}
                 {c.missing > 0 && (
                   <span className="shrink-0 font-semibold text-amber-700">{c.missing} gaps</span>
                 )}

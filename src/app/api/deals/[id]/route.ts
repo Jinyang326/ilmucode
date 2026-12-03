@@ -2,13 +2,15 @@ import { NextRequest, NextResponse } from "next/server";
 import { coverageGaps } from "@/lib/chatImport";
 import { loadDeal } from "@/lib/dealAccess";
 import { currentTerms } from "@/lib/currentTerms";
+import { alertsForRows } from "@/lib/alerts";
 
 /**
  * GET /api/deals/:id — full deal payload for the ledger screen:
- * deal, messages (timeline), terms (ledger), rate card, coverage check and
- * the RM protected total. Demo deals work without login. For fee, deadline
- * and payment_date the payload marks the current row of each kind and its
- * history, so the page shows one row per current value.
+ * deal, messages (timeline), terms (ledger), rate card, coverage check, the
+ * RM protected total, and the open-ask alerts computed on read (no new
+ * table). Demo deals work without login. For fee, deadline and payment_date
+ * the payload marks the current row of each kind and its history, so the
+ * page shows one row per current value.
  */
 export async function GET(
   _req: NextRequest,
@@ -41,6 +43,19 @@ export async function GET(
       if (history.length > 0) historyOf.set(t.id as string, history);
     }
 
+    // open-ask alerts: the client's still-open terms against the current
+    // agreed ledger, priced with the rate card; hidden once settled, edited,
+    // or an outcome was logged for the flag kind after the term was created.
+    // The same function powers the home page badge, so the two agree.
+    const alerts = alertsForRows(
+      rows,
+      (card.data ?? []).map((c) => ({ item: c.item as string, amount: Number(c.amount) })),
+      (outcomes.data ?? []).map((o) => ({
+        flag_kind: o.flag_kind as string,
+        created_at: o.created_at as string,
+      }))
+    );
+
     const dates = [
       ...new Set((messages.data ?? []).map((m) => m.sent_at.slice(0, 10))),
     ].sort();
@@ -50,6 +65,7 @@ export async function GET(
       messages: messages.data ?? [],
       terms: rows,
       termHistory: historyOf,
+      alerts,
       rateCard: card.data ?? [],
       outcomes: outcomes.data ?? [],
       coverage: {
