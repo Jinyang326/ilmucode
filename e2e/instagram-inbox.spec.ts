@@ -10,7 +10,7 @@ import { mockCalls, signIn } from "./helpers";
  * Teardown removes nothing extra — the user's rows go by cascade.
  */
 
-const CONNECTION_SECRET = "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHw=";
+const CONNECTION_SECRET = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=";
 const CONV_YES = "t-17900000000000001";
 const CONV_NO = "t-17900000000000002";
 
@@ -64,7 +64,7 @@ test("a. seeded connection syncs and the consent cards appear without message te
   // the home page syncs once on load; both cards appear
   await expect(page.getByText("Yes Brand messaged you.")).toBeVisible({ timeout: 30_000 });
   await expect(page.getByText("No Brand messaged you.")).toBeVisible();
-  await expect(page.getByText("You don't follow each other.")).toBeVisible();
+  await expect(page.getByText("You don't follow each other.")).toHaveCount(2);
   await expect(page.getByText("We haven't read this chat.")).toHaveCount(2);
 
   // no request asked for the text field itself ("message" as an exact field
@@ -83,7 +83,7 @@ test("b. Yes opens the deal with the mock's terms", async ({ page }) => {
 
   await page.getByRole("button", { name: "Yes, start recording" }).first().click();
   await expect(page).toHaveURL(/\/deal\/.+/, { timeout: 30_000 });
-  await expect(page.getByRole("heading", { name: "Yes Brand" })).toBeVisible();
+  await expect(page.getByText("Yes Brand").first()).toBeVisible();
 
   // the mock's messages carried a fee and a Douyin ask; the mock ILMU
   // extracted them (the same rules as the import journey)
@@ -103,7 +103,7 @@ test("c. No makes the second card disappear, its chat never read", async ({ page
   await page.goto("/");
 
   await expect(page.getByText("No Brand messaged you.")).toBeVisible();
-  await page.getByRole("button", { name: "No" }).click();
+  await page.getByRole("button", { name: "No", exact: true }).click();
   await expect(page.getByText("No Brand messaged you.")).toHaveCount(0, { timeout: 10_000 });
 
   // still no text field was requested for the No conversation

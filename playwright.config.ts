@@ -62,7 +62,7 @@ export default defineConfig({
         META_APP_ID: "e2e-app",
         META_APP_SECRET: "e2e-secret",
         INSTAGRAM_LOGIN_URL: "http://127.0.0.1:4010/insta-login",
-        CONNECTION_SECRET: "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHw=",
+        CONNECTION_SECRET: "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=",
         APP_BASE_URL: "http://127.0.0.1:3100",
       },
     },

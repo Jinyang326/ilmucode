@@ -10,14 +10,14 @@ test("demo deal: listed, readable signed out, and read-only through the API", as
 
   const demoLink = page.getByRole("link", { name: /Try the demo deal/ });
   await expect(demoLink).toBeVisible();
-  await expect(page.getByText("SAMPLE DATA")).toBeVisible();
+  await expect(demoLink.getByText("Sample", { exact: true })).toBeVisible();
 
   const href = await demoLink.getAttribute("href");
   expect(href).toMatch(/^\/deal\//);
   const demoId = (href as string).split("/").pop() as string;
 
   await demoLink.click();
-  await expect(page.getByRole("heading", { name: /SAMPLE/ })).toBeVisible();
+  await expect(page.getByText("GlowSkincare MY (SAMPLE)")).toBeVisible();
   await expect(page.getByText("Sample data — this demo deal is labelled as sample and needs no login.")).toBeVisible();
 
   // the ledger: at least one term, read from the API the page uses
