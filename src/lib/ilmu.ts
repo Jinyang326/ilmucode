@@ -216,20 +216,23 @@ function digitRuns(s: string): Set<string> {
 }
 
 /**
- * Does the quote name, as its own 2+ digit run, a number the description
- * names but the quote does not? Measured drift: a "Post by 12 Dec"
- * description for the quote "can push posting to 15 Dec instead?" — the 12
- * is the model's own, not the chat's, and the 15 contradicts it, so the
- * quote replaces the description. A quote with no such number never
- * contradicts the description (measured: "Creator asked whether RM350 covers
- * transport" for the quote "没有，这是overall payment" kept the description,
- * so the word "transport" survives). Only runs of 2+ digits count, so the RM
- * amount check and descriptions whose small numbers ("1 video") are all in
- * the quote stay untouched.
+ * A real number conflict between description and quote (measured drift: a
+ * "Post by 12 Dec" description for the quote "can push posting to 15 Dec
+ * instead?" — the 12 is the model's own, and the 15 contradicts it, so the
+ * quote replaces the description). Both sides must name a 2+ digit run the
+ * other does not: a quote whose numbers are all in the description ("ok 2
+ * videos") contradicts nothing, and a description whose numbers are all in
+ * the quote is at worst redundant — either way the description stays, so the
+ * word "transport" survives a "没有，这是overall payment" quote. Only runs of
+ * 2+ digits count, so descriptions whose small numbers ("1 video") are all
+ * in the quote stay untouched.
  */
 function descriptionNamesUnknownNumber(description: string, quote: string): boolean {
-  const quoteRuns = digitRuns(quote);
-  return [...digitRuns(description)].some((d) => d.length >= 2 && quoteRuns.size > 0 && !quoteRuns.has(d));
+  const descRuns = [...digitRuns(description)].filter((d) => d.length >= 2);
+  const quoteRuns = [...digitRuns(quote)].filter((d) => d.length >= 2);
+  return (
+    descRuns.some((d) => !quoteRuns.includes(d)) && quoteRuns.some((q) => !descRuns.includes(q))
+  );
 }
 
 /** Split a thread into windows of at most MAX_MESSAGES_PER_CALL messages. */

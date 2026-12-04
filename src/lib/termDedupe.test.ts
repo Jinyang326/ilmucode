@@ -125,6 +125,28 @@ describe("dedupeTerms", () => {
     expect(merged[1].decidedInMessageIndex).toBe(3);
   });
 
+  it("two onsite dates with the same time are different offers: 25 Nov 11am and 27 Nov 11am both stay", () => {
+    // sharing the hour must not let the days merge: each row names a day the
+    // other does not
+    const merged = dedupeTerms([
+      t({ kind: "deadline", description: "Onsite 25 Nov 11am", status: "proposed", quote: "onsite 25 Nov 11am (TBC)" }),
+      t({ kind: "deadline", description: "Onsite 27 Nov 11am", status: "agreed", quote: "onsite on 27 Nov 11am", decidedInMessageIndex: 3 }),
+    ]);
+    expect(merged).toHaveLength(2);
+    expect(merged[0].status).toBe("proposed");
+    expect(merged[1].status).toBe("agreed");
+  });
+
+  it("a date with an extra time on one side only still merges: 15 Dec with '15 Dec 3pm'", () => {
+    // only one side names an extra number (the 3), so there is no conflict
+    const merged = dedupeTerms([
+      t({ kind: "deadline", description: "Post by 15 Dec", status: "proposed", quote: "post by 15 Dec ya" }),
+      t({ kind: "deadline", description: "post on 15 Dec 3pm", status: "agreed", quote: "post on 15 Dec 3pm ok?", decidedInMessageIndex: 2 }),
+    ]);
+    expect(merged).toHaveLength(1);
+    expect(merged[0].status).toBe("agreed");
+  });
+
   it("dates that share their number still merge: 15 Dec with 'post on 15 Dec'", () => {
     const merged = dedupeTerms([
       t({ kind: "deadline", description: "Post by 15 Dec", status: "proposed", quote: "post by 15 Dec ya" }),

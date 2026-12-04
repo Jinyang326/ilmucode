@@ -515,6 +515,23 @@ describe("extractTerms", () => {
     expect(r.terms[0].description).toBe("Creator asked whether RM350 covers transport");
   });
 
+  it("a quote whose only number is small keeps the description ('RM350 covers transport' vs 'ok 2 videos')", async () => {
+    // the description's 350 is unconfirmed, but the quote's "2 videos" names
+    // no 2+ digit run, so there is no conflict to resolve — replacing would
+    // throw away the word "transport"
+    const msgs: LedgerMessage[] = [
+      { index: 0, sender: "creator", body: "ok 2 videos" },
+    ];
+    const reply = JSON.stringify({
+      terms: [
+        { kind: "other", description: "Creator asked whether RM350 covers transport", quote: "ok 2 videos", status: "proposed", amount: null, sourceMessageIndex: 0 },
+      ],
+    });
+    vi.stubGlobal("fetch", vi.fn(async () => ok(reply)));
+    const r = await extractTerms(cfg, msgs);
+    expect(r.terms[0].description).toBe("Creator asked whether RM350 covers transport");
+  });
+
   it("a k-form in the quote covers the description's plain number: 'rm1.2k' vs 'RM1,200' keeps the description", async () => {
     // measured: description "Client proposes RM1,200 budget" for the quote
     // "budget for the campaign rm1.2k, can?" was replaced by the raw quote
@@ -532,8 +549,9 @@ describe("extractTerms", () => {
   });
 
   it("a k followed by a letter is not a number: '2kg' adds no 2000", async () => {
-    // the description's 2000 is not covered by the quote's "2kg", so the
-    // drift check still replaces the description
+    // the description's 2000 is not covered by the quote's "2kg", but the
+    // quote names no 2+ digit run either: no real conflict, so the
+    // description stays
     const msgs: LedgerMessage[] = [
       { index: 0, sender: "client", body: "can include 2kg of props?" },
     ];
@@ -544,7 +562,7 @@ describe("extractTerms", () => {
     });
     vi.stubGlobal("fetch", vi.fn(async () => ok(reply)));
     const r = await extractTerms(cfg, msgs);
-    expect(r.terms[0].description).toBe("can include 2kg of props?");
+    expect(r.terms[0].description).toBe("2000 grams of props");
   });
 
   it("retries once when the reply has no fee but the window holds a price", async () => {

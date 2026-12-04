@@ -56,17 +56,19 @@ function smallNumbers(s: string): Set<string> {
 /**
  * A moved date is never a duplicate (measured: "post by 12 Dec" merged with
  * "can push posting to 15 Dec instead?" and the ledger showed 12 Dec as
- * agreed): two deadline or payment_date rows are different offers when each
- * names a 1-2 digit day or date number the other does not. "15 Dec" vs "post
- * on 15 Dec" share their number, so they stay mergeable; rows naming no
- * small number never conflict.
+ * agreed): two deadline or payment_date rows are different offers when EACH
+ * names a 1-2 digit day or date number the other does not — so "Onsite 25
+ * Nov 11am" and "Onsite 27 Nov 11am" conflict through the 25 and the 27 even
+ * though they share the 11. "15 Dec" vs "post on 15 Dec" share their number,
+ * and "15 Dec" vs "15 Dec 3pm" has an extra number on one side only, so
+ * neither conflicts. Rows naming no small number never conflict.
  */
 function datesConflict(a: MergeableTerm, b: MergeableTerm): boolean {
   if (a.kind !== "deadline" && a.kind !== "payment_date") return false;
   const na = smallNumbers(`${a.description} ${a.quote}`);
   const nb = smallNumbers(`${b.description} ${b.quote}`);
   if (na.size === 0 || nb.size === 0) return false;
-  return [...na].every((n) => !nb.has(n));
+  return [...na].some((n) => !nb.has(n)) && [...nb].some((n) => !na.has(n));
 }
 
 function contentWords(s: string): string[] {
@@ -98,6 +100,9 @@ export function sameThing(a: string, b: string): boolean {
 /** Merge duplicate extractions into one row per real thing. Order-preserving. */
 export function dedupeTerms<T extends MergeableTerm>(terms: T[]): T[] {
   const out: T[] = [];
+  // the absorbed descriptions of each merged row: a later row may match any
+  // of them — local, so nothing outlives this call
+  const outAliases = new Map<T, string[]>();
   for (const t of terms) {
     // two fee rows with different non-null amounts are different offers, never
     // duplicates (measured: the merge kept the max amount with the other row's
@@ -135,9 +140,6 @@ export function dedupeTerms<T extends MergeableTerm>(terms: T[]): T[] {
   }
   return out;
 }
-
-/** The absorbed descriptions of each merged row: a later row may match any of them. */
-const outAliases = new Map<MergeableTerm, string[]>();
 
 /**
  * Shared message-to-term matching (C-fix): confirm-lock, outcome taps and
