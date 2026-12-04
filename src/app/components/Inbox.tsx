@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
+import BrandLogo from "./BrandLogo";
 
 /**
  * The home page's social media block: connect buttons, the apps she synced,
@@ -29,14 +30,10 @@ const WHATSAPP_CONSENT_KEY = "briefcheck.whatsappConsent";
 const CONNECT_BUTTON =
   "shrink-0 rounded-full bg-neutral-900 px-3.5 py-1.5 text-[12px] font-semibold text-white disabled:opacity-50";
 
-const APP_STYLE: Record<string, { short: string; bg: string; hint: string }> = {
-  instagram: {
-    short: "IG",
-    bg: "bg-gradient-to-br from-[#f58529] via-[#dd2a7b] to-[#8134af]",
-    hint: "DMs from your professional account",
-  },
-  whatsapp_business: { short: "WA", bg: "bg-[#1f8f4e]", hint: "Chats on your WhatsApp Business number" },
-  wechat: { short: "WeChat", bg: "bg-[#07a35a] text-[9px]", hint: "Notes you forward to your ClawBot" },
+const APP_STYLE: Record<string, { hint: string }> = {
+  instagram: { hint: "DMs from your professional account" },
+  whatsapp_business: { hint: "Chats on your WhatsApp Business number" },
+  wechat: { hint: "Notes you forward to your ClawBot" },
 };
 
 function syncedAgo(iso: string | null): string {
@@ -329,12 +326,7 @@ export default function Inbox({ signedIn }: { signedIn: boolean }) {
           return (
             <li key={p.key} className="px-3 py-2.5">
               <div className="flex items-center gap-2.5">
-                <span
-                  className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-[11px] font-bold text-white ${style.bg}`}
-                  aria-hidden="true"
-                >
-                  {style.short}
-                </span>
+                <BrandLogo provider={p.key} />
                 <span className="min-w-0 flex-grow">
                   <span className="block text-[14px] font-semibold text-neutral-900">{p.label}</span>
                   <span className={`block truncate text-[12px] ${broken ? "text-amber-800" : "text-neutral-700"}`}>

@@ -355,7 +355,7 @@ const SummarySchema = z.object({
   }),
 });
 
-/** A short read of one deal, for the ledger under "RM protected". */
+/** A short read of one deal, for the ledger under "Latest price". */
 export type ConversationSummary = z.infer<typeof SummarySchema>;
 export type SummaryMention = keyof ConversationSummary["mentions"];
 

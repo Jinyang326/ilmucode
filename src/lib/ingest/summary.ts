@@ -1,5 +1,5 @@
 /**
- * The deal summary on the ledger (under "RM protected"): up to three
+ * The deal summary on the ledger (under "Latest price"): up to three
  * sentences on who the client is, what is agreed and what is still open,
  * plus which deal topics the chat covers — usage rights included — whether
  * those terms are agreed or only proposed. Written by ILMU from the deal's

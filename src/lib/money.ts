@@ -62,20 +62,6 @@ export function computeMoneyAtRisk(
   };
 }
 
-/**
- * RM protected: the sum of money-at-risk on flags the creator acted on
- * (pushed back or re-priced). Accepted flags do not count as protected —
- * she said yes to them. Re-priced flags count at the flag amount, since the
- * ask would have been unpaid work if unchallenged.
- */
-export function computeRmProtected(
-  outcomes: { amountAtRisk: number; outcome: "pushed_back" | "re_priced" | "accepted"; actedOn: boolean }[]
-): number {
-  return outcomes
-    .filter((o) => o.actedOn && o.outcome !== "accepted")
-    .reduce((sum, o) => sum + o.amountAtRisk, 0);
-}
-
 /** Format ringgit for the banner, e.g. RM650 or RM1,240.50 */
 export function formatRM(n: number): string {
   const fixed = Number.isInteger(n) ? n.toFixed(0) : n.toFixed(2);

@@ -1,5 +1,4 @@
 import { NextRequest, NextResponse } from "next/server";
-import { computeRmProtected } from "@/lib/money";
 import { loadDeal } from "@/lib/dealAccess";
 import { textMentionsTerm } from "@/lib/termDedupe";
 import { currentTerms } from "@/lib/currentTerms";
@@ -23,7 +22,7 @@ type OutcomeBody = {
  *  - pushed_back  -> those terms become Rejected (I said no)
  *  - accepted     -> those terms become Agreed   (I said yes)
  *  - re_priced    -> amount becomes the negotiated price, status Agreed
- * RM protected is computed over acted-on flags as before.
+ * Records the decision and settles the matching ledger terms.
  */
 export async function POST(req: NextRequest) {
   try {
@@ -92,18 +91,7 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    const { data: rows } = await db
-      .from("outcome_log")
-      .select("amount_at_risk, outcome, acted_on")
-      .eq("deal_id", body.dealId);
-    const rmProtected = computeRmProtected(
-      (rows ?? []).map((r) => ({
-        amountAtRisk: Number(r.amount_at_risk),
-        outcome: r.outcome as "pushed_back" | "re_priced" | "accepted",
-        actedOn: r.acted_on,
-      }))
-    );
-    return NextResponse.json({ ok: true, rmProtected, settled });
+    return NextResponse.json({ ok: true, settled });
   } catch (e) {
     return NextResponse.json({ error: (e as Error).message }, { status: 500 });
   }

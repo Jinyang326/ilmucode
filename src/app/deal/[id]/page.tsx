@@ -18,8 +18,6 @@ type Term = {
 
 type Message = { id: string; sender: string; sent_at: string; body: string };
 
-type Outcome = { id: string; flag_kind: string; amount_at_risk: number; outcome: string };
-
 type DealPayload = {
   deal: { id: string; client_name: string; app_source: string; is_demo: boolean; paid_at?: string | null };
   messages: Message[];
@@ -27,7 +25,15 @@ type DealPayload = {
   /** earlier rows of the same grouped kind, for the current row's history line */
   termHistory: Record<string, { id: string; description: string; amount: number | null }[]>;
   alerts: OpenAlert[];
-  outcomes: Outcome[];
+  latestPrice: {
+    termId: string;
+    amount: number | null;
+    description: string;
+    status: string;
+    quote: string;
+    sentAt: string;
+    earlier: { amount: number | null; description: string }[];
+  } | null;
   coverage: { app: string; dates: string[]; gaps: string[] };
 };
 
@@ -176,9 +182,13 @@ export default function DealPage() {
     );
   if (!data) return <main className="mx-auto max-w-md p-6 text-neutral-600">Loading deal…</main>;
 
-  const rmProtected = data.outcomes
-    .filter((o) => o.outcome !== "accepted")
-    .reduce((s, o) => s + Number(o.amount_at_risk), 0);
+  const price = data.latestPrice;
+  const priceStatus =
+    price?.status === "agreed"
+      ? { label: "Agreed", cls: "bg-green-100 text-green-800" }
+      : price?.status === "rejected"
+        ? { label: "Declined", cls: "bg-red-100 text-red-800" }
+        : { label: "Pending", cls: "bg-amber-100 text-amber-800" };
 
   // What the chat never covered. The gaps matter as much as what was agreed:
   // usage rights and payment date are the two that cost creators most often.
@@ -252,13 +262,35 @@ export default function DealPage() {
       )}
 
       <div className="mt-3 rounded-xl border border-neutral-200 bg-white px-4 py-3">
-        <p className="text-[10px] font-semibold uppercase tracking-wide text-neutral-700">RM protected on this deal</p>
-        <p className="mt-1 text-[28px] font-bold leading-none tracking-tight">{rm(rmProtected)}</p>
-        <p className="mt-1.5 text-[11px] leading-snug text-neutral-700">
-          {rmProtected > 0
-            ? `From ${data.outcomes.filter((o) => o.outcome !== "accepted").length} flag(s) you pushed back on or re-priced.`
-            : "Counts up when you push back on or re-price a flagged ask."}
-        </p>
+        <p className="text-[10px] font-semibold uppercase tracking-wide text-neutral-700">Latest price</p>
+        {price ? (
+          <>
+            <div className="mt-1 flex items-center gap-2">
+              <p className="text-[28px] font-bold leading-none tracking-tight">
+                {price.amount != null ? rm(price.amount) : "No amount"}
+              </p>
+              <span className={`rounded px-2 py-0.5 text-[11px] font-bold uppercase tracking-wide ${priceStatus.cls}`}>
+                {priceStatus.label}
+              </span>
+            </div>
+            <p className="mt-1.5 text-[12px] leading-snug text-neutral-800">{price.description}</p>
+            <p className="mt-1 text-[11px] leading-snug text-neutral-700">
+              &ldquo;{price.quote}&rdquo; ·{" "}
+              {new Date(price.sentAt).toLocaleDateString(undefined, { day: "numeric", month: "short" })}
+            </p>
+            {price.earlier.length > 0 && (
+              <p className="mt-1 text-[11px] text-neutral-700">
+                Earlier: {price.earlier.map((e) => (e.amount != null ? rm(e.amount) : e.description)).join(" → ")} →{" "}
+                <span className="font-semibold text-neutral-900">{price.amount != null ? rm(price.amount) : price.description}</span>
+              </p>
+            )}
+            {priceStatus.label === "Pending" && (
+              <p className="mt-1.5 text-[11px] text-amber-800">Not agreed yet — the other side hasn&apos;t said yes to this price.</p>
+            )}
+          </>
+        ) : (
+          <p className="mt-1 text-[12px] leading-snug text-neutral-700">No price in the chat yet.</p>
+        )}
       </div>
 
       {data.messages.length > 0 && (

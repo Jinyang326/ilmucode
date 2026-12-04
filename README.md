@@ -16,7 +16,7 @@ Status on 3 Dec: **Built** = in the code on `main`. **Tested live** = used on th
 6. **Confirmation message** — Built: one tap saves a recap as the written record; today the recap is the drafted reply. Planned: a recap built from the agreed terms.
 7. **Coverage check** — Built: gaps of more than 14 days between messages are flagged. A deal holds one app for now; cross-app coverage is planned.
 8. **Demo deal** — Built: labelled sample data, opens without login.
-9. **Outcome log** — Built: pushed back / re-priced / accepted; "RM protected" is counted from these taps.
+9. **Outcome log** — Built: pushed back / re-priced / accepted on a brand-ask alert settle that ledger term. The ledger shows the latest price and its status (pending/agreed) where "RM protected" used to be.
 
 ## Channels (main, 3 Dec)
 

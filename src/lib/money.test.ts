@@ -2,7 +2,6 @@ import { describe, it, expect } from "vitest";
 import {
   matchRateItem,
   computeMoneyAtRisk,
-  computeRmProtected,
   formatRM,
 } from "./money";
 
@@ -40,22 +39,6 @@ describe("computeMoneyAtRisk", () => {
     const r = computeMoneyAtRisk([{ description: "move deadline earlier" }], card);
     expect(r.total).toBe(0);
     expect(r.changes[0].matchedItem).toBeNull();
-  });
-});
-
-describe("computeRmProtected", () => {
-  it("sums flags the user acted on, excluding accepted ones", () => {
-    const r = computeRmProtected([
-      { amountAtRisk: 650, outcome: "pushed_back", actedOn: true },
-      { amountAtRisk: 500, outcome: "re_priced", actedOn: true },
-      { amountAtRisk: 650, outcome: "accepted", actedOn: true },
-      { amountAtRisk: 650, outcome: "pushed_back", actedOn: false },
-    ]);
-    expect(r).toBe(1150);
-  });
-
-  it("is zero when nothing was acted on", () => {
-    expect(computeRmProtected([{ amountAtRisk: 650, outcome: "pushed_back", actedOn: false }])).toBe(0);
   });
 });
 

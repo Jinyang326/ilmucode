@@ -81,13 +81,14 @@ export default function Home() {
               if (!res.ok) return blank;
               const j = await res.json();
               const terms: { kind: string; status: string; amount: number | null }[] = j.terms ?? [];
-              const agreedFee = terms.find((t) => t.kind === "fee" && t.status === "agreed");
-              const anyFee = agreedFee ?? terms.find((t) => t.kind === "fee");
+              // the same price the ledger shows as "Latest price": the fee in
+              // the latest message that names one, with its own status
+              const latest: { amount: number | null; status: string } | null = j.latestPrice ?? null;
               const dates: string[] = j.coverage?.dates ?? [];
               return {
                 ...deal,
-                fee: anyFee?.amount != null ? Number(anyFee.amount) : null,
-                feeAgreed: Boolean(agreedFee),
+                fee: latest?.amount != null ? Number(latest.amount) : null,
+                feeAgreed: latest?.status === "agreed",
                 messages: (j.messages ?? []).length,
                 from: dates[0] ?? null,
                 to: dates.length ? dates[dates.length - 1] : null,

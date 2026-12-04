@@ -7,7 +7,7 @@ import { alertsForRows } from "@/lib/alerts";
 /**
  * GET /api/deals/:id — full deal payload for the ledger screen:
  * deal, messages (timeline), terms (ledger), coverage check, the
- * RM protected total, and the open-ask alerts computed on read (no new
+ * latest price (current fee row + status + earlier amounts), and the open-ask alerts computed on read (no new
  * table). Demo deals work without login. For fee, deadline and payment_date
  * the payload marks the current row of each kind and its history, so the
  * page shows one row per current value.
@@ -23,12 +23,11 @@ export async function GET(
     if (!access.ok) return access.response;
     const { db, deal } = access;
 
-    const [messages, terms, card, outcomes] = await Promise.all([
+    const [messages, terms, card] = await Promise.all([
       db.from("messages").select().eq("deal_id", id).order("sent_at"),
       db.from("terms").select("*, messages(body, sent_at, sender)").eq("deal_id", id).order("created_at"),
       // the rate card UI is gone; rows saved before still price the alerts
       db.from("rate_cards").select().eq("deal_id", id).order("created_at"),
-      db.from("outcome_log").select().eq("deal_id", id).order("created_at"),
     ]);
 
     const rows = terms.data ?? [];
@@ -52,6 +51,24 @@ export async function GET(
       (card.data ?? []).map((c) => ({ item: c.item as string, amount: Number(c.amount) }))
     );
 
+    // the last price talked about: the current fee row (latest by the message
+    // it came from) with its status, and the earlier amounts on the same line
+    const feeRow = grouped.current.find((t) => t.kind === "fee");
+    const latestPrice = feeRow
+      ? {
+          termId: feeRow.id as string,
+          amount: feeRow.amount != null ? Number(feeRow.amount) : null,
+          description: feeRow.description as string,
+          status: feeRow.status as string,
+          quote: feeRow.quote as string,
+          sentAt: feeRow.messages ? (feeRow.messages.sent_at as string) : (feeRow.created_at as string),
+          earlier: grouped.historyOf(feeRow).map((h) => ({
+            amount: h.amount != null ? Number(h.amount) : null,
+            description: h.description as string,
+          })),
+        }
+      : null;
+
     const dates = [
       ...new Set((messages.data ?? []).map((m) => m.sent_at.slice(0, 10))),
     ].sort();
@@ -62,7 +79,7 @@ export async function GET(
       terms: rows,
       termHistory: Object.fromEntries(historyOf),
       alerts,
-      outcomes: outcomes.data ?? [],
+      latestPrice,
       coverage: {
         app: deal.app_source,
         dates,
