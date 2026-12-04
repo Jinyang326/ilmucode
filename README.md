@@ -2,65 +2,83 @@
 
 **No contract? Your chat IS the contract.**
 
-BriefCheck turns a messy client chat into a live record of what was actually agreed, and warns the creator in ringgit before they say yes to unpaid extra work. Built for Malaysian creators and freelancers who negotiate jobs in WhatsApp / Instagram / Xiaohongshu DMs in mixed English, Chinese and Malay — for the ILMUcode: Jom Bina hackathon (submission 8 Dec 2026, 12pm).
+BriefCheck turns a messy client chat into a live record of what was actually agreed, so a creator knows the latest price, what is settled and what is still open before she replies. Built for Malaysian creators and freelancers who negotiate jobs in WhatsApp / Instagram / Xiaohongshu / WeChat in mixed English, Chinese and Malay — for the ILMUcode: Jom Bina hackathon (submission 8 Dec 2026, 12pm).
 
-## Core features (target: all 9 by 7 Dec)
+## Features
 
-Status on 3 Dec: **Built** = in the code on `main`. **Tested live** = used on the live deploy.
+Status on 4 Dec: **Built** = in the code on `main`. **Tested live** = used on the live deploy.
 
-1. **Chat import** — Built: pasted text, .txt upload, and Xiaohongshu screenshot import. Routes, limits and owners: [docs/integrations.md](docs/integrations.md).
-2. **Deal ledger** — Built: every term tagged Proposed / Agreed / Rejected / Unclear, linked to its source message. A term whose quote is not found in its message is dropped (quote check). Terms can be edited by hand; fee and date rows show their earlier values as history.
-3. **Money at risk** — Built: rate card (one per deal for now; one per creator is planned); "Saying yes = RM650 of unpaid work".
-4. **Before-you-reply check** — Built: paste the client's newest message for an instant verdict.
-5. **Smart reply** — Built: one-tap draft in the client's language mix.
-6. **Confirmation message** — Built: one tap saves a recap as the written record; today the recap is the drafted reply. Planned: a recap built from the agreed terms.
-7. **Coverage check** — Built: gaps of more than 14 days between messages are flagged. A deal holds one app for now; cross-app coverage is planned.
-8. **Demo deal** — Built: labelled sample data, opens without login.
-9. **Outcome log** — Built: pushed back / re-priced / accepted on a brand-ask alert settle that ledger term. The ledger shows the latest price and its status (pending/agreed) where "RM protected" used to be.
+1. **Getting chats in** — Built:
+   - Synced chats from the Inbox (Instagram, WhatsApp Business, WeChat ClawBot), see [Channels](#channels).
+   - **Chat screenshots on a campaign** (Xiaohongshu or any app): up to 8 at a time, read by ILMU; only the messages not already saved in that campaign are added.
+   - Pasted text or a WhatsApp .txt export (`/import`, no longer linked from the home page).
+2. **Deal ledger** — Built: every term tagged Proposed / Agreed / Rejected / Unclear, linked to its source message. A term whose quote is not found in its message is dropped (quote check). Terms can be edited by hand; fee and date rows show their earlier values as history. Tap or hover a term name (Fee, Usage rights, Payment terms…) to see what it means.
+3. **Latest price** — Built: the top of the ledger shows the last price talked about in the chat, its status (Agreed / Pending / Declined), its quote and the earlier amounts (RM500 → RM650 → RM800). Campaign cards on the home page use the same price.
+4. **Deal summary** — Built: one sentence on who the client is and what they want, then **Agreed** and **Still open** lists, then a chip per topic (fee, deliverables, deadline, usage rights, payment terms, revisions) showing whether the chat covers it. Fee counts only when an amount or rate is named; usage rights not mentioned is highlighted. Cached per deal and rewritten when its messages change.
+5. **Inbox** — Built: a new person on a synced app shows up as a card; she answers once (yes / no) and the card never comes back. Yes asks which campaign first: a new one she names, or one she already has (a campaign sharing a word with the person's name is preselected).
+   - **Likely brand** sorting with reasons she can read: Instagram verified, follower count, business/creator account (business discovery), brand or agency words in the name, username or bio (agencies, PR, talent managers and headhunters count as brand). The rest sit in **Other chats** — never called "personal" — with a one-tap **No to all**.
+   - **Check first messages** (off by default, her choice): reads only the other person's first message, masked, and keeps a yes/no and a few words, never the message.
+6. **Open-ask alerts and outcome log** — Built: a new brand ask in a synced chat is flagged on the deal and on the home page card; Pushed back / Re-priced / Accepted settle that ledger term.
+7. **Money tab** — Built: Received last month, Agreed this month and Expected later (agreed but unpaid, plus fees still being negotiated); tap a box to see it as a donut by campaign. **Mark as paid** on the ledger feeds Received last month.
+8. **Campaigns** — Built: create one with just a name, rename it, and see **In this campaign**: each synced chat, screenshot upload, WeChat note or import as an item, deleted whole or message by message (the terms taken from those messages go with them).
+9. **Coverage check** — Built: gaps of more than 14 days between messages are flagged.
+10. **Demo deal** — Built: labelled sample data, opens without login.
+11. **English / 中文** — Built: a switch on every page; the whole interface in Chinese (campaign and deal are 合作). AI-written text (summary, term descriptions) stays in English for now.
 
-## Channels (main, 3 Dec)
+Removed on 3–4 Dec: the rate card editor, the before-you-reply check, the smart reply draft, the confirmation message and the "RM protected" total. Rate card rows saved before still price the open-ask alerts.
+
+## Channels
 
 | App | How chats get in | Status |
 |---|---|---|
-| WhatsApp (paste / export) | Export chat, then paste the text or upload the .txt | Built |
-| WhatsApp Business | Kapso Coexistence: per-number webhook files new messages into the deal; the history loads after she says Yes on the consent card; 14-day keep-alive; no groups | Built; tested live on 2 Dec (a team number: 2 chats, 2 deals) |
-| Instagram DMs | Official Instagram API: consent card first, and the 20 newest messages of a chat are read only after Yes | Built; not yet connected live (testers only until App Review) |
-| Xiaohongshu | Screenshots, read by ILMU | Built |
-| WeChat | ClawBot: what she sends to her own bot, text and screenshot OCR | Built; not yet connected live |
-| Any other app | Paste plain text | Built |
+| WhatsApp Business | Kapso Coexistence: a one-time permission card, then per-number webhooks; a new chat waits in the Inbox, its history loads after Yes; 14-day keep-alive; no groups | Built; tested live on 2 Dec (a team number: 2 chats, 2 deals) |
+| Instagram DMs | Official Instagram API: Inbox card first; the 20 newest messages of a chat are read only after Yes | Built; testers only until App Review (Meta reads only chats with people who have a role on the app) |
+| WeChat | ClawBot: what she sends to her own bot, text and screenshot OCR, filed into a campaign from the Inbox | Built; not yet connected live |
+| Xiaohongshu | Screenshots on a campaign, read by ILMU | Built |
+| WhatsApp (personal) / any other app | Export or paste the text (`/import`), or screenshots | Built |
 
-Consent cards: a new conversation shows up as who/when only; its text is read only after she says Yes. Open-ask alerts: a new brand ask in a synced chat is flagged on the deal (banner with pushed-back / re-priced / accepted buttons) and on the home page card.
-
-BriefCheck only reads chats the creator gives it and only drafts replies; she always sends. Routes, limits and sources: [docs/integrations.md](docs/integrations.md).
+BriefCheck only reads chats the creator gives it and never sends anything; she always replies herself. Routes, limits and sources: [docs/integrations.md](docs/integrations.md).
 
 ## Design guarantees
 
-- **Masking before AI**: every chat, pasted, exported or synced (Kapso and Instagram through `appendToDeal`, WeChat notes through `redact`), is masked in code before any model call: phone numbers, emails, IC numbers, bank account numbers (also with spaces or dashes), WhatsApp group links, sender names and the values of name/address/bank/IC/contact form fields; prices and dates are kept. Screenshots are read by ILMU's vision model (sent with X-ILMU-No-Capture) and only the resulting text is masked.
+- **Nothing read before Yes**: a new chat is known by who/when and public profile signals only. The one exception is the first-message check, which she turns on herself; it keeps only a yes/no and a short reason.
+- **Masking before AI**: every chat, pasted, exported, screenshotted or synced (Kapso and Instagram through `appendToDeal`, WeChat notes through `redact`), is masked in code before any model call: phone numbers, emails, IC numbers, bank account numbers (also with spaces or dashes), WhatsApp group links, sender names and the values of name/address/bank/IC/contact form fields; prices and dates are kept. Screenshots are read by ILMU's vision model (sent with X-ILMU-No-Capture) and only the resulting text is masked.
 - **Quote check in code**: an extracted term whose quoted words do not appear in its cited message is dropped.
-- **Code settles, after the model**: each term's status comes from the other side's direct reply (`settleStatus`, `settleWithDictionary`); a fee amount is checked against its quote (`amountFromQuote`); duplicate extractions are merged except fee offers with different amounts (`dedupeTerms`); the deal page shows the current fee, deadline and payment date with history (`currentTerms`).
-- **RM figures computed in code, unit-tested** — never by the LLM. Run `npm test`.
-- **One model call** extracts terms + intent together. Primary `ilmu-glm-5.3-flash`, picked from the real-chat test; fallback `ilmu-v3.1`; prompts frozen on 2 Dec (docs/prompts.md). JSON validated with Zod.
-- **No capture**: every ILMU call sends `X-ILMU-No-Capture: true`. Screenshots are not stored. BriefCheck drafts; the creator always sends.
-- **Not legal advice**: the ledger shows what the chat suggests was agreed, not what is enforceable. Delete-anytime button on every deal.
+- **Code settles, after the model**: each term's status comes from the other side's direct reply (`settleStatus`, `settleWithDictionary`); a fee amount is checked against its quote (`amountFromQuote`); duplicate extractions are merged except fee offers with different amounts (`dedupeTerms`); the current fee, deadline and payment date come with their history (`currentTerms`), and the latest price is the current fee row.
+- **Money totals computed in code, unit-tested** — never by the LLM. Run `npm test`.
+- **Models**: one call extracts terms + status together; a separate short call writes the deal summary, and (only when she turned it on) one checks a first message. Primary `ilmu-glm-5.3-flash`, fallback `ilmu-v3.1`; JSON validated with Zod.
+- **No capture**: every ILMU call sends `X-ILMU-No-Capture: true`. Screenshots are not stored.
+- **Not legal advice**: the ledger shows what the chat suggests was agreed, not what is enforceable. Delete-anytime on every deal, every item added to it and every message.
 
 ## Stack
 
-Next.js (App Router) on Vercel (region Singapore) · Supabase auth and Postgres · ILMU API · Vitest.
+Next.js (App Router) on Vercel (region Singapore) · Supabase auth and Postgres · ILMU API · Simple Icons (app logos) · Vitest · Playwright.
 
 ## Develop
 
-1. `cp .env.local.example .env.local` and fill in the Supabase and ILMU keys.
+1. `cp .env.local.example .env.local` and fill in the Supabase and ILMU keys. Add `CONNECTION_SECRET` (the same value as on Vercel) to sync a real Instagram connection locally.
 2. `npm install`
-3. In the Supabase SQL editor, run `supabase/schema.sql`, then `supabase/migrations/0002_owner_only_writes.sql`, `supabase/migrations/0003_channels.sql` and `supabase/migrations/0004_kapso.sql` once each, in that order.
+3. In the Supabase SQL editor, run `supabase/schema.sql`, then each migration once, in order:
+   - `0002_owner_only_writes.sql`
+   - `0003_channels.sql` (connections, conversations, inbox items)
+   - `0004_kapso.sql` (WhatsApp Business)
+   - `0005_deal_summary.sql` (deal summary cache)
+   - `0006_deal_paid_at.sql` (Mark as paid)
+   - `0007_brand_signals.sql` (Likely brand signals, first-message check, `user_settings`)
+   - `0008_message_source.sql` (where each message came from, for deleting an item)
 4. `node scripts/seed-demo.mjs` to add the labelled demo deal.
-5. `npm test` for the unit tests (redaction, quote check, RM maths, parsers). `npm run typecheck` and `npm run lint` before every commit. `npm run e2e` (Playwright; ILMU and Kapso mocked; uses the Supabase keys in `.env.local` and a throwaway `@briefcheck.test` user that it deletes afterwards). `npm run model-test` (real chats in `.realchats/`, never committed; scored against `.realchats/expected.json`).
+5. `npm test` for the unit tests (redaction, quote check, money maths, parsers, brand signals, campaign matching, summaries). `npm run typecheck` and `npm run lint` before every commit. `npm run e2e` (Playwright; ILMU and Kapso mocked; uses the Supabase keys in `.env.local` and a throwaway `@briefcheck.test` user that it deletes afterwards). `npm run model-test` (real chats in `.realchats/`, never committed; scored against `.realchats/expected.json`).
 6. `npm run dev`
 
-Login: email and password through Supabase Auth. Supabase's built-in email reaches project team members only, so turn off email confirmation in Supabase Auth before pilot users sign up. Forgot password: there is no self-serve reset email (Supabase's built-in email reaches team members only); the login page tells her to email the team, and a team member runs `node scripts/reset-password.mjs <email> <newPassword>` locally with the service role key. There is no change-password page yet. Each creator sees only their own deals; the demo deal is read-only and opens without login.
+Wording: every interface line is English in the code and looked up in `src/lib/i18n-zh.ts` for 中文 (a missing line shows in English). Wrap new text in `t("…")` from `useLang()` and add its Chinese there.
+
+Login: email and password through Supabase Auth. Supabase's built-in email reaches project team members only, so turn off email confirmation in Supabase Auth before pilot users sign up. Forgot password: there is no self-serve reset email; the login page tells her to email the team, and a team member runs `node scripts/reset-password.mjs <email> <newPassword>` locally with the service role key. There is no change-password page yet. Each creator sees only their own deals; the demo deal is read-only and opens without login.
 
 ## Deploy
 
-Push to GitHub → import in Vercel → set the env vars from `.env.local.example` → region Singapore. A daily Vercel cron (vercel.json: `/api/cron/sync`, 03:00 UTC = 11:00 MYT, needs `CRON_SECRET`) syncs every active connection. The demo deal works logged-out in a private window.
+Push to GitHub → import in Vercel → set the env vars from `.env.local.example` → region Singapore. A daily Vercel cron (vercel.json: `/api/cron/sync`, 03:00 UTC = 11:00 MYT, needs `CRON_SECRET`) syncs every active connection; the Inbox also syncs when it opens. The demo deal works logged-out in a private window.
+
+Vercel deploys only commits whose author is a member of the Vercel team. Before committing on a shared machine, set this repo's git author to your own team account (`git config user.name` / `git config user.email`), or the push lands on GitHub but never deploys.
 
 ## Team
 
