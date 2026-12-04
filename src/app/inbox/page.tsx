@@ -360,6 +360,29 @@ function InboxBody() {
     }
   }
 
+
+/** Render consent cards grouped by channel: a coloured chip per group, so
+ *  Instagram and WhatsApp cards each sit under their own label. */
+  const renderGrouped = (list: ConsentItem[]) => {
+    const groups: { app: string; cards: ConsentItem[] }[] = [];
+    for (const item of list) {
+      const g = groups.find((x) => x.app === item.app);
+      if (g) g.cards.push(item);
+      else groups.push({ app: item.app, cards: [item] });
+    }
+    return groups.map((g) => (
+      <div key={g.app} className="space-y-2">
+        <p className="pt-1 text-[11px] font-bold uppercase tracking-wide text-neutral-500">
+          <span className={`mr-1.5 rounded px-1.5 py-0.5 text-[9px] font-bold uppercase text-white ${APP_COLOUR[g.app] ?? "bg-neutral-700"}`}>
+            {g.app}
+          </span>
+          {g.cards.length}
+        </p>
+        {g.cards.map(renderItem)}
+      </div>
+    ));
+  };
+
   const renderItem = (item: Item) =>
           item.kind === "consent" ? (
             <div key={item.id} className="rounded-xl border border-dashed border-neutral-400 bg-white px-3 py-3">
@@ -697,7 +720,7 @@ function InboxBody() {
             {t("Likely brand")} · {likelyItems.length}
           </p>
         )}
-        {likelyItems.map(renderItem)}
+        {renderGrouped(likelyItems)}
 
         {noteItems.map(renderItem)}
 
@@ -709,6 +732,7 @@ function InboxBody() {
             <p className="mt-1.5 text-[11px] leading-snug text-neutral-700">
               {t("No brand signs on these. Brands sometimes write from a personal account or through an agent, so check before you say no.")}
             </p>
+            <div className="space-y-1.5">{renderGrouped(otherItems)}</div>
             {!sample && (
               <button
                 onClick={noToAll}
@@ -718,7 +742,6 @@ function InboxBody() {
                 {t("No to all {n}", { n: otherItems.length })}
               </button>
             )}
-            <div className="mt-2 space-y-2">{otherItems.map(renderItem)}</div>
           </details>
         )}
 

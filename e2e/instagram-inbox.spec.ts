@@ -84,7 +84,7 @@ test("b. Yes asks for the campaign, then records it with the mock's terms", asyn
   // yes asks which campaign first; a new one named after the person is preselected
   await page.getByRole("button", { name: "Yes, start recording" }).first().click();
   await expect(page.getByLabel("New campaign name")).toHaveValue("Yes Brand");
-  await page.getByRole("button", { name: "Start recording" }).click();
+  await page.getByRole("button", { name: "Start recording", exact: true }).click();
   // the inbox stays open and offers the campaign instead of jumping to it
   await expect(page.getByText("Recording into Yes Brand.")).toBeVisible({ timeout: 30_000 });
   await expect(page).toHaveURL(/\/inbox/);

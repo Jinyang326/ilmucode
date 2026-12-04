@@ -97,18 +97,24 @@ test("a. signed event creates the consent card; a wrong signature gets 403 and c
   expect(goodRes.ok()).toBeTruthy();
 
   await signIn(page);
-  await page.goto("/");
-  await expect(page.getByText("Alert Brand messaged you.")).toBeVisible({ timeout: 30_000 });
-  await expect(page.getByText("We haven't read this chat.")).toBeVisible();
+  await page.goto("/inbox");
+  await expect(page.getByText("Alert Brand messaged you")).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByText(/not read this conversation/)).toBeVisible();
 });
 
-test("b. Yes opens the deal built from the mock's history", async ({ page }) => {
+test("b. Yes records the deal built from the mock's history", async ({ page }) => {
   await signIn(page);
-  await page.goto("/");
+  await page.goto("/inbox");
   await page.getByRole("button", { name: "Yes, start recording" }).click();
+  // the flow now asks which campaign first; create one for this chat
+  await page.getByLabel("New campaign name").fill("Kapso Test Brand");
+  await page.getByRole("button", { name: "Start recording" }).click();
+  // the card confirms where it went, with the link to open it
+  await expect(page.getByText(/Recording into/)).toBeVisible({ timeout: 30_000 });
+  await page.getByRole("link", { name: /Open campaign/ }).click();
   await expect(page).toHaveURL(/\/deal\/.+/, { timeout: 30_000 });
-  await expect(page.getByText("RM500 fee").first()).toBeVisible();
-  await expect(page.getByText("1 XHS video").first()).toBeVisible();
+  await expect(page.getByText("RM500 fee").first()).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByText(/1 XHS video/).first()).toBeVisible();
 });
 
 test("c. a second signed event with a new ask shows the alert banner and the home badge", async ({ page, request }) => {
@@ -117,8 +123,8 @@ test("c. a second signed event with a new ask shows the alert banner and the hom
   expect(res.ok()).toBeTruthy();
 
   await signIn(page);
-  // go to the deal from the home card (its URL is unknown after the Yes)
-  await page.getByRole("link", { name: /Alert Brand/ }).click();
+  // go to the deal from the home card (b named it "Kapso Test Brand")
+  await page.getByRole("link", { name: /Kapso Test Brand/ }).click();
   await expect(page).toHaveURL(/\/deal\/.+/, { timeout: 30_000 });
   await expect(page.getByText("New ask from the brand")).toBeVisible({ timeout: 30_000 });
   await expect(page.getByText(/1 TikTok video/).first()).toBeVisible();
