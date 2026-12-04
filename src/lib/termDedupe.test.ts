@@ -77,6 +77,26 @@ describe("dedupeTerms", () => {
     expect(fill[0].amount).toBe(300);
   });
 
+  it("an add-on RM150 and a base RM150 do not merge", () => {
+    // the add-on is priced on top of the main fee, not a copy of it
+    const merged = dedupeTerms([
+      t({ kind: "fee", description: "extra story", status: "agreed", amount: 150, addon: true }),
+      t({ kind: "fee", description: "extra story", status: "proposed", amount: 150 }),
+    ]);
+    expect(merged).toHaveLength(2);
+    expect(merged[0].addon).toBe(true);
+    expect(merged[1].addon).toBeUndefined();
+  });
+
+  it("two rows of the SAME add-on thing merge into one", () => {
+    const merged = dedupeTerms([
+      t({ kind: "fee", description: "extra story", status: "proposed", amount: 150, addon: true }),
+      t({ kind: "fee", description: "extra story", status: "agreed", amount: 150, addon: true }),
+    ]);
+    expect(merged).toHaveLength(1);
+    expect(merged[0].status).toBe("agreed");
+  });
+
   it("keeps unrelated terms untouched and in order", () => {
     const merged = dedupeTerms([
       t({ description: "1 XHS video for skincare launch", status: "agreed" }),

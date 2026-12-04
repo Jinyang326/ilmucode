@@ -45,6 +45,10 @@ type DealPayload = {
     quote: string;
     sentAt: string;
     earlier: { amount: number | null; description: string }[];
+    /** the add-on fees on top of the main fee (migration 0009) */
+    addons?: { termId: string; amount: number | null; description: string; status: string }[];
+    /** main fee amount + agreed add-on amounts (null when nothing has an amount) */
+    total?: number | null;
   } | null;
   /** what was added to this campaign, as deletable items */
   sources?: { kind: string; ref: string | null; count: number; first: string; last: string; label: string }[];
@@ -301,6 +305,7 @@ export default function DealPage() {
   if (!data) return <main className="mx-auto max-w-md p-6 text-neutral-600">{t("Loading deal…")}</main>;
 
   const price = data.latestPrice;
+  const priceAddons = price?.addons ?? [];
   const priceStatus =
     price?.status === "agreed"
       ? { label: "Agreed", cls: "bg-green-100 text-green-800" }
@@ -423,18 +428,37 @@ export default function DealPage() {
         {price ? (
           <>
             <div className="mt-1 flex items-center gap-2">
+              {/* with add-ons the big number is the total (main fee + agreed add-ons) */}
               <p className="text-[28px] font-bold leading-none tracking-tight">
-                {price.amount != null ? rm(price.amount) : t("No amount")}
+                {price.total != null ? rm(price.total) : price.amount != null ? rm(price.amount) : t("No amount")}
               </p>
-              <span className={`rounded px-2 py-0.5 text-[11px] font-bold uppercase tracking-wide ${priceStatus.cls}`}>
-                {t(priceStatus.label)}
-              </span>
+              {priceStatus.label && (
+                <span className={`rounded px-2 py-0.5 text-[11px] font-bold uppercase tracking-wide ${priceStatus.cls}`}>
+                  {t(priceStatus.label)}
+                </span>
+              )}
             </div>
-            <p className="mt-1.5 text-[12px] leading-snug text-neutral-800">{price.description}</p>
-            <p className="mt-1 text-[11px] leading-snug text-neutral-700">
-              &ldquo;{price.quote}&rdquo; ·{" "}
-              {new Date(price.sentAt).toLocaleDateString(undefined, { day: "numeric", month: "short" })}
-            </p>
+            {priceAddons.length > 0 && (
+              <ul className="mt-1 space-y-0.5">
+                {priceAddons.map((a) => (
+                  <li key={a.termId} className="text-[12px] leading-snug text-neutral-700">
+                    + {a.amount != null ? rm(a.amount) : t("No amount")} {a.description} ·{" "}
+                    {t(a.status === "agreed" ? "Agreed" : "Pending")}
+                  </li>
+                ))}
+              </ul>
+            )}
+            {price.description ? (
+              <p className="mt-1.5 text-[12px] leading-snug text-neutral-800">{price.description}</p>
+            ) : (
+              <p className="mt-1.5 text-[12px] leading-snug text-neutral-700">{t("No main price yet")}</p>
+            )}
+            {price.quote && (
+              <p className="mt-1 text-[11px] leading-snug text-neutral-700">
+                &ldquo;{price.quote}&rdquo; ·{" "}
+                {new Date(price.sentAt).toLocaleDateString(undefined, { day: "numeric", month: "short" })}
+              </p>
+            )}
             {price.earlier.length > 0 && (
               <p className="mt-1 text-[11px] text-neutral-700">
                 {t("Earlier:")} {price.earlier.map((e) => (e.amount != null ? rm(e.amount) : e.description)).join(" → ")} →{" "}

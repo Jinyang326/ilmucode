@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { insertMessages } from "@/lib/ingest/appendToDeal";
+import { insertMessages, insertTerms } from "@/lib/ingest/appendToDeal";
 import { randomUUID } from "crypto";
 import { prepareChat } from "@/lib/importPrep";
 import { extractTerms, getIlmuConfig, IlmuError, type LedgerMessage } from "@/lib/ilmu";
@@ -78,9 +78,10 @@ export async function POST(req: NextRequest) {
     );
 
     if (result.terms.length > 0) {
-      const { error: termErr } = await db.from("terms").insert(
+      await insertTerms(
+        db,
         result.terms.map((t) => ({
-          deal_id: dealId,
+          deal_id: dealId as string,
           kind: t.kind,
           description: t.description,
           quote: t.quote,
@@ -88,9 +89,9 @@ export async function POST(req: NextRequest) {
           status: t.status,
           amount: t.amount ?? null,
           updated_by: "ai",
+          addon: t.kind === "fee" ? t.addon === true : false,
         }))
       );
-      if (termErr) throw new Error(termErr.message);
     }
 
     return NextResponse.json({

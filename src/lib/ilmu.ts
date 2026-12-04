@@ -42,6 +42,7 @@ const ExtractionSchema = z.object({
       quote: z.string().min(1),
       status: z.enum(["proposed", "agreed", "rejected", "unclear"]),
       amount: z.number().nullable().optional(),
+      addon: z.boolean().optional(),
       sourceMessageIndex: z.number().int().nonnegative(),
       decidedInMessageIndex: z.number().int().nonnegative().nullable().optional(),
       decisionQuote: z.string().nullable().optional(),
@@ -65,8 +66,12 @@ IMPORTANT: a casual client ask like "can add one Douyin video? Thursday can?" or
 Use status "agreed" or "rejected" only when a LATER message from the OTHER side says yes or no to that term. Put that message's number in "decidedInMessageIndex" and copy its exact words into "decisionQuote".
 "sourceMessageIndex" is the message where the term was first proposed, not where it was accepted.
 Otherwise use "proposed" or "unclear", with decidedInMessageIndex and decisionQuote set to null.
-Do not invent terms. Do not merge separate asks into one term. Reply with JSON only, no code fences, matching:
-{"terms":[{"kind":"deliverable|fee|deadline|revisions|usage_rights|payment_date|other","description":"...","quote":"...","status":"proposed|agreed|rejected|unclear","amount":number|null,"sourceMessageIndex":0,"decidedInMessageIndex":number|null,"decisionQuote":"..."}]}`;
+Do not invent terms. Do not merge separate asks into one term.
+Every price is its own term of kind "fee", even inside a package or deliverable line: "1 reel + 2 stories for RM800" gives a deliverable term AND a fee term with amount 800. Put the number in "amount" even when it is written without RM ("1,500", "1.3k", "400", "500块").
+A price for something EXTRA on top of the main fee (an extra story, raw files, more photos, rush delivery) is a fee with "addon": true. A new offer for the same work that replaces an earlier price (a counter-offer, a cut budget, a final price) has "addon": false.
+A commission percentage ("10% commission") is a fee with amount null. What a product is worth ("worth RM199") is not a fee and not the amount of any term.
+Reply with JSON only, no code fences, matching:
+{"terms":[{"kind":"deliverable|fee|deadline|revisions|usage_rights|payment_date|other","description":"...","quote":"...","status":"proposed|agreed|rejected|unclear","amount":number|null,"addon":false,"sourceMessageIndex":0,"decidedInMessageIndex":number|null,"decisionQuote":"..."}]}`;
 
 export type IlmuConfig = { apiKey: string; baseUrl: string; onUsage?: OnUsage };
 

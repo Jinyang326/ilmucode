@@ -15,6 +15,38 @@ import { sameThing } from "../termDedupe";
 
 export type MessageSource = { kind: "chat" | "screenshots" | "note" | "import"; ref: string };
 
+export type InsertTermRow = {
+  deal_id: string;
+  kind: string;
+  description: string;
+  quote: string;
+  source_message_id: string;
+  status: string;
+  amount: number | null;
+  updated_by: string;
+  /** a fee that prices something EXTRA on top of the main fee (migration 0009) */
+  addon: boolean;
+};
+
+/**
+ * Insert term rows. Before migration 0009 the addon column does not exist:
+ * the insert is retried without it, so nothing breaks until the migration
+ * runs — the fee rows just save as the main fee line (same pattern as
+ * insertMessages and migration 0008).
+ */
+export async function insertTerms(db: SupabaseClient, rows: InsertTermRow[]): Promise<void> {
+  const { error } = await db.from("terms").insert(rows);
+  if (!error) return;
+  if (!/addon/.test(error.message)) throw new Error(error.message);
+  const withoutAddon = rows.map((r) => {
+    const { addon, ...rest } = r;
+    void addon;
+    return rest;
+  });
+  const { error: retryErr } = await db.from("terms").insert(withoutAddon);
+  if (retryErr) throw new Error(retryErr.message);
+}
+
 export type AppendMessage = {
   externalId?: string;
   sender: "creator" | "client";
@@ -165,7 +197,8 @@ export async function appendToDeal(
   }
 
   if (terms.length > 0) {
-    const { error: termErr } = await db.from("terms").insert(
+    await insertTerms(
+      db,
       terms.map((t) => ({
         deal_id: dealId,
         kind: t.kind,
@@ -175,9 +208,9 @@ export async function appendToDeal(
         status: t.status,
         amount: t.amount ?? null,
         updated_by: "ai",
+        addon: t.kind === "fee" ? t.addon === true : false,
       }))
     );
-    if (termErr) throw new Error(termErr.message);
   }
 
   await db.from("deals").update({ updated_at: new Date().toISOString() }).eq("id", dealId).eq("owner_id", ownerId);

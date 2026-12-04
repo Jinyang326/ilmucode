@@ -111,6 +111,31 @@ describe("parseExtraction", () => {
   it("reads fenced JSON", () => {
     expect(parseExtraction('```json\n{"terms":[]}\n```')).toEqual({ terms: [] });
   });
+  it("parses a fee with addon true", () => {
+    expect(
+      parseExtraction(
+        JSON.stringify({
+          terms: [
+            { kind: "fee", description: "extra story", quote: "extra story RM150", status: "agreed", amount: 150, addon: true, sourceMessageIndex: 2 },
+          ],
+        })
+      )
+    ).toEqual({
+      terms: [
+        { kind: "fee", description: "extra story", quote: "extra story RM150", status: "agreed", amount: 150, addon: true, sourceMessageIndex: 2 },
+      ],
+    });
+  });
+  it("parses a fee without addon (optional, default false at insert)", () => {
+    const r = parseExtraction(
+      JSON.stringify({
+        terms: [
+          { kind: "fee", description: "fee", quote: "RM800 for 1 reel + 2 stories", status: "proposed", amount: 800, sourceMessageIndex: 0 },
+        ],
+      })
+    );
+    expect(r?.terms[0].addon).toBeUndefined();
+  });
 });
 
 describe("extractionWindows", () => {

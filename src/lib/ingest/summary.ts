@@ -53,6 +53,8 @@ export type SummaryTermRow = {
   description: string;
   status: string;
   amount: number | string | null;
+  /** a fee that prices something EXTRA on top of the main fee (migration 0009) */
+  addon?: boolean | null;
   created_at: string;
   messages?: { sent_at?: string | null } | null;
 };
@@ -71,7 +73,10 @@ function digitRuns(s: string): Set<string> {
  * every read (the model's lists could contradict the ledger and ignored her
  * edits and outcome taps). One item per CURRENT term (same currentTerms as
  * GET /api/deals/:id): agreed first, max 6; then proposed/unclear, max 5, and
- * the not-discussed call-outs. Rejected terms are never listed.
+ * the not-discussed call-outs. Rejected terms are never listed. An agreed
+ * add-on fee (something EXTRA on top of the main fee) is listed under Agreed
+ * right after the main fee as "+ RM150 - extra story"; a pending one stays
+ * under Still open.
  */
 export function ledgerLists(
   terms: SummaryTermRow[],
@@ -83,11 +88,19 @@ export function ledgerLists(
     if (t.status !== "agreed") continue;
     if (agreed.length >= 6) break;
     const amount = t.amount != null ? Number(t.amount) : null;
-    // a fee shows its amount unless the description already holds that number
-    const text =
-      t.kind === "fee" && amount != null && !digitRuns(t.description).has(String(amount))
-        ? `RM${amount} - ${t.description}`
-        : t.description;
+    // a fee shows its amount unless the description already holds that number;
+    // an add-on fee gets the "+" prefix to read as priced on top of the main fee
+    let text: string;
+    if (t.kind === "fee" && amount != null) {
+      const prefix = t.addon === true ? "+ " : "";
+      text = digitRuns(t.description).has(String(amount))
+        ? `${prefix}${t.description}`
+        : `${prefix}RM${amount} - ${t.description}`;
+    } else {
+      text = t.description;
+    }
+    // an agreed add-on follows the main fee, so push it after the fee line;
+    // with no fee yet it still shows under Agreed on its own
     agreed.push(text);
   }
   const open: string[] = [];
@@ -159,7 +172,7 @@ export async function getDealSummary(db: SupabaseClient, deal: CachedDeal): Prom
 
   const { data: termRows } = await db
     .from("terms")
-    .select("id, kind, description, status, amount, created_at, messages(sent_at)")
+    .select("id, kind, description, status, amount, addon, created_at, messages(sent_at)")
     .eq("deal_id", deal.id);
   const terms = (termRows ?? []) as SummaryTermRow[];
 

@@ -4,6 +4,8 @@
 
 Frozen on 2 Dec 2026. Any change to a prompt, model, temperature or JSON mode goes in its own pull request that re-runs `npm run model-test` and pastes the new table here.
 
+Changed on 5 Dec 2026, after the 2 Dec freeze: the extraction prompt now carries the package-price and add-on fee rules (every price is its own fee term, even inside a package line; a price for something extra on top of the main fee is `"addon": true`; amounts written without RM still go in "amount"; a commission percentage has amount null; "worth RM199" is not a fee). Found by the edge-case model test on 4 Dec: "1 reel + 2 stories for RM800" put the amount on a deliverable with no fee term (3 of 3 flash runs), and an agreed "extra story RM150" replaced the campaign price instead of adding to it. The schema gained `addon: z.boolean().optional()` (default false), stored in migration 0009. The model test is re-run separately for this pull request.
+
 ## 2. Models in use
 
 - Extraction: `ilmu-glm-5.3-flash`, fallback `ilmu-v3.1`
@@ -59,7 +61,7 @@ Deterministic code runs after every extraction, in this order:
 - `settleStatus`: the model's agreed/rejected only counts when the decision is a later message from the other side that really holds the cited quote; otherwise the term falls back to proposed.
 - `settleWithDictionary`: an undecided term is settled by the other side's direct reply right after the proposal — a clear rojak consent (ok can, 可以的, 好的...) or a rejection; questions and negated consents never decide, and a superseded offer of the same line is never upgraded.
 - `amountFromQuote`: a fee's amount only counts when that number appears in its quote (with or without the RM prefix, in any rojak spelling — 1,200 / 1.2k); otherwise the quote's single amount is used.
-- `dedupeTerms`: duplicate extractions of the same thing merge into one row — except fee offers with different amounts, which are different offers and both stay.
+- `dedupeTerms`: duplicate extractions of the same thing merge into one row — except fee offers with different amounts, and an add-on fee next to a non-add-on fee, which are different things and both stay.
 
 `currentTerms` is not part of the extraction pipeline: it groups each deal's fee, deadline and payment_date rows into a current value with history, for the deal page display and for every ledger comparison (confirm, outcome, before-you-reply, alerts).
 
@@ -81,8 +83,12 @@ IMPORTANT: a casual client ask like "can add one Douyin video? Thursday can?" or
 Use status "agreed" or "rejected" only when a LATER message from the OTHER side says yes or no to that term. Put that message's number in "decidedInMessageIndex" and copy its exact words into "decisionQuote".
 "sourceMessageIndex" is the message where the term was first proposed, not where it was accepted.
 Otherwise use "proposed" or "unclear", with decidedInMessageIndex and decisionQuote set to null.
-Do not invent terms. Do not merge separate asks into one term. Reply with JSON only, no code fences, matching:
-{"terms":[{"kind":"deliverable|fee|deadline|revisions|usage_rights|payment_date|other","description":"...","quote":"...","status":"proposed|agreed|rejected|unclear","amount":number|null,"sourceMessageIndex":0,"decidedInMessageIndex":number|null,"decisionQuote":"..."}]}
+Do not invent terms. Do not merge separate asks into one term.
+Every price is its own term of kind "fee", even inside a package or deliverable line: "1 reel + 2 stories for RM800" gives a deliverable term AND a fee term with amount 800. Put the number in "amount" even when it is written without RM ("1,500", "1.3k", "400", "500块").
+A price for something EXTRA on top of the main fee (an extra story, raw files, more photos, rush delivery) is a fee with "addon": true. A new offer for the same work that replaces an earlier price (a counter-offer, a cut budget, a final price) has "addon": false.
+A commission percentage ("10% commission") is a fee with amount null. What a product is worth ("worth RM199") is not a fee and not the amount of any term.
+Reply with JSON only, no code fences, matching:
+{"terms":[{"kind":"deliverable|fee|deadline|revisions|usage_rights|payment_date|other","description":"...","quote":"...","status":"proposed|agreed|rejected|unclear","amount":number|null,"addon":false,"sourceMessageIndex":0,"decidedInMessageIndex":number|null,"decisionQuote":"..."}]}
 ```
 
 ### Screenshot transcription — `readScreenshot`

@@ -11,6 +11,8 @@ function fakeDb(opts: {
   earlier?: { sender: "creator" | "client"; body: string }[];
   /** stored terms of the deal, as the terms table holds them */
   terms?: Record<string, unknown>[];
+  /** error messages the terms insert returns, first to last; null = success */
+  termInsertErrors?: (string | null)[];
 }) {
   const inserted: Record<string, Record<string, unknown>[]> = {};
   // the first messages select returns the stored external ids, the second the
@@ -18,6 +20,8 @@ function fakeDb(opts: {
   let messagesSelects = 0;
   // stored term rows, mutated by status updates so the test sees the change
   const termRows: Record<string, unknown>[] = (opts.terms ?? []).map((t) => ({ ...t }));
+  // errors handed to successive terms inserts (null = success)
+  const termInsertErrors = [...(opts.termInsertErrors ?? [])];
   function builder(table: string): unknown {
     let data: unknown = null;
     let lastLimit = Infinity;
@@ -55,6 +59,10 @@ function fakeDb(opts: {
         return obj;
       }),
       insert: vi.fn(async (rows: Record<string, unknown>[]) => {
+        if (table === "terms" && termInsertErrors.length > 0) {
+          const error = termInsertErrors.shift();
+          if (error != null) return { data: null, error: { message: error } };
+        }
         inserted[table] = [...(inserted[table] ?? []), ...rows];
         return { data: null, error: null };
       }),
@@ -427,5 +435,66 @@ describe("appendToDeal", () => {
     expect(inserted.terms).toHaveLength(1);
     expect(inserted.terms?.[0].source_message_id).toBe(inserted.messages?.[0].id);
     expect(termRows.find((t) => t.id === "term-fee")?.status).toBe("proposed");
+  });
+
+  it("saves a fee term with its addon flag", async () => {
+    const { db, inserted } = fakeDb({});
+    const reply = JSON.stringify({
+      terms: [
+        { kind: "fee", description: "extra story", quote: "extra story RM150", status: "proposed", amount: 150, addon: true, sourceMessageIndex: 0 },
+      ],
+    });
+    vi.stubGlobal("fetch", mockIlmu(reply));
+    await appendToDeal(db as never, {
+      dealId: "deal-1",
+      ownerId: "user-1",
+      messages: [{ externalId: "m-1", sender: "client", sentAt: new Date(), body: "extra story RM150" }],
+      names: [],
+    });
+    expect(inserted.terms?.[0].addon).toBe(true);
+  });
+
+  it("saves a non-fee term with addon false", async () => {
+    const { db, inserted } = fakeDb({});
+    vi.stubGlobal("fetch", mockIlmu(termsReply(0, "can you do a video")));
+    await appendToDeal(db as never, {
+      dealId: "deal-1",
+      ownerId: "user-1",
+      messages: [{ externalId: "m-1", sender: "client", sentAt: new Date(), body: "can you do a video" }],
+      names: [],
+    });
+    expect(inserted.terms?.[0].addon).toBe(false);
+  });
+
+  it("retries the insert without addon when the column does not exist yet", async () => {
+    // before migration 0009 runs, the terms table has no addon column
+    const { db, inserted } = fakeDb({
+      termInsertErrors: ['column "terms.addon" does not exist'],
+    });
+    vi.stubGlobal("fetch", mockIlmu(termsReply(1, "RM500 for the video")));
+    const r = await appendToDeal(db as never, {
+      dealId: "deal-1",
+      ownerId: "user-1",
+      messages: [
+        { externalId: "m-1", sender: "client", sentAt: new Date(), body: "hi there" },
+        { externalId: "m-2", sender: "client", sentAt: new Date(), body: "RM500 for the video ok?" },
+      ],
+      names: [],
+    });
+    expect(r.termCount).toBe(1);
+    expect(inserted.terms).toHaveLength(1);
+    expect("addon" in (inserted.terms?.[0] ?? {})).toBe(false);
+  });
+
+  it("throws when the terms insert fails for another reason", async () => {
+    const { db } = fakeDb({ termInsertErrors: ["foreign key violation"] });
+    vi.stubGlobal("fetch", mockIlmu(termsReply(0, "can you do a video")));
+    const err = await appendToDeal(db as never, {
+      dealId: "deal-1",
+      ownerId: "user-1",
+      messages: [{ externalId: "m-1", sender: "client", sentAt: new Date(), body: "can you do a video" }],
+      names: [],
+    }).catch((e) => e);
+    expect((err as Error).message).toBe("foreign key violation");
   });
 });

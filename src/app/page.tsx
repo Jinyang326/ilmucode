@@ -84,12 +84,14 @@ export default function Home() {
               const j = await res.json();
               const terms: { kind: string; status: string; amount: number | null }[] = j.terms ?? [];
               // the same price the ledger shows as "Latest price": the fee in
-              // the latest message that names one, with its own status
-              const latest: { amount: number | null; status: string } | null = j.latestPrice ?? null;
+              // the latest message that names one, with its own status — plus
+              // its agreed add-ons, so an agreed "extra story RM150" on top of
+              // an agreed RM800 reads RM950, not RM150
+              const latest: { amount: number | null; status: string; total?: number | null } | null = j.latestPrice ?? null;
               const dates: string[] = j.coverage?.dates ?? [];
               return {
                 ...deal,
-                fee: latest?.amount != null ? Number(latest.amount) : null,
+                fee: latest != null ? latest.total ?? latest.amount : null,
                 feeAgreed: latest?.status === "agreed",
                 messages: (j.messages ?? []).length,
                 from: dates[0] ?? null,

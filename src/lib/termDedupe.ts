@@ -25,6 +25,8 @@ export type MergeableTerm = {
   description: string;
   status: string;
   amount?: number | null;
+  /** a fee that prices something EXTRA on top of the main fee (extraction addon, default false) */
+  addon?: boolean;
   quote: string;
   sourceMessageIndex: number;
   decidedInMessageIndex?: number | null;
@@ -67,11 +69,14 @@ export function dedupeTerms<T extends MergeableTerm>(terms: T[]): T[] {
   for (const t of terms) {
     // two fee rows with different non-null amounts are different offers, never
     // duplicates (measured: the merge kept the max amount with the other row's
-    // quote). currentTerms builds the history line from both.
+    // quote). currentTerms builds the history line from both. An add-on fee
+    // and a non-add-on fee are different things too: the add-on is priced on
+    // top of the main fee, never a renegotiation of it.
     const dup = out.find(
       (o) =>
         o.kind === t.kind &&
         !(o.kind === "fee" && o.amount != null && t.amount != null && o.amount !== t.amount) &&
+        !(o.kind === "fee" && Boolean(o.addon) !== Boolean(t.addon)) &&
         sameThing(o.description, t.description)
     );
     if (!dup) {

@@ -121,6 +121,7 @@ export const ZH: Record<string, string> = {
   "No brand signs on these. Brands sometimes write from a personal account or through an agent, so check before you say no.": "这些看不出是品牌。品牌有时会用个人账号或通过代理联系你，点“否”之前先看一下。",
   "No campaigns yet. Tap “+ Create campaign”, or say yes to a chat in your Inbox.": "还没有合作。点“+ 新建合作”，或在收件箱里对一个聊天点“是”。",
   "No fee is waiting to come in. A campaign shows here once its chat names a fee.": "没有等着进来的钱。聊天里出现价钱后，合作就会显示在这里。",
+  "No main price yet": "还没有主要价钱",
   "No price in the chat yet.": "聊天里还没有价钱。",
   "No summary yet.": "还没有总结。",
   "No terms extracted yet.": "还没提取到条款。",
