@@ -22,6 +22,7 @@ export async function GET() {
 
   try {
     const db = supabaseAdmin();
+    await expireStalePending(db, userId);
     const [connections, conversations, items, deals] = await Promise.all([
       db
         .from("connections")
@@ -104,6 +105,23 @@ type PendingRow = BrandInput & {
   last_message_at: string | null;
   consent: string;
 };
+
+/**
+ * A pending consent card nobody answered within 5 days is stale: the person
+ * moved on, and keeping who/when rows around for ever is clutter. Same rule
+ * for every channel (Instagram keeps 5 days too). Only pending cards are
+ * deleted — a Yes (conversation + read history) or a No is a decision and
+ * stays. Runs as part of the inbox load, so it needs no cron.
+ */
+async function expireStalePending(db: ReturnType<typeof supabaseAdmin>, userId: string) {
+  const cutoff = new Date(Date.now() - 5 * 24 * 60 * 60 * 1000).toISOString();
+  await db
+    .from("conversations")
+    .delete()
+    .eq("user_id", userId)
+    .eq("consent", "pending")
+    .lt("last_message_at", cutoff);
+}
 
 /** Pending conversations with their brand signals; without them before migration 0007 runs. */
 async function pendingConversations(db: ReturnType<typeof supabaseAdmin>, userId: string) {
