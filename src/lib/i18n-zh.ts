@@ -275,4 +275,6 @@ export const ZH: Record<string, string> = {
   "last message {n} min ago": "最新消息 {n} 分钟前",
   "last message {n} h ago": "最新消息 {n} 小时前",
   "last message {date}": "最新消息 {date}",
+  "{n} waiting on {app}": "{app} 有 {n} 条待处理",
+  "All": "全部",
 };

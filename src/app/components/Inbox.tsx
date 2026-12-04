@@ -23,6 +23,7 @@ type InboxData = {
     peer_follows: boolean | null;
     follows_peer: boolean | null;
     last_message_at: string | null;
+    provider: string | null;
   }[];
   items: { id: string; kind: string | null; preview: string; createdAt: string }[];
   deals: { id: string; client_name: string }[];
@@ -49,6 +50,14 @@ function activityAgo(iso: string | null | undefined, t: (en: string, vars?: Reco
   if (h < 24) return ` · ${t("last message {n} h ago", { n: h })}`;
   return ` · ${t("last message {date}", { date: new Date(iso).toLocaleDateString(undefined, { day: "numeric", month: "short" }) })}`;
 }
+
+/** Channel chips on the home inbox bar: shown only when that channel has
+ *  waiting cards, and each links to that channel's view of /inbox. */
+const CHANNEL_BADGES = [
+  { key: "instagram", label: "IG", className: "bg-[#7b3ff2]" },
+  { key: "whatsapp_business", label: "WA", className: "bg-[#22c55e]" },
+  { key: "wechat", label: "微信", className: "bg-[#07c160]" },
+] as const;
 
 function syncedAgo(iso: string | null, t: (en: string, vars?: Record<string, string | number>) => string): string {
   if (!iso) return t("Not synced yet");
@@ -416,20 +425,37 @@ export default function Inbox({ signedIn }: { signedIn: boolean }) {
         })}
       </ul>
 
-      <Link
-        href="/inbox"
-        className="mt-3 flex items-center gap-2 rounded-xl border border-neutral-200 bg-white px-3 py-2.5"
-      >
-        <span className="flex-grow text-[13px] font-semibold">
-          {waiting > 0 ? t("{n} waiting in your inbox", { n: waiting }) : t("Inbox — nothing waiting")}
-        </span>
+      <div className="mt-3 flex items-center gap-1.5 rounded-xl border border-neutral-200 bg-white px-3 py-2.5">
+        <Link href="/inbox" className="flex min-w-0 flex-grow items-center gap-2">
+          <span className="flex-grow text-[13px] font-semibold">
+            {waiting > 0 ? t("{n} waiting in your inbox", { n: waiting }) : t("Inbox — nothing waiting")}
+          </span>
+        </Link>
+        {CHANNEL_BADGES.map(({ key, label, className }) => {
+          const n = data.pending.filter((c) => c.provider === key).length;
+          if (n === 0) return null;
+          return (
+            <Link
+              key={key}
+              href={`/inbox?app=${label}`}
+              className={`flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-bold text-white ${className}`}
+              title={t("{n} waiting on {app}", { n, app: label })}
+            >
+              {label} {n}
+            </Link>
+          );
+        })}
         {waiting > 0 && (
-          <span className="rounded-full bg-amber-700 px-2 py-0.5 text-[11px] font-bold text-white">{waiting}</span>
+          <Link href="/inbox" className="rounded-full bg-amber-700 px-2 py-0.5 text-[11px] font-bold text-white">
+            {waiting}
+          </Link>
         )}
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#525252" strokeWidth="2" aria-hidden="true">
-          <path d="M9 18l6-6-6-6" />
-        </svg>
-      </Link>
+        <Link href="/inbox" aria-label="open inbox">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#525252" strokeWidth="2" aria-hidden="true">
+            <path d="M9 18l6-6-6-6" />
+          </svg>
+        </Link>
+      </div>
     </section>
   );
 }

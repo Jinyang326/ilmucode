@@ -194,7 +194,10 @@ function InboxBody() {
         return t(part);
       })
       .join(" · ");
-  const sample = useSearchParams().get("sample") === "1";
+  const searchParams = useSearchParams();
+  const sample = searchParams.get("sample") === "1";
+  /** channel filter set by the home-page chips: IG / WA / 微信, or all */
+  const appFilter = searchParams.get("app");
   const [data, setData] = useState<InboxResponse | null>(null);
   const [signedOut, setSignedOut] = useState(false);
   const [syncing, setSyncing] = useState(false);
@@ -333,7 +336,9 @@ function InboxBody() {
   const synced = (data?.connections ?? []).filter((c) => c.status === "active");
   const needsReconnect = (data?.connections ?? []).find((c) => c.status === "error");
 
-  const consentItems = items.filter((i): i is ConsentItem => i.kind === "consent");
+  const consentItems = items
+    .filter((i): i is ConsentItem => i.kind === "consent")
+    .filter((i) => !appFilter || i.app === appFilter);
   const likelyItems = consentItems.filter((i) => i.likely);
   const otherItems = consentItems.filter((i) => !i.likely);
   const noteItems = items.filter((i) => i.kind === "assign");
@@ -713,6 +718,35 @@ function InboxBody() {
           <Link href="/login" className="font-semibold underline">{t("Sign in")}</Link> {t("to see your inbox.")}
         </p>
       )}
+
+      {data && !sample && (() => {
+        const counts: Record<string, number> = {};
+        for (const c of data.pending) {
+          const app = c.provider === "instagram" ? "IG" : c.provider === "whatsapp_business" ? "WA" : c.provider === "wechat" ? "微信" : null;
+          if (app) counts[app] = (counts[app] ?? 0) + 1;
+        }
+        const apps = Object.entries(counts).filter(([, n]) => n > 0);
+        if (apps.length === 0) return null;
+        return (
+          <div className="mt-3 flex items-center gap-1.5">
+            <Link
+              href="/inbox"
+              className={`rounded-full px-2.5 py-1 text-[11px] font-bold ${!appFilter ? "bg-neutral-900 text-white" : "border border-neutral-300 bg-white text-neutral-800"}`}
+            >
+              {t("All")} {data.pending.length}
+            </Link>
+            {apps.map(([app, n]) => (
+              <Link
+                key={app}
+                href={`/inbox?app=${app}`}
+                className={`rounded-full px-2.5 py-1 text-[11px] font-bold ${appFilter === app ? "bg-neutral-900 text-white" : "border border-neutral-300 bg-white text-neutral-800"}`}
+              >
+                {app} {n}
+              </Link>
+            ))}
+          </div>
+        );
+      })()}
 
       <div className="mt-3 space-y-2">
         {likelyItems.length > 0 && (
