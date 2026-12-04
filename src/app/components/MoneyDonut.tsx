@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { useLang } from "@/lib/i18n";
 
 /**
  * One donut: how a money total splits across campaigns. Each campaign keeps
@@ -32,6 +33,7 @@ export default function MoneyDonut({
   slices: DonutSlice[];
   empty: string;
 }) {
+  const { t } = useLang();
   const [active, setActive] = useState<string | null>(null);
   const shown = slices.filter((s) => s.amount > 0).sort((a, b) => b.amount - a.amount);
   const total = shown.reduce((s, x) => s + x.amount, 0);
@@ -84,7 +86,7 @@ export default function MoneyDonut({
             </svg>
             <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center px-6 text-center">
               <span className="max-w-full truncate text-[10px] font-semibold uppercase tracking-wide text-neutral-700">
-                {activeSlice ? activeSlice.label : "Total"}
+                {activeSlice ? activeSlice.label : t("Total")}
               </span>
               <span className="mt-0.5 text-[18px] font-bold tabular-nums text-neutral-900">
                 {rm(activeSlice ? activeSlice.amount : total)}

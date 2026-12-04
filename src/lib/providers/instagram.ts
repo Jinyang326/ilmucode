@@ -174,6 +174,7 @@ async function syncOneConversation(
         ownerId: userId,
         messages,
         names,
+        source: { kind: "chat", ref: existing.id as string },
       });
       newMessages = r.added;
     }

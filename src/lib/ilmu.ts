@@ -345,6 +345,8 @@ export async function readScreenshot(
 
 const SummarySchema = z.object({
   summary: z.string().min(1),
+  agreed: z.array(z.string()).optional().default([]),
+  open: z.array(z.string()).optional().default([]),
   mentions: z.object({
     fee: z.boolean(),
     deliverables: z.boolean(),
@@ -360,11 +362,21 @@ export type ConversationSummary = z.infer<typeof SummarySchema>;
 export type SummaryMention = keyof ConversationSummary["mentions"];
 
 export const SUMMARY_SYSTEM_PROMPT = `You read a chat between a content creator ("Me") and a brand or client ("Them") about one deal.
-The chat may mix English, Chinese and Malay. Reply with JSON only, no code fences:
-{"summary":"...","mentions":{"fee":bool,"deliverables":bool,"deadline":bool,"usage_rights":bool,"payment":bool,"revisions":bool}}
-- "summary": at most 3 short sentences in plain English: who the client is and what they want, what is already agreed, and what is still open or only asked. Name amounts and dates when the chat gives them.
-- "mentions": true only if the chat itself talks about that topic, whether it is agreed or only asked. fee = price, rate or budget; deliverables = what to make (videos, posts, stories); deadline = dates or timing; usage_rights = how long or where the brand may use the content, ads, whitelisting, exclusivity; payment = when or how she gets paid; revisions = rounds of changes.
-Do not invent anything that is not in the chat.`;
+The chat may mix English, Chinese and Malay. Reply with JSON only, no code fences, in this shape:
+{"summary":"...","agreed":["..."],"open":["..."],"mentions":{"fee":bool,"deliverables":bool,"deadline":bool,"usage_rights":bool,"payment":bool,"revisions":bool}}
+- "summary": ONE plain English sentence, at most 25 words: who the client is and what they want.
+- "agreed": what both sides already said yes to, each item at most 10 words, e.g. "RM800 for 1 Reel + 2 Stories". Empty list if nothing is agreed.
+- "open": what is asked or proposed but not settled yet, and important things not discussed at all (e.g. "No amount given yet", "Usage rights not discussed"). At most 4 items, each at most 10 words.
+  Name amounts and dates exactly as the chat gives them.
+- "mentions": true only if the chat itself talks about that topic, whether it is agreed or only asked.
+  fee = true ONLY when a concrete amount or rate is named: a price (RM500, 500块), a budget figure, or a commission percentage (10%). Being paid "by commission", "based on sales", "we can discuss the price" or asking "how much?" with no number is NOT a fee: set fee false and add "No amount given yet" to "open".
+  deliverables = what to make (videos, posts, stories); deadline = dates or timing; usage_rights = how long or where the brand may use the content, ads, whitelisting, exclusivity; payment = when or how she gets paid (e.g. 30 days after posting, 50% upfront, paid by commission); revisions = rounds of changes.
+Do not invent anything that is not in the chat. Keep every string complete; never cut a sentence short.`;
+
+/** Trim a list from the model: strings only, no blanks, at most `max` items. */
+function cleanList(items: string[], max: number): string[] {
+  return items.map((x) => x.trim()).filter(Boolean).slice(0, max);
+}
 
 export function parseSummary(raw: string): ConversationSummary | null {
   let json: unknown;
@@ -375,12 +387,17 @@ export function parseSummary(raw: string): ConversationSummary | null {
   }
   const parsed = SummarySchema.safeParse(json);
   if (!parsed.success) return null;
-  return { ...parsed.data, summary: parsed.data.summary.trim().slice(0, 400) };
+  return {
+    ...parsed.data,
+    summary: parsed.data.summary.trim(),
+    agreed: cleanList(parsed.data.agreed, 6),
+    open: cleanList(parsed.data.open, 4),
+  };
 }
 
 /**
- * Summarize a deal's chat in up to three sentences and flag which deal
- * topics it covers (usage rights included). Messages must already be redacted; only the
+ * Summarize a deal's chat: one sentence on who and what, the agreed items,
+ * the open items, and which deal topics it covers (usage rights included). Messages must already be redacted; only the
  * last 30 are sent. Flash first, fallback model second.
  */
 export async function summarizeConversation(
@@ -394,7 +411,8 @@ export async function summarizeConversation(
   let lastErr: Error | null = null;
   for (const model of [MODEL_PRIMARY, MODEL_FALLBACK]) {
     try {
-      const raw = await callIlmu(cfg, model, SUMMARY_SYSTEM_PROMPT, lines, { maxTokens: 400, json: true });
+      // room for the whole JSON: a reply cut off by the token limit is invalid JSON
+      const raw = await callIlmu(cfg, model, SUMMARY_SYSTEM_PROMPT, lines, { maxTokens: 1500, json: true });
       const parsed = parseSummary(raw);
       if (parsed) return parsed;
       lastErr = new Error(`ILMU ${model} returned a summary that is not valid JSON`);

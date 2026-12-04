@@ -186,6 +186,7 @@ export async function decide(
       ownerId: userId,
       messages: history,
       names,
+      source: { kind: "chat", ref: conversationId },
     });
   } catch (e) {
     await db.from("conversations").update({ consent: "pending" }).eq("id", conversationId);

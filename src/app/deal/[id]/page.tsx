@@ -1,6 +1,8 @@
 "use client";
 
 import SummaryBox, { type SummaryMentions } from "../../components/SummaryBox";
+import TermHint, { TERM_MEANING } from "../../components/TermHint";
+import { LangToggle, useLang } from "@/lib/i18n";
 import { MAX_SCREENSHOTS, MAX_TOTAL_BASE64 } from "@/lib/screenshot";
 import { shrinkImage } from "@/lib/shrinkImage";
 import { useCallback, useEffect, useState } from "react";
@@ -18,7 +20,15 @@ type Term = {
   messages: { body: string; sent_at: string; sender: string } | null;
 };
 
-type Message = { id: string; sender: string; sent_at: string; body: string };
+type Message = {
+  id: string;
+  sender: string;
+  sent_at: string;
+  body: string;
+  /** where it came from (migration 0008); null for messages saved before */
+  source?: string | null;
+  source_ref?: string | null;
+}
 
 type DealPayload = {
   deal: { id: string; client_name: string; app_source: string; is_demo: boolean; paid_at?: string | null };
@@ -36,10 +46,12 @@ type DealPayload = {
     sentAt: string;
     earlier: { amount: number | null; description: string }[];
   } | null;
+  /** what was added to this campaign, as deletable items */
+  sources?: { kind: string; ref: string | null; count: number; first: string; last: string; label: string }[];
   coverage: { app: string; dates: string[]; gaps: string[] };
 };
 
-type DealSummary = { summary: string | null; mentions?: SummaryMentions };
+type DealSummary = { summary: string | null; mentions?: SummaryMentions; agreed?: string[]; open?: string[] };
 
 /** One open-ask alert from the brand, computed on read by the API. */
 type OpenAlert = {
@@ -70,6 +82,12 @@ function rm(n: number) {
 }
 
 export default function DealPage() {
+  const { t } = useLang();
+  /** "Instagram chat with Glow" from the API, in the chosen language */
+  const srcLabel = (label: string) => {
+    const m = label.match(/^(\w+) chat with (.+)$/);
+    return m ? t("{app} chat with {name}", { app: m[1] === "Chat" ? t("Chat") : m[1], name: m[2] }) : t(label);
+  };
   const { id } = useParams<{ id: string }>();
   const router = useRouter();
   const [data, setData] = useState<DealPayload | null>(null);
@@ -162,8 +180,8 @@ export default function DealPage() {
     const d = await res.json().catch(() => ({}));
     setOutcomeNote(
       d.settled > 0
-        ? `Recorded — ${d.settled} term(s) in your ledger now show this decision.`
-        : "Recorded."
+        ? t("Recorded — {n} term(s) in your ledger now show this decision.", { n: d.settled })
+        : t("Recorded.")
     );
     load();
   }
@@ -176,7 +194,7 @@ export default function DealPage() {
     setScanNote(null);
     const list = Array.from(files).filter((f) => f.type.startsWith("image/"));
     if (list.length > MAX_SCREENSHOTS) {
-      setScanNote({ ok: false, text: `Add at most ${MAX_SCREENSHOTS} screenshots at a time.` });
+      setScanNote({ ok: false, text: t("Add at most {n} screenshots at a time.", { n: MAX_SCREENSHOTS }) });
       return;
     }
     setScanning(true);
@@ -189,7 +207,7 @@ export default function DealPage() {
         images.push(img);
       }
       if (total > MAX_TOTAL_BASE64) {
-        setScanNote({ ok: false, text: "Those screenshots are too big together — add fewer at a time." });
+        setScanNote({ ok: false, text: t("Those screenshots are too big together — add fewer at a time.") });
         return;
       }
       const res = await fetch(`/api/deals/${id}/screenshots`, {
@@ -199,26 +217,75 @@ export default function DealPage() {
       });
       const d = await res.json().catch(() => ({}));
       if (!res.ok) {
-        setScanNote({ ok: false, text: d.error ?? "Couldn't read the screenshots." });
+        setScanNote({ ok: false, text: d.error ?? t("Couldn't read the screenshots.") });
         return;
       }
       setScanNote({
         ok: true,
         text:
           d.added > 0
-            ? `Added ${d.added} new message${d.added === 1 ? "" : "s"}${d.alreadySaved > 0 ? ` · ${d.alreadySaved} were already here` : ""}.`
-            : "Nothing new — every message in these screenshots is already in this campaign.",
+            ? t(d.added === 1 ? "Added {n} new message" : "Added {n} new messages", { n: d.added }) +
+              (d.alreadySaved > 0 ? t(" · {n} were already here", { n: d.alreadySaved }) : "") +
+              "."
+            : t("Nothing new — every message in these screenshots is already in this campaign."),
       });
       load();
     } catch {
-      setScanNote({ ok: false, text: "Couldn't read the screenshots." });
+      setScanNote({ ok: false, text: t("Couldn't read the screenshots.") });
     } finally {
       setScanning(false);
     }
   }
 
+  async function removeSource(src: { kind: string; ref: string | null; label: string; count: number }) {
+    const extra = src.kind === "chat" ? t(" New messages from this chat won't be added any more.") : "";
+    if (!confirm(t("Remove “{label}” ({n} messages) and the terms taken from it? This cannot be undone.", { label: srcLabel(src.label), n: src.count }) + extra)) return;
+    const res = await fetch(`/api/deals/${id}/sources`, {
+      method: "DELETE",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ kind: src.kind, ref: src.ref }),
+    });
+    if (await reportError(res)) return;
+    load();
+  }
+
+  // picking single messages to delete, inside one "In this campaign" item
+  const [choosing, setChoosing] = useState<string | null>(null);
+  const [picked, setPicked] = useState<Set<string>>(new Set());
+  async function deletePicked() {
+    if (picked.size === 0) return;
+    if (!confirm(t("Delete {n} message(s) and the terms taken from them? This cannot be undone.", { n: picked.size }))) return;
+    const res = await fetch(`/api/deals/${id}/messages`, {
+      method: "DELETE",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ids: [...picked] }),
+    });
+    if (await reportError(res)) return;
+    setPicked(new Set());
+    setChoosing(null);
+    load();
+  }
+
+  const [renaming, setRenaming] = useState(false);
+  const [nameDraft, setNameDraft] = useState("");
+  async function saveName() {
+    const name = nameDraft.trim();
+    if (!name || name === data?.deal.client_name) {
+      setRenaming(false);
+      return;
+    }
+    const res = await fetch(`/api/deals/${id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name }),
+    });
+    if (await reportError(res)) return;
+    setRenaming(false);
+    load();
+  }
+
   async function removeDeal() {
-    if (!confirm("Delete this deal and its chat? This cannot be undone.")) return;
+    if (!confirm(t("Delete this deal and its chat? This cannot be undone."))) return;
     const res = await fetch(`/api/deals/${id}/delete`, { method: "DELETE" });
     if (await reportError(res)) return;
     router.push("/");
@@ -227,11 +294,11 @@ export default function DealPage() {
   if (loadError)
     return (
       <main className="mx-auto max-w-md p-6 text-sm text-neutral-700">
-        <Link href="/" className="text-neutral-600">← All deals</Link>
-        <p className="mt-4">{loadError}</p>
+        <Link href="/" className="text-neutral-600">{t("← All deals")}</Link>
+        <p className="mt-4">{t(loadError)}</p>
       </main>
     );
-  if (!data) return <main className="mx-auto max-w-md p-6 text-neutral-600">Loading deal…</main>;
+  if (!data) return <main className="mx-auto max-w-md p-6 text-neutral-600">{t("Loading deal…")}</main>;
 
   const price = data.latestPrice;
   const priceStatus =
@@ -243,41 +310,80 @@ export default function DealPage() {
 
   // What the chat never covered. The gaps matter as much as what was agreed:
   // usage rights and payment date are the two that cost creators most often.
-  const missingKinds = (["deliverable", "fee", "deadline", "revisions", "usage_rights", "payment_date"] as const)
-    .filter((k) => !data.terms.some((t) => t.kind === k))
-    .map((k) => k.replace("_", " "));
+  const missingKinds = (["deliverable", "fee", "deadline", "revisions", "usage_rights", "payment_date"] as const).filter(
+    (k) => !data.terms.some((t) => t.kind === k)
+  );
 
   return (
     <main className="mx-auto min-h-dvh max-w-md bg-[#FBFAF8] px-4 pb-24">
       <header className="sticky top-0 z-10 -mx-4 flex items-center gap-2.5 border-b border-neutral-200 bg-white px-4 py-3">
-        <Link href="/" aria-label="Back to all deals" className="shrink-0 text-neutral-900">
+        <Link href="/" aria-label={t("Back to all deals")} className="shrink-0 text-neutral-900">
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
             <path d="M15 18l-6-6 6-6" />
           </svg>
         </Link>
         <span className="min-w-0 flex-grow">
-          <span className="block truncate text-[15px] font-semibold leading-tight">{data.deal.client_name}</span>
-          <span className="block truncate text-[11px] text-neutral-700">{data.messages.length} messages</span>
+          {renaming ? (
+            <form
+              className="flex items-center gap-1.5"
+              onSubmit={(e) => {
+                e.preventDefault();
+                saveName();
+              }}
+            >
+              <input
+                autoFocus
+                value={nameDraft}
+                onChange={(e) => setNameDraft(e.target.value)}
+                onKeyDown={(e) => e.key === "Escape" && setRenaming(false)}
+                aria-label={t("Campaign name")}
+                className="min-w-0 flex-grow rounded-md border border-neutral-400 px-2 py-1 text-[14px] font-semibold"
+              />
+              <button type="submit" className="shrink-0 rounded-md bg-neutral-900 px-2 py-1 text-[11px] font-semibold text-white">
+                {t("Save")}
+              </button>
+            </form>
+          ) : (
+            <span className="flex items-center gap-1.5">
+              <span className="truncate text-[15px] font-semibold leading-tight">{data.deal.client_name}</span>
+              {!data.deal.is_demo && (
+                <button
+                  onClick={() => {
+                    setNameDraft(data.deal.client_name);
+                    setRenaming(true);
+                  }}
+                  aria-label={t("Rename campaign")}
+                  className="shrink-0 rounded p-0.5 text-neutral-700 hover:bg-neutral-100"
+                >
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+                    <path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z" />
+                  </svg>
+                </button>
+              )}
+            </span>
+          )}
+          <span className="block truncate text-[11px] text-neutral-700">{t("{n} messages", { n: data.messages.length })}</span>
         </span>
         <span className="shrink-0 rounded bg-neutral-800 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wide text-white">
           {data.deal.app_source}
         </span>
         {!data.deal.is_demo && (
           <button onClick={removeDeal} className="shrink-0 rounded border border-red-200 px-2 py-1 text-[11px] text-red-600">
-            Delete
+            {t("Delete")}
           </button>
         )}
+        <LangToggle />
       </header>
 
       {data.deal.is_demo && (
         <p className="mt-3 rounded bg-blue-50 px-2.5 py-1.5 text-[11px] leading-snug text-blue-800">
-          Sample data — this demo deal is labelled as sample and needs no login.
+          {t("Sample data — this demo deal is labelled as sample and needs no login.")}
         </p>
       )}
 
       {data.alerts?.length > 0 && (
         <div className="mt-3 rounded-xl border-2 border-red-400 bg-red-50 px-3 py-2.5">
-          <p className="text-[13px] font-semibold text-red-800">New ask from the brand</p>
+          <p className="text-[13px] font-semibold text-red-800">{t("New ask from the brand")}</p>
           <ul className="mt-1.5 space-y-2">
             {data.alerts.map((a) => (
               <li key={a.termId} className="text-[11px] leading-snug text-red-900">
@@ -298,14 +404,14 @@ export default function DealPage() {
                       onClick={() => resolveAlert(a, o)}
                       className="rounded-lg border border-red-300 bg-white px-2 py-1 text-[10px] font-medium text-red-800"
                     >
-                      {o === "pushed_back" ? "Pushed back" : o === "re_priced" ? "Re-priced" : "Accepted"}
+                      {o === "pushed_back" ? t("Pushed back") : o === "re_priced" ? t("Re-priced") : t("Accepted")}
                     </button>
                   ))}
                 </div>
               </li>
             ))}
           </ul>
-          <p className="mt-1.5 text-[10px] text-red-600">These asks are not agreed yet. Decide before you reply.</p>
+          <p className="mt-1.5 text-[10px] text-red-600">{t("These asks are not agreed yet. Decide before you reply.")}</p>
         </div>
       )}
       {outcomeNote && (
@@ -313,15 +419,15 @@ export default function DealPage() {
       )}
 
       <div className="mt-3 rounded-xl border border-neutral-200 bg-white px-4 py-3">
-        <p className="text-[10px] font-semibold uppercase tracking-wide text-neutral-700">Latest price</p>
+        <p className="text-[10px] font-semibold uppercase tracking-wide text-neutral-700">{t("Latest price")}</p>
         {price ? (
           <>
             <div className="mt-1 flex items-center gap-2">
               <p className="text-[28px] font-bold leading-none tracking-tight">
-                {price.amount != null ? rm(price.amount) : "No amount"}
+                {price.amount != null ? rm(price.amount) : t("No amount")}
               </p>
               <span className={`rounded px-2 py-0.5 text-[11px] font-bold uppercase tracking-wide ${priceStatus.cls}`}>
-                {priceStatus.label}
+                {t(priceStatus.label)}
               </span>
             </div>
             <p className="mt-1.5 text-[12px] leading-snug text-neutral-800">{price.description}</p>
@@ -331,28 +437,34 @@ export default function DealPage() {
             </p>
             {price.earlier.length > 0 && (
               <p className="mt-1 text-[11px] text-neutral-700">
-                Earlier: {price.earlier.map((e) => (e.amount != null ? rm(e.amount) : e.description)).join(" → ")} →{" "}
+                {t("Earlier:")} {price.earlier.map((e) => (e.amount != null ? rm(e.amount) : e.description)).join(" → ")} →{" "}
                 <span className="font-semibold text-neutral-900">{price.amount != null ? rm(price.amount) : price.description}</span>
               </p>
             )}
             {priceStatus.label === "Pending" && (
-              <p className="mt-1.5 text-[11px] text-amber-800">Not agreed yet — the other side hasn&apos;t said yes to this price.</p>
+              <p className="mt-1.5 text-[11px] text-amber-800">{t("Not agreed yet — the other side hasn't said yes to this price.")}</p>
             )}
           </>
         ) : (
-          <p className="mt-1 text-[12px] leading-snug text-neutral-700">No price in the chat yet.</p>
+          <p className="mt-1 text-[12px] leading-snug text-neutral-700">{t("No price in the chat yet.")}</p>
         )}
       </div>
 
       {data.messages.length > 0 && (
         <div className="mt-2.5 rounded-xl border border-neutral-200 bg-white px-4 py-3">
-          <p className="text-[10px] font-semibold uppercase tracking-wide text-neutral-700">Deal summary</p>
+          <p className="text-[10px] font-semibold uppercase tracking-wide text-neutral-700">{t("Deal summary")}</p>
           {summaryError ? (
-            <p className="mt-1.5 text-[11px] leading-snug text-red-700">{summaryError}</p>
+            <p className="mt-1.5 text-[11px] leading-snug text-red-700">{t(summaryError)}</p>
           ) : summary === null ? (
-            <p className="mt-1.5 text-[11px] text-neutral-600">Writing the summary…</p>
+            <p className="mt-1.5 text-[11px] text-neutral-600">{t("Writing the summary…")}</p>
           ) : (
-            <SummaryBox summary={summary.summary} mentions={summary.mentions ?? null} compact />
+            <SummaryBox
+              summary={summary.summary}
+              mentions={summary.mentions ?? null}
+              agreed={summary.agreed ?? []}
+              open={summary.open ?? []}
+              compact
+            />
           )}
         </div>
       )}
@@ -362,7 +474,7 @@ export default function DealPage() {
           {data.deal.paid_at ? (
             <>
               <span className="rounded bg-green-100 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-green-800">
-                Paid
+                {t("Paid")}
               </span>
               <span className="flex-grow text-[12px] text-neutral-600">
                 {new Date(data.deal.paid_at).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" })}
@@ -372,18 +484,18 @@ export default function DealPage() {
                 disabled={savingPaid}
                 className="text-[11px] text-neutral-700 underline disabled:opacity-50"
               >
-                Undo
+                {t("Undo")}
               </button>
             </>
           ) : (
             <>
-              <span className="flex-grow text-[12px] text-neutral-600">Has the brand paid you?</span>
+              <span className="flex-grow text-[12px] text-neutral-600">{t("Has the brand paid you?")}</span>
               <button
                 onClick={() => setPaid(true)}
                 disabled={savingPaid}
                 className="rounded-lg bg-neutral-900 px-3 py-1.5 text-[12px] font-semibold text-white disabled:opacity-50"
               >
-                {savingPaid ? "Saving…" : "Mark as paid"}
+                {savingPaid ? t("Saving…") : t("Mark as paid")}
               </button>
             </>
           )}
@@ -394,9 +506,9 @@ export default function DealPage() {
         <div className="mt-2.5 rounded-xl border border-neutral-200 bg-white px-3 py-2.5">
           <div className="flex items-center gap-2">
             <span className="min-w-0 flex-grow">
-              <span className="block text-[13px] font-semibold text-neutral-900">Add chat screenshots</span>
+              <span className="block text-[13px] font-semibold text-neutral-900">{t("Add chat screenshots")}</span>
               <span className="block text-[11px] leading-snug text-neutral-700">
-                Xiaohongshu or any app. We read them and add only the new messages.
+                {t("Xiaohongshu or any app. We read them and add only the new messages.")}
               </span>
             </span>
             <label
@@ -404,7 +516,7 @@ export default function DealPage() {
                 scanning ? "bg-neutral-500" : "bg-neutral-900"
               }`}
             >
-              {scanning ? "Reading…" : "Upload"}
+              {scanning ? t("Reading…") : t("Upload")}
               <input
                 type="file"
                 accept="image/*"
@@ -424,6 +536,112 @@ export default function DealPage() {
         </div>
       )}
 
+      {!data.deal.is_demo && (data.sources?.length ?? 0) > 0 && (
+        <div className="mt-2.5 rounded-xl border border-neutral-200 bg-white px-3 py-2.5">
+          <p className="text-[10px] font-semibold uppercase tracking-wide text-neutral-700">{t("In this campaign")}</p>
+          <ul className="mt-1.5 divide-y divide-neutral-100">
+            {data.sources!.map((src) => {
+              const key = `${src.kind}|${src.ref ?? ""}`;
+              const inItem = data.messages.filter((m) =>
+                src.kind === "earlier"
+                  ? !(m.source && m.source_ref)
+                  : m.source === src.kind && m.source_ref === src.ref
+              );
+              const isOpen = choosing === key;
+              return (
+                <li key={key} className="py-1.5">
+                  <div className="flex items-center gap-2">
+                    <span className="min-w-0 flex-grow">
+                      <span className="block truncate text-[12px] font-medium text-neutral-900">{srcLabel(src.label)}</span>
+                      <span className="block text-[11px] text-neutral-700">
+                        {t(src.count === 1 ? "{n} message" : "{n} messages", { n: src.count })} ·{" "}
+                        {new Date(src.first).toLocaleDateString(undefined, { day: "numeric", month: "short" })}
+                        {src.first.slice(0, 10) !== src.last.slice(0, 10)
+                          ? ` – ${new Date(src.last).toLocaleDateString(undefined, { day: "numeric", month: "short" })}`
+                          : ""}
+                      </span>
+                    </span>
+                    <button
+                      onClick={() => {
+                        setChoosing(isOpen ? null : key);
+                        setPicked(new Set());
+                      }}
+                      aria-expanded={isOpen}
+                      className="shrink-0 rounded-md border border-neutral-300 px-2 py-1 text-[11px] font-medium text-neutral-800"
+                    >
+                      {isOpen ? t("Close") : t("Choose")}
+                    </button>
+                    <button
+                      onClick={() => removeSource(src)}
+                      aria-label={t("Delete all of {label}", { label: srcLabel(src.label) })}
+                      className="shrink-0 rounded-md border border-red-200 px-2 py-1 text-[11px] font-medium text-red-700"
+                    >
+                      {t("Delete all")}
+                    </button>
+                  </div>
+                  {isOpen && (
+                    <div className="mt-2 rounded-lg border border-neutral-200 bg-[#FBFAF8] p-2">
+                      <div className="flex items-center gap-2 pb-1.5">
+                        <label className="flex items-center gap-1.5 text-[11px] font-medium text-neutral-800">
+                          <input
+                            type="checkbox"
+                            className="accent-neutral-900"
+                            checked={inItem.length > 0 && inItem.every((m) => picked.has(m.id))}
+                            onChange={(e) => setPicked(e.target.checked ? new Set(inItem.map((m) => m.id)) : new Set())}
+                          />
+                          {t("Select all")}
+                        </label>
+                        <span className="flex-grow" />
+                        <button
+                          onClick={deletePicked}
+                          disabled={picked.size === 0}
+                          className="rounded-md bg-red-600 px-2.5 py-1 text-[11px] font-semibold text-white disabled:opacity-40"
+                        >
+                          {t("Delete {n} selected", { n: picked.size > 0 ? picked.size : "" })}
+                        </button>
+                      </div>
+                      <ul className="max-h-72 space-y-1 overflow-y-auto">
+                        {inItem.map((m) => (
+                          <li key={m.id}>
+                            <label className="flex cursor-pointer gap-2 rounded-md bg-white px-2 py-1.5">
+                              <input
+                                type="checkbox"
+                                className="mt-0.5 shrink-0 accent-neutral-900"
+                                checked={picked.has(m.id)}
+                                onChange={(e) => {
+                                  const next = new Set(picked);
+                                  if (e.target.checked) next.add(m.id);
+                                  else next.delete(m.id);
+                                  setPicked(next);
+                                }}
+                              />
+                              <span className="min-w-0">
+                                <span className="block text-[10px] font-semibold uppercase tracking-wide text-neutral-700">
+                                  {m.sender === "creator" ? t("Me") : t("Client")} ·{" "}
+                                  {new Date(m.sent_at).toLocaleString(undefined, {
+                                    day: "numeric",
+                                    month: "short",
+                                    hour: "2-digit",
+                                    minute: "2-digit",
+                                  })}
+                                </span>
+                                <span className="block whitespace-pre-wrap break-words text-[12px] leading-snug text-neutral-900">
+                                  {m.body}
+                                </span>
+                              </span>
+                            </label>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        </div>
+      )}
+
       {data.coverage.gaps.length > 0 && (
         <div className="mt-2.5 flex gap-2 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2.5">
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#B4530A" strokeWidth="2" className="mt-px shrink-0" aria-hidden="true">
@@ -432,13 +650,13 @@ export default function DealPage() {
           </svg>
           <span className="text-[11px] leading-snug text-amber-900">
             {data.coverage.gaps.map((g) => <span key={g} className="block font-semibold">{g}</span>)}
-            <span className="mt-0.5 block">Part of this deal may be on another app.</span>
+            <span className="mt-0.5 block">{t("Part of this deal may be on another app.")}</span>
           </span>
         </div>
       )}
 
       <section className="mt-3 space-y-3">
-          <p className="text-[11px] text-neutral-600">Every term links to the message it came from.</p>
+          <p className="text-[11px] text-neutral-600">{t("Every term links to the message it came from.")}</p>
           {(() => {
             const agreed = data.terms.filter((t) => t.status === "agreed");
             const pending = data.terms.filter((t) => t.status === "proposed" || t.status === "unclear");
@@ -457,18 +675,25 @@ export default function DealPage() {
             );
             return (
               <>
-                <Group title="Agreed" items={agreed} tone="text-green-700" />
-                <Group title="Pending" items={pending} tone="text-amber-700" />
-                <Group title="Declined" items={rejected} tone="text-neutral-700" />
+                <Group title={t("Agreed")} items={agreed} tone="text-green-700" />
+                <Group title={t("Pending")} items={pending} tone="text-amber-700" />
+                <Group title={t("Declined")} items={rejected} tone="text-neutral-700" />
                 {data.terms.length === 0 && (
                   <p className="rounded-xl border border-dashed p-6 text-center text-sm text-neutral-600">
-                    No terms extracted yet.
+                    {t("No terms extracted yet.")}
                   </p>
                 )}
                 {data.terms.length > 0 && missingKinds.length > 0 && (
                   <p className="rounded-xl border border-dashed border-neutral-300 bg-neutral-50 px-3 py-2.5 text-[11px] leading-snug text-neutral-600">
-                    <span className="font-semibold text-neutral-900">Never mentioned:</span>{" "}
-                    {missingKinds.join(" · ")}
+                    <span className="font-semibold text-neutral-900">{t("Never mentioned:")}</span>{" "}
+                    {missingKinds.map((k, i) => (
+                      <span key={k}>
+                        {i > 0 && " · "}
+                        <TermHint kind={k}>
+                          <span className="underline decoration-dotted underline-offset-2">{t(TERM_MEANING[k].label)}</span>
+                        </TermHint>
+                      </span>
+                    ))}
                   </p>
                 )}
               </>
@@ -483,6 +708,8 @@ const KINDS = ["deliverable", "fee", "deadline", "revisions", "usage_rights", "p
 const STATUSES = ["proposed", "agreed", "rejected", "unclear"] as const;
 
 /** One ledger term with an edit form. Demo deals stay read-only. */
+const STATUS_LABEL: Record<string, string> = { proposed: "Proposed", agreed: "Agreed", rejected: "Declined", unclear: "Unclear" };
+
 function TermCard({
   term,
   dealId,
@@ -496,6 +723,7 @@ function TermCard({
   demo: boolean;
   history: { id: string; description: string; amount: number | null }[];
 }) {
+  const { t } = useLang();
   const [editing, setEditing] = useState(false);
   const [kind, setKind] = useState(term.kind);
   const [description, setDescription] = useState(term.description);
@@ -529,16 +757,20 @@ function TermCard({
   return (
     <div className={`rounded-lg border border-l-[3px] bg-white px-3 py-2.5 ${STATUS_BAR[term.status]}`}>
       <div className="flex items-center gap-2">
-        <span className="text-[10px] font-semibold uppercase tracking-wide text-neutral-600">{term.kind.replace("_", " ")}</span>
+        <TermHint kind={term.kind}>
+          <span className="text-[10px] font-semibold uppercase tracking-wide text-neutral-600 underline decoration-dotted underline-offset-2">
+            {TERM_MEANING[term.kind] ? t(TERM_MEANING[term.kind].label) : term.kind.replace("_", " ")}
+          </span>
+        </TermHint>
         {term.status === "unclear" && (
-          <span className={`rounded px-1.5 py-0.5 text-[10px] font-medium ${STATUS_STYLE[term.status]}`}>unclear</span>
+          <span className={`rounded px-1.5 py-0.5 text-[10px] font-medium ${STATUS_STYLE[term.status]}`}>{t("unclear")}</span>
         )}
         <span className="flex-grow" />
         {term.amount != null && !editing && (
           <span className="text-sm font-bold tabular-nums">{rm(Number(term.amount))}</span>
         )}
         {!demo && !editing && (
-          <button onClick={() => setEditing(true)} className="text-[11px] font-medium text-neutral-700 underline">Edit</button>
+          <button onClick={() => setEditing(true)} className="text-[11px] font-medium text-neutral-700 underline">{t("Edit")}</button>
         )}
       </div>
       {!editing ? (
@@ -547,7 +779,7 @@ function TermCard({
           {history.length > 0 && (
             <details className="mt-1">
               <summary className="cursor-pointer text-[11px] text-neutral-600">
-                earlier: {history.map((h) => (h.amount != null ? rm(Number(h.amount)) : h.description)).join(" → ")}
+                {t("earlier:")} {history.map((h) => (h.amount != null ? rm(Number(h.amount)) : h.description)).join(" → ")}
               </summary>
               <ol className="mt-1 space-y-0.5 pl-4 text-[11px] text-neutral-600">
                 {history.map((h) => (
@@ -558,7 +790,7 @@ function TermCard({
           )}
           {term.messages && (
             <details className="mt-1.5">
-              <summary className="cursor-pointer text-[11px] text-neutral-700">Show source message</summary>
+              <summary className="cursor-pointer text-[11px] text-neutral-700">{t("Show source message")}</summary>
               <blockquote className="mt-1.5 rounded bg-neutral-50 p-2 text-[11px] leading-snug text-neutral-600">
                 “{term.quote}”
                 <br />
@@ -572,24 +804,24 @@ function TermCard({
       ) : (
         <div className="mt-3 space-y-2">
           <select value={kind} onChange={(e) => setKind(e.target.value)} className="w-full rounded-lg border p-2 text-sm">
-            {KINDS.map((k) => <option key={k} value={k}>{k.replace("_", " ")}</option>)}
+            {KINDS.map((k) => <option key={k} value={k}>{TERM_MEANING[k] ? t(TERM_MEANING[k].label) : k}</option>)}
           </select>
           <input
             value={description}
             onChange={(e) => setDescription(e.target.value)}
             className="w-full rounded-lg border p-2 text-sm"
-            placeholder="what was agreed"
+            placeholder={t("what was agreed")}
           />
           <div className="flex gap-2">
             <select value={status} onChange={(e) => setStatus(e.target.value as Term["status"])} className="flex-1 rounded-lg border p-2 text-sm">
-              {STATUSES.map((s) => <option key={s} value={s}>{s}</option>)}
+              {STATUSES.map((s) => <option key={s} value={s}>{t(STATUS_LABEL[s])}</option>)}
             </select>
             <input
               value={amount}
               onChange={(e) => setAmount(e.target.value)}
               inputMode="decimal"
               className="w-32 rounded-lg border p-2 text-sm"
-              placeholder="RM (blank = none)"
+              placeholder={t("RM (blank = none)")}
             />
           </div>
           {err && <p className="text-xs text-red-600">{err}</p>}
@@ -599,9 +831,9 @@ function TermCard({
               disabled={saving || !description}
               className="flex-1 rounded-lg bg-neutral-900 p-2 text-sm font-medium text-white disabled:opacity-40"
             >
-              {saving ? "Saving…" : "Save"}
+              {saving ? t("Saving…") : t("Save")}
             </button>
-            <button onClick={() => setEditing(false)} className="rounded-lg border p-2 text-sm">Cancel</button>
+            <button onClick={() => setEditing(false)} className="rounded-lg border p-2 text-sm">{t("Cancel")}</button>
           </div>
         </div>
       )}

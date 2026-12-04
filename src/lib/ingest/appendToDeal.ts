@@ -11,6 +11,8 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { extractTerms, getIlmuConfig, type LedgerMessage } from "../ilmu";
 import { redactMessages, redactNames } from "../redact";
 
+export type MessageSource = { kind: "chat" | "screenshots" | "note" | "import"; ref: string };
+
 export type AppendMessage = {
   externalId?: string;
   sender: "creator" | "client";
@@ -23,7 +25,14 @@ const CONTEXT_COUNT = 10;
 
 export async function appendToDeal(
   db: SupabaseClient,
-  input: { dealId: string; ownerId: string; messages: AppendMessage[]; names: string[] }
+  input: {
+    dealId: string;
+    ownerId: string;
+    messages: AppendMessage[];
+    names: string[];
+    /** where these messages came from (migration 0008), so the campaign can delete them as one item */
+    source?: MessageSource;
+  }
 ): Promise<{ added: number; termCount: number }> {
   const { dealId, ownerId, names } = input;
 
@@ -79,8 +88,7 @@ export async function appendToDeal(
   const terms = result.terms.filter((t) => t.sourceMessageIndex >= offset);
   const newIds = rows.map((r) => r.id);
 
-  const { error: insertErr } = await db.from("messages").insert(rows);
-  if (insertErr) throw new Error(insertErr.message);
+  await insertMessages(db, rows, input.source);
 
   if (terms.length > 0) {
     const { error: termErr } = await db.from("terms").insert(
@@ -101,4 +109,25 @@ export async function appendToDeal(
   await db.from("deals").update({ updated_at: new Date().toISOString() }).eq("id", dealId).eq("owner_id", ownerId);
 
   return { added: rows.length, termCount: terms.length };
+}
+
+/**
+ * Insert message rows with their source when given. Before migration 0008
+ * the source columns do not exist: the insert is retried without them, so
+ * nothing is lost, the messages just cannot be deleted as one item.
+ */
+export async function insertMessages(
+  db: SupabaseClient,
+  rows: Record<string, unknown>[],
+  source?: MessageSource
+): Promise<void> {
+  if (source) {
+    const { error } = await db
+      .from("messages")
+      .insert(rows.map((r) => ({ ...r, source: source.kind, source_ref: source.ref })));
+    if (!error) return;
+    if (!/source/.test(error.message)) throw new Error(error.message);
+  }
+  const { error } = await db.from("messages").insert(rows);
+  if (error) throw new Error(error.message);
 }

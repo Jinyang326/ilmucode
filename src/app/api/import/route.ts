@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { insertMessages } from "@/lib/ingest/appendToDeal";
 import { randomUUID } from "crypto";
 import { prepareChat } from "@/lib/importPrep";
 import { extractTerms, getIlmuConfig, IlmuError, type LedgerMessage } from "@/lib/ilmu";
@@ -64,16 +65,17 @@ export async function POST(req: NextRequest) {
     dealId = deal.id as string;
 
     // message ids are set here, so each term points at the right message without relying on insert order
-    const { error: msgErr } = await db.from("messages").insert(
+    await insertMessages(
+      db,
       redacted.map((m) => ({
         id: m.id,
         deal_id: dealId,
         sender: m.sender,
         sent_at: m.sentAt.toISOString(),
         body: m.body,
-      }))
+      })),
+      { kind: "import", ref: dealId as string }
     );
-    if (msgErr) throw new Error(msgErr.message);
 
     if (result.terms.length > 0) {
       const { error: termErr } = await db.from("terms").insert(

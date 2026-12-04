@@ -5,6 +5,7 @@ import { cleanTranscript, joinTranscripts, newLinesAfterOverlap, ScreenshotBodyS
 import { parsePlainText } from "@/lib/chatImport";
 import { redactMessages } from "@/lib/redact";
 import { appendToDeal } from "@/lib/ingest/appendToDeal";
+import { randomUUID } from "node:crypto";
 
 // screenshots are read one after another, then the new lines are extracted
 export const maxDuration = 300;
@@ -66,6 +67,8 @@ export async function POST(
       ownerId: deal.owner_id as string,
       messages: fresh.map((m, i) => ({ sender: m.sender, body: m.body, sentAt: new Date(start + i * 1000) })),
       names: [],
+      // one upload = one item the campaign can delete
+      source: { kind: "screenshots", ref: randomUUID() },
     });
     return NextResponse.json({ added: r.added, alreadySaved: read.length - fresh.length, read: read.length });
   } catch (e) {

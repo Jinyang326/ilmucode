@@ -4,6 +4,7 @@ import { Suspense, useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { bestCampaignMatch } from "@/lib/campaignMatch";
+import { LangToggle, useLang } from "@/lib/i18n";
 
 /**
  * The inbox: everything waiting for her answer, from the apps she synced.
@@ -176,6 +177,23 @@ async function syncErrors(res: Response): Promise<string | null> {
 }
 
 function InboxBody() {
+  const { t } = useLang();
+  /** a " · "-joined line from the data, translated part by part */
+  const tr = (line: string) =>
+    line
+      .split(" · ")
+      .map((part) => {
+        const y = part.match(/^yesterday (.+)$/);
+        if (y) return t("yesterday {time}", { time: y[1] });
+        const f = part.match(/^(\S+) followers$/);
+        if (f) return t("{n} followers", { n: f[1] });
+        const p = part.match(/^Profile says (.+)$/);
+        if (p) return t("Profile says {words}", { words: p[1] });
+        const m = part.match(/^First message: (.+)$/);
+        if (m) return t("First message: {why}", { why: m[1] });
+        return t(part);
+      })
+      .join(" · ");
   const sample = useSearchParams().get("sample") === "1";
   const [data, setData] = useState<InboxResponse | null>(null);
   const [signedOut, setSignedOut] = useState(false);
@@ -274,7 +292,7 @@ function InboxBody() {
       }
       const r = (await res.json()) as { dealId?: string };
       if (decision === "yes" && r.dealId) {
-        const name = choice === "new" ? newName.trim() || "the new campaign" : deals.find((d) => d.id === choice)?.client_name ?? "your campaign";
+        const name = choice === "new" ? newName.trim() || t("the new campaign") : deals.find((d) => d.id === choice)?.client_name ?? t("your campaign");
         setFiledNote({ dealId: r.dealId, name });
       }
       setPicking(null);
@@ -321,7 +339,7 @@ function InboxBody() {
   const noteItems = items.filter((i) => i.kind === "assign");
 
   async function noToAll() {
-    if (!confirm(`Say no to all ${otherItems.length} other chats? You won't see them again.`)) return;
+    if (!confirm(t("Say no to all {n} other chats? You won't see them again.", { n: otherItems.length }))) return;
     setError(null);
     setBusyId("all");
     try {
@@ -349,29 +367,29 @@ function InboxBody() {
                 <span className={`rounded px-1.5 py-0.5 text-[9px] font-bold uppercase text-white ${APP_COLOUR[item.app] ?? "bg-neutral-700"}`}>
                   {item.app}
                 </span>
-                <span className="min-w-0 flex-grow truncate text-[13px] font-semibold">{item.handle} messaged you</span>
+                <span className="min-w-0 flex-grow truncate text-[13px] font-semibold">{t("{name} messaged you", { name: item.handle })}</span>
                 {item.likely && (
                   <span className="shrink-0 rounded-full bg-green-100 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-green-800">
-                    Likely brand
+                    {t("Likely brand")}
                   </span>
                 )}
               </div>
-              <p className="mt-0.5 text-[11px] text-neutral-700">{item.reason}</p>
+              <p className="mt-0.5 text-[11px] text-neutral-700">{tr(item.reason)}</p>
               {item.why.length > 0 && (
                 <p className="mt-1 text-[11px] leading-snug text-neutral-800">
-                  <span className="font-semibold">Why: </span>
-                  {item.why.join(" · ")}
+                  <span className="font-semibold">{t("Why: ")}</span>
+                  {tr(item.why.join(" · "))}
                 </p>
               )}
-              <p className="mt-2 text-[13px] font-semibold">Is this a brand conversation?</p>
+              <p className="mt-2 text-[13px] font-semibold">{t("Is this a brand conversation?")}</p>
               <p className="mt-0.5 text-[11px] leading-snug text-neutral-700">
                 {item.prescreened
-                  ? "We only checked their first message to sort it. Say no and we won't read any more."
-                  : "We have not read this conversation. Say no and we never will."}
+                  ? t("We only checked their first message to sort it. Say no and we won't read any more.")
+                  : t("We have not read this conversation. Say no and we never will.")}
               </p>
               {picking === item.id ? (
                 <>
-                  <p className="mt-3 text-[12px] font-semibold">Which campaign?</p>
+                  <p className="mt-3 text-[12px] font-semibold">{t("Which campaign?")}</p>
                   <div className="mt-1.5 space-y-1.5">
                     <label
                       className={`flex cursor-pointer items-center gap-2 rounded-lg px-2.5 py-2 ${
@@ -385,20 +403,20 @@ function InboxBody() {
                         onChange={() => setChoice("new")}
                         className="accent-neutral-900"
                       />
-                      <span className="text-[12px] font-medium text-neutral-700">Create a new campaign</span>
+                      <span className="text-[12px] font-medium text-neutral-700">{t("Create a new campaign")}</span>
                     </label>
                     {choice === "new" && (
                       <input
                         value={newName}
                         onChange={(e) => setNewName(e.target.value)}
-                        placeholder="Campaign name, e.g. Glow Serum launch"
-                        aria-label="New campaign name"
+                        placeholder={t("Campaign name, e.g. Glow Serum launch")}
+                        aria-label={t("New campaign name")}
                         className="w-full rounded-lg border border-neutral-300 px-2.5 py-2 text-[12px]"
                       />
                     )}
                     {deals.length > 0 && (
                       <p className="pt-1 text-[10px] font-semibold uppercase tracking-wide text-neutral-600">
-                        Or add to an existing campaign
+                        {t("Or add to an existing campaign")}
                       </p>
                     )}
                     {deals.map((d) => (
@@ -425,14 +443,14 @@ function InboxBody() {
                       disabled={sample || busyId === item.id || (choice === "new" && !newName.trim())}
                       className="flex-grow rounded-lg bg-neutral-900 px-3 py-2 text-[12px] font-semibold text-white disabled:opacity-40"
                     >
-                      {busyId === item.id ? "Recording…" : "Start recording"}
+                      {busyId === item.id ? t("Recording…") : t("Start recording")}
                     </button>
                     <button
                       onClick={() => setPicking(null)}
                       disabled={busyId === item.id}
                       className="rounded-lg border border-neutral-300 bg-white px-3 py-2 text-[12px] font-semibold text-neutral-600"
                     >
-                      Back
+                      {t("Back")}
                     </button>
                   </div>
                 </>
@@ -442,14 +460,14 @@ function InboxBody() {
                     onClick={() => startPicking(item)}
                     className="flex-grow rounded-lg bg-neutral-900 px-3 py-2 text-[12px] font-semibold text-white"
                   >
-                    Yes, start recording
+                    {t("Yes, start recording")}
                   </button>
                   <button
                     onClick={() => !sample && decide(item.id, "no")}
                     disabled={busyId === item.id}
                     className="rounded-lg border border-neutral-300 bg-white px-3 py-2 text-[12px] font-semibold text-neutral-600 disabled:opacity-50"
                   >
-                    No
+                    {t("No")}
                   </button>
                 </div>
               )}
@@ -462,7 +480,7 @@ function InboxBody() {
                 </span>
                 <span className="text-[13px] font-semibold">{item.from}</span>
                 <span className="flex-grow text-[11px] text-neutral-700">
-                  {item.count} message{item.count === 1 ? "" : "s"} · {item.when}
+                  {t(item.count === 1 ? "{n} message" : "{n} messages", { n: item.count })} · {tr(item.when)}
                 </span>
               </div>
               {item.preview.length > 0 && (
@@ -471,7 +489,7 @@ function InboxBody() {
                 </div>
               )}
 
-              <p className="mt-3 text-[12px] font-semibold">Which campaign?</p>
+              <p className="mt-3 text-[12px] font-semibold">{t("Which campaign?")}</p>
               <div className="mt-1.5 space-y-1.5">
                 {deals.map((d) => (
                   <label
@@ -502,14 +520,14 @@ function InboxBody() {
                     onChange={() => setChoice("new")}
                     className="accent-neutral-900"
                   />
-                  <span className="text-[12px] font-medium text-neutral-600">Start a new campaign</span>
+                  <span className="text-[12px] font-medium text-neutral-600">{t("Start a new campaign")}</span>
                 </label>
                 {choice === "new" && (
                   <input
                     value={newName}
                     onChange={(e) => setNewName(e.target.value)}
-                    placeholder="Brand or client name"
-                    aria-label="New campaign name"
+                    placeholder={t("Brand or client name")}
+                    aria-label={t("New campaign name")}
                     className="w-full rounded-lg border border-neutral-300 px-2.5 py-2 text-[12px]"
                   />
                 )}
@@ -521,13 +539,13 @@ function InboxBody() {
                   disabled={sample || busyId === item.id}
                   className="flex-grow rounded-lg bg-neutral-900 px-3 py-2.5 text-[13px] font-semibold text-white disabled:opacity-40"
                 >
-                  {busyId === item.id ? "Filing…" : "File it"}
+                  {busyId === item.id ? t("Filing…") : t("File it")}
                 </button>
                 <button
                   onClick={() => setOpen(null)}
                   className="rounded-lg border border-neutral-300 bg-white px-3 py-2.5 text-[12px] font-semibold text-neutral-600"
                 >
-                  Close
+                  {t("Close")}
                 </button>
               </div>
             </div>
@@ -547,9 +565,9 @@ function InboxBody() {
               </span>
               <span className="min-w-0 flex-grow">
                 <span className="block truncate text-[13px] font-semibold">
-                  {item.from} · {item.count} message{item.count === 1 ? "" : "s"}
+                  {t(item.from)} · {t(item.count === 1 ? "{n} message" : "{n} messages", { n: item.count })}
                 </span>
-                <span className="block text-[11px] text-neutral-700">{item.when} · not filed yet</span>
+                <span className="block text-[11px] text-neutral-700">{tr(item.when)} · {t("not filed yet")}</span>
               </span>
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#525252" strokeWidth="2" className="shrink-0" aria-hidden="true">
                 <path d="M9 18l6-6-6-6" />
@@ -565,14 +583,15 @@ function InboxBody() {
             <path d="M15 18l-6-6 6-6" />
           </svg>
         </Link>
-        <h1 className="flex-grow text-[15px] font-semibold">Inbox</h1>
+        <h1 className="flex-grow text-[15px] font-semibold">{t("Inbox")}</h1>
+        <LangToggle />
         {!sample && (
           <button
             onClick={sync}
             disabled={syncing}
             className="text-[11px] font-medium text-neutral-700 underline disabled:no-underline disabled:opacity-60"
           >
-            {syncing ? "Syncing…" : "Sync"}
+            {syncing ? t("Syncing…") : t("Sync")}
           </button>
         )}
         {items.length > 0 && (
@@ -581,25 +600,24 @@ function InboxBody() {
       </header>
 
       <p className="mt-3 text-[11px] leading-snug text-neutral-700">
-        New people from the apps you synced land here. Answer each one once: yes starts recording the deal,
-        no and you won&apos;t see them again.
+        {t("New people from the apps you synced land here. Answer each one once: yes starts recording the deal, no and you won't see them again.")}
       </p>
 
       {!sample && prescreen !== null && (
         <div className="mt-2.5 rounded-xl border border-neutral-200 bg-white px-3 py-2.5">
           <div className="flex items-center gap-2">
             <span className="min-w-0 flex-grow">
-              <span className="block text-[13px] font-semibold text-neutral-900">Check first messages</span>
+              <span className="block text-[13px] font-semibold text-neutral-900">{t("Check first messages")}</span>
               <span className="block text-[11px] leading-snug text-neutral-700">
                 {prescreen
-                  ? "On — new chats are sorted by whether their first message is about work."
-                  : "Off — sorting uses public profile signs only."}
+                  ? t("On — new chats are sorted by whether their first message is about work.")
+                  : t("Off — sorting uses public profile signs only.")}
               </span>
             </span>
             <button
               role="switch"
               aria-checked={prescreen}
-              aria-label="Check first messages"
+              aria-label={t("Check first messages")}
               onClick={() => (prescreen ? savePrescreen(false) : setAskPrescreen(true))}
               className={`relative h-6 w-11 shrink-0 rounded-full transition-colors ${prescreen ? "bg-neutral-900" : "bg-neutral-300"}`}
             >
@@ -610,24 +628,24 @@ function InboxBody() {
           </div>
           {askPrescreen && (
             <div className="mt-2.5 rounded-lg bg-[#FBFAF8] px-3 py-2.5">
-              <p className="text-[12px] font-semibold text-neutral-900">Turn on first-message checks?</p>
+              <p className="text-[12px] font-semibold text-neutral-900">{t("Turn on first-message checks?")}</p>
               <ul className="mt-1 list-disc space-y-0.5 pl-4 text-[11px] leading-snug text-neutral-800">
-                <li>For each new chat, BriefCheck reads only the other person&apos;s first message, with names and numbers masked.</li>
-                <li>It keeps a yes/no and a few words (like &ldquo;asks about a paid Reel&rdquo;), never the message.</li>
-                <li>It applies to chats that arrive from now on. You can turn it off any time.</li>
+                <li>{t("For each new chat, BriefCheck reads only the other person's first message, with names and numbers masked.")}</li>
+                <li>{t("It keeps a yes/no and a few words (like “asks about a paid Reel”), never the message.")}</li>
+                <li>{t("It applies to chats that arrive from now on. You can turn it off any time.")}</li>
               </ul>
               <div className="mt-2 flex gap-2">
                 <button
                   onClick={() => savePrescreen(true)}
                   className="flex-grow rounded-lg bg-neutral-900 px-3 py-1.5 text-[12px] font-semibold text-white"
                 >
-                  Turn on
+                  {t("Turn on")}
                 </button>
                 <button
                   onClick={() => setAskPrescreen(false)}
                   className="rounded-lg border border-neutral-300 bg-white px-3 py-1.5 text-[12px] font-semibold text-neutral-800"
                 >
-                  Keep off
+                  {t("Keep off")}
                 </button>
               </div>
             </div>
@@ -651,32 +669,32 @@ function InboxBody() {
 
       {sample && (
         <p className="mt-2 rounded bg-blue-50 px-2.5 py-1.5 text-[11px] leading-snug text-blue-800">
-          Sample items — these are made up, to show the layout.
+          {t("Sample items — these are made up, to show the layout.")}
         </p>
       )}
       {filedNote && (
         <p className="mt-2 rounded bg-green-50 px-2.5 py-1.5 text-[11px] leading-snug text-green-800">
-          Recording into {filedNote.name}.{" "}
-          <Link href={`/deal/${filedNote.dealId}`} className="font-semibold underline">Open campaign</Link>
+          {t("Recording into {name}.", { name: filedNote.name })}{" "}
+          <Link href={`/deal/${filedNote.dealId}`} className="font-semibold underline">{t("Open campaign")}</Link>
         </p>
       )}
-      {error && <p className="mt-2 rounded bg-red-50 px-2.5 py-1.5 text-[11px] leading-snug text-red-700">{error}</p>}
+      {error && <p className="mt-2 rounded bg-red-50 px-2.5 py-1.5 text-[11px] leading-snug text-red-700">{t(error)}</p>}
       {needsReconnect && (
         <p className="mt-2 rounded bg-amber-50 px-2.5 py-1.5 text-[11px] leading-snug text-amber-800">
-          {APP_LABEL[needsReconnect.provider] ?? needsReconnect.provider} access expired —{" "}
-          <Link href="/" className="font-semibold underline">reconnect it on the home page</Link>.
+          {t("{app} access expired —", { app: APP_LABEL[needsReconnect.provider] ?? needsReconnect.provider })}{" "}
+          <Link href="/" className="font-semibold underline">{t("reconnect it on the home page")}</Link>.
         </p>
       )}
       {signedOut && (
         <p className="mt-2 text-[12px] text-neutral-600">
-          <Link href="/login" className="font-semibold underline">Sign in</Link> to see your inbox.
+          <Link href="/login" className="font-semibold underline">{t("Sign in")}</Link> {t("to see your inbox.")}
         </p>
       )}
 
       <div className="mt-3 space-y-2">
         {likelyItems.length > 0 && (
           <p className="pt-1 text-[11px] font-bold uppercase tracking-wide text-green-800">
-            Likely brand · {likelyItems.length}
+            {t("Likely brand")} · {likelyItems.length}
           </p>
         )}
         {likelyItems.map(renderItem)}
@@ -686,11 +704,10 @@ function InboxBody() {
         {otherItems.length > 0 && (
           <details open={likelyItems.length === 0} className="rounded-xl border border-neutral-200 bg-white px-3 py-2.5">
             <summary className="cursor-pointer text-[13px] font-semibold text-neutral-900">
-              Other chats · {otherItems.length}
+              {t("Other chats")} · {otherItems.length}
             </summary>
             <p className="mt-1.5 text-[11px] leading-snug text-neutral-700">
-              No brand signs on these. Brands sometimes write from a personal account or through an agent, so check
-              before you say no.
+              {t("No brand signs on these. Brands sometimes write from a personal account or through an agent, so check before you say no.")}
             </p>
             {!sample && (
               <button
@@ -698,7 +715,7 @@ function InboxBody() {
                 disabled={busyId !== null}
                 className="mt-2 rounded-lg border border-neutral-300 bg-white px-3 py-1.5 text-[12px] font-semibold text-neutral-800 disabled:opacity-50"
               >
-                No to all {otherItems.length}
+                {t("No to all {n}", { n: otherItems.length })}
               </button>
             )}
             <div className="mt-2 space-y-2">{otherItems.map(renderItem)}</div>
@@ -707,14 +724,14 @@ function InboxBody() {
 
         {items.length === 0 && !signedOut && (
           <div className="rounded-xl border border-dashed border-neutral-300 px-4 py-8 text-center">
-            <p className="text-[12px] text-neutral-600">{data || sample ? "Nothing waiting." : "Loading…"}</p>
+            <p className="text-[12px] text-neutral-600">{data || sample ? t("Nothing waiting.") : t("Loading…")}</p>
             {data && synced.length === 0 && (
               <p className="mt-1 text-[11px] leading-snug text-neutral-600">
-                No apps synced yet. <Link href="/" className="font-medium text-neutral-900 underline">Connect one on the home page</Link>.
+                {t("No apps synced yet.")} <Link href="/" className="font-medium text-neutral-900 underline">{t("Connect one on the home page")}</Link>.
               </p>
             )}
             <Link href="/inbox?sample=1" className="mt-2 inline-block text-[11px] font-medium text-neutral-900 underline">
-              See what it looks like
+              {t("See what it looks like")}
             </Link>
           </div>
         )}

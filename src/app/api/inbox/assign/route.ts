@@ -68,6 +68,7 @@ export async function POST(req: NextRequest) {
       ownerId: userId,
       messages: parsed,
       names: [],
+      source: { kind: "note", ref: body.itemId },
     });
 
     await db.from("inbox_items").update({ assigned_deal_id: dealId }).eq("id", body.itemId);

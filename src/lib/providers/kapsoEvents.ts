@@ -147,6 +147,7 @@ async function onMessageEvent(
     ownerId: (connection as { user_id: string }).user_id,
     messages: [sent],
     names,
+    source: { kind: "chat", ref: existing.id },
   });
 }
 

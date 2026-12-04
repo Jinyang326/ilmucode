@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import BrandLogo from "./BrandLogo";
+import { useLang } from "@/lib/i18n";
 
 /**
  * The home page's social media block: connect buttons, the apps she synced,
@@ -36,14 +37,14 @@ const APP_STYLE: Record<string, { hint: string }> = {
   wechat: { hint: "Notes you forward to your ClawBot" },
 };
 
-function syncedAgo(iso: string | null): string {
-  if (!iso) return "Not synced yet";
+function syncedAgo(iso: string | null, t: (en: string, vars?: Record<string, string | number>) => string): string {
+  if (!iso) return t("Not synced yet");
   const min = Math.round((Date.now() - new Date(iso).getTime()) / 60_000);
-  if (min < 1) return "Synced just now";
-  if (min < 60) return `Synced ${min} min ago`;
+  if (min < 1) return t("Synced just now");
+  if (min < 60) return t("Synced {n} min ago", { n: min });
   const h = Math.round(min / 60);
-  if (h < 24) return `Synced ${h} h ago`;
-  return `Synced ${new Date(iso).toLocaleDateString(undefined, { day: "numeric", month: "short" })}`;
+  if (h < 24) return t("Synced {n} h ago", { n: h });
+  return t("Synced {date}", { date: new Date(iso).toLocaleDateString(undefined, { day: "numeric", month: "short" }) });
 }
 
 const PROVIDERS = [
@@ -53,6 +54,7 @@ const PROVIDERS = [
 ];
 
 export default function Inbox({ signedIn }: { signedIn: boolean }) {
+  const { t } = useLang();
   const [data, setData] = useState<InboxData | null>(null);
   const [busy, setBusy] = useState(false);
   const [whatsappLink, setWhatsappLink] = useState<string | null>(null);
@@ -237,7 +239,7 @@ export default function Inbox({ signedIn }: { signedIn: boolean }) {
   return (
     <section className="mt-5">
       <div className="flex items-center justify-between">
-        <h2 className="text-[11px] font-bold uppercase tracking-wide text-neutral-700">Your social media</h2>
+        <h2 className="text-[11px] font-bold uppercase tracking-wide text-neutral-700">{t("Your social media")}</h2>
         {data.connections.length > 0 && (
           <button
             onClick={syncNow}
@@ -256,27 +258,27 @@ export default function Inbox({ signedIn }: { signedIn: boolean }) {
             >
               <path d="M21 12a9 9 0 1 1-2.64-6.36M21 4v5h-5" />
             </svg>
-            {busy ? "Syncing…" : "Sync now"}
+            {busy ? t("Syncing…") : t("Sync now")}
           </button>
         )}
       </div>
-      {error && <p className="mt-2 text-sm text-red-600">{error}</p>}
-      {connectError && <p className="mt-2 rounded-lg border border-amber-200 bg-amber-50 p-2 text-sm">{connectError}</p>}
+      {error && <p className="mt-2 text-sm text-red-600">{t(error)}</p>}
+      {connectError && <p className="mt-2 rounded-lg border border-amber-200 bg-amber-50 p-2 text-sm">{t(connectError)}</p>}
       {needsReconnect && (
         <p className="mt-2 rounded-lg border border-amber-200 bg-amber-50 p-2 text-sm">
-          {needsReconnect.provider === "instagram" ? "Reconnect Instagram" : "Reconnect a connection"} — its access expired.
+          {needsReconnect.provider === "instagram" ? t("Reconnect Instagram — its access expired.") : t("Reconnect a connection — its access expired.")}
         </p>
       )}
 
       {whatsappLink && (
-        <p className="mt-2 rounded-lg border p-2 text-sm">Opening the WhatsApp Business setup link…</p>
+        <p className="mt-2 rounded-lg border p-2 text-sm">{t("Opening the WhatsApp Business setup link…")}</p>
       )}
       {wechatQr && (
         <div className="mt-2 rounded-lg border p-3 text-sm">
-          <p>Scan this in WeChat to connect your ClawBot:</p>
+          <p>{t("Scan this in WeChat to connect your ClawBot:")}</p>
           {/* a base64 data URL the QR endpoint returns; next/image cannot optimize it */}
           {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src={`data:image/png;base64,${wechatQr.img}`} alt="WeChat login QR code" className="mt-2 h-48 w-48" />
+          <img src={`data:image/png;base64,${wechatQr.img}`} alt={t("WeChat login QR code")} className="mt-2 h-48 w-48" />
         </div>
       )}
       {wechatStatus?.includes("verification code") && wechatQr && (
@@ -292,17 +294,17 @@ export default function Inbox({ signedIn }: { signedIn: boolean }) {
             pattern="\d*"
             value={wechatVerifyCode ?? ""}
             onChange={(e) => setWechatVerifyCode(e.target.value)}
-            placeholder="Enter the number shown in WeChat"
+            placeholder={t("Enter the number shown in WeChat")}
             className="rounded-lg border px-2 py-1 text-sm"
-            aria-label="Enter the number shown in WeChat"
+            aria-label={t("Enter the number shown in WeChat")}
           />
           <button type="submit" className="rounded-lg border px-3 py-1.5 text-sm">
-            Submit
+            {t("Submit")}
           </button>
         </form>
       )}
-      {wechatStatus && <p className="mt-2 text-sm text-neutral-600">{wechatStatus}</p>}
-      {connectedNote && <p className="mt-2 text-sm text-green-700">{connectedNote}</p>}
+      {wechatStatus && <p className="mt-2 text-sm text-neutral-600">{t(wechatStatus)}</p>}
+      {connectedNote && <p className="mt-2 text-sm text-green-700">{t(connectedNote)}</p>}
 
       <ul className="mt-2 divide-y divide-neutral-100 overflow-hidden rounded-xl border border-neutral-200 bg-white">
         {PROVIDERS.map((p) => {
@@ -331,48 +333,48 @@ export default function Inbox({ signedIn }: { signedIn: boolean }) {
                   <span className="block text-[14px] font-semibold text-neutral-900">{p.label}</span>
                   <span className={`block truncate text-[12px] ${broken ? "text-amber-800" : "text-neutral-700"}`}>
                     {!conn
-                      ? style.hint
+                      ? t(style.hint)
                       : broken
-                        ? "Access expired — reconnect"
-                        : `${conn.display_name ? `${conn.display_name} · ` : ""}${syncedAgo(conn.last_synced_at)}`}
+                        ? t("Access expired — reconnect")
+                        : `${conn.display_name ? `${conn.display_name} · ` : ""}${syncedAgo(conn.last_synced_at, t)}`}
                   </span>
                 </span>
                 {!conn ? (
-                  connectButton("Connect")
+                  connectButton(t("Connect"))
                 ) : broken ? (
-                  connectButton("Reconnect")
+                  connectButton(t("Reconnect"))
                 ) : (
                   <span className="flex shrink-0 items-center gap-1 rounded-full bg-green-100 px-2.5 py-1 text-[12px] font-semibold text-green-800">
                     <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" aria-hidden="true">
                       <path d="M5 12l5 5L20 7" />
                     </svg>
-                    Connected
+                    {t("Connected")}
                   </span>
                 )}
               </div>
 
               {p.key === "whatsapp_business" && askWhatsApp && (
                 <div className="mt-2.5 rounded-lg border border-neutral-300 bg-[#FBFAF8] px-3 py-2.5">
-                  <p className="text-[13px] font-semibold text-neutral-900">Allow BriefCheck to read your WhatsApp Business chats?</p>
+                  <p className="text-[13px] font-semibold text-neutral-900">{t("Allow BriefCheck to read your WhatsApp Business chats?")}</p>
                   <ul className="mt-1.5 list-disc space-y-0.5 pl-4 text-[12px] leading-snug text-neutral-800">
-                    <li>New chats show up in your Inbox first. Nothing is read until you say yes to that chat.</li>
-                    <li>Names and phone numbers are masked before the AI reads anything.</li>
-                    <li>BriefCheck never sends a message for you.</li>
+                    <li>{t("New chats show up in your Inbox first. Nothing is read until you say yes to that chat.")}</li>
+                    <li>{t("Names and phone numbers are masked before the AI reads anything.")}</li>
+                    <li>{t("BriefCheck never sends a message for you.")}</li>
                   </ul>
-                  <p className="mt-1.5 text-[11px] text-neutral-700">You only need to answer this once.</p>
+                  <p className="mt-1.5 text-[11px] text-neutral-700">{t("You only need to answer this once.")}</p>
                   <div className="mt-2.5 flex gap-2">
                     <button
                       onClick={allowWhatsApp}
                       disabled={busy}
                       className="flex-grow rounded-lg bg-neutral-900 px-3 py-2 text-[13px] font-semibold text-white disabled:opacity-50"
                     >
-                      Allow and continue
+                      {t("Allow and continue")}
                     </button>
                     <button
                       onClick={() => setAskWhatsApp(false)}
                       className="rounded-lg border border-neutral-300 bg-white px-3 py-2 text-[13px] font-semibold text-neutral-800"
                     >
-                      Not now
+                      {t("Not now")}
                     </button>
                   </div>
                 </div>
@@ -387,7 +389,7 @@ export default function Inbox({ signedIn }: { signedIn: boolean }) {
         className="mt-3 flex items-center gap-2 rounded-xl border border-neutral-200 bg-white px-3 py-2.5"
       >
         <span className="flex-grow text-[13px] font-semibold">
-          {waiting > 0 ? `${waiting} waiting in your inbox` : "Inbox — nothing waiting"}
+          {waiting > 0 ? t("{n} waiting in your inbox", { n: waiting }) : t("Inbox — nothing waiting")}
         </span>
         {waiting > 0 && (
           <span className="rounded-full bg-amber-700 px-2 py-0.5 text-[11px] font-bold text-white">{waiting}</span>

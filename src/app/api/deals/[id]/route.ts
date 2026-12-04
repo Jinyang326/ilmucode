@@ -3,6 +3,7 @@ import { coverageGaps } from "@/lib/chatImport";
 import { loadDeal } from "@/lib/dealAccess";
 import { currentTerms } from "@/lib/currentTerms";
 import { alertsForRows } from "@/lib/alerts";
+import { groupSources } from "@/lib/messageSources";
 
 /**
  * GET /api/deals/:id — full deal payload for the ledger screen:
@@ -69,6 +70,36 @@ export async function GET(
         }
       : null;
 
+    // what was added to this campaign, as items she can delete; a synced
+    // chat is named after the person and the app it came from
+    const sourceItems = groupSources(messages.data ?? []);
+    const chatRefs = sourceItems.filter((x) => x.kind === "chat").map((x) => x.ref as string);
+    const chatLabel = new Map<string, string>();
+    if (chatRefs.length > 0) {
+      const { data: convs } = await db
+        .from("conversations")
+        .select("id, peer_name, peer_handle, connections(provider)")
+        .in("id", chatRefs);
+      const APP: Record<string, string> = { instagram: "Instagram", whatsapp_business: "WhatsApp", wechat: "WeChat" };
+      for (const c of (convs ?? []) as { id: string; peer_name: string | null; peer_handle: string | null; connections?: { provider?: string } | null }[]) {
+        const app = APP[c.connections?.provider ?? ""] ?? "Chat";
+        chatLabel.set(c.id, `${app} chat with ${c.peer_name || c.peer_handle || "someone"}`);
+      }
+    }
+    const sources = sourceItems.map((x) => ({
+      ...x,
+      label:
+        x.kind === "chat"
+          ? chatLabel.get(x.ref as string) ?? "Synced chat"
+          : x.kind === "screenshots"
+            ? "Screenshots"
+            : x.kind === "note"
+              ? "WeChat note"
+              : x.kind === "import"
+                ? "Imported chat"
+                : "Earlier messages",
+    }));
+
     const dates = [
       ...new Set((messages.data ?? []).map((m) => m.sent_at.slice(0, 10))),
     ].sort();
@@ -80,6 +111,7 @@ export async function GET(
       termHistory: Object.fromEntries(historyOf),
       alerts,
       latestPrice,
+      sources,
       coverage: {
         app: deal.app_source,
         dates,
@@ -89,4 +121,25 @@ export async function GET(
   } catch (e) {
     return NextResponse.json({ error: (e as Error).message }, { status: 500 });
   }
+}
+
+/** PATCH /api/deals/:id — the owner renames the campaign. Body: { name }. */
+export async function PATCH(
+  req: NextRequest,
+  { params }: { params: Promise<{ id: string }> }
+) {
+  const { id } = await params;
+  const access = await loadDeal(id, "write");
+  if (!access.ok) return access.response;
+  let body: { name?: unknown };
+  try {
+    body = await req.json();
+  } catch {
+    return NextResponse.json({ error: "body must be JSON" }, { status: 400 });
+  }
+  const name = typeof body.name === "string" ? body.name.trim().slice(0, 120) : "";
+  if (!name) return NextResponse.json({ error: "Give the campaign a name." }, { status: 400 });
+  const { error } = await access.db.from("deals").update({ client_name: name }).eq("id", id);
+  if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+  return NextResponse.json({ name });
 }

@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { supabaseBrowser } from "@/lib/supabaseBrowser";
 import { passwordRequirements, passwordMeetsRules } from "@/lib/loginRules";
+import { LangToggle, useLang } from "@/lib/i18n";
 
 /**
  * Email + password sign-in and sign-up. Supabase's built-in email only reaches
@@ -21,6 +22,7 @@ import { passwordRequirements, passwordMeetsRules } from "@/lib/loginRules";
 const TEAM_EMAIL = "jinyangwong3839@gmail.com";
 
 export default function LoginPage() {
+  const { t } = useLang();
   const router = useRouter();
   const [mode, setMode] = useState<"signin" | "signup">("signin");
   const [email, setEmail] = useState("");
@@ -63,13 +65,16 @@ export default function LoginPage() {
 
   return (
     <main className="mx-auto min-h-dvh max-w-md px-4 pb-16 pt-10">
-      <Link href="/" className="text-sm text-neutral-600">← Back</Link>
-      <h1 className="mt-2 text-2xl font-bold">{mode === "signin" ? "Sign in" : "Create an account"}</h1>
-      <p className="mt-1 text-sm text-neutral-700">Your deals are private to your account.</p>
+      <div className="flex items-center justify-between">
+        <Link href="/" className="text-sm text-neutral-600">{t("← Back")}</Link>
+        <LangToggle />
+      </div>
+      <h1 className="mt-2 text-2xl font-bold">{mode === "signin" ? t("Sign in") : t("Create an account")}</h1>
+      <p className="mt-1 text-sm text-neutral-700">{t("Your deals are private to your account.")}</p>
 
       <form onSubmit={submit} className="mt-6 space-y-4">
         <label className="block">
-          <span className="text-sm font-medium">Email</span>
+          <span className="text-sm font-medium">{t("Email")}</span>
           <input
             type="email"
             required
@@ -80,7 +85,7 @@ export default function LoginPage() {
           />
         </label>
         <label className="block">
-          <span className="text-sm font-medium">Password</span>
+          <span className="text-sm font-medium">{t("Password")}</span>
           <input
             type="password"
             required
@@ -96,20 +101,20 @@ export default function LoginPage() {
           <ul className="space-y-1 rounded-lg border p-3 text-xs">
             {rules.map((r) => (
               <li key={r.label} className={r.ok ? "text-green-700" : "text-neutral-700"}>
-                {r.ok ? "✓" : "•"} {r.label}
+                {r.ok ? "✓" : "•"} {t(r.label)}
               </li>
             ))}
           </ul>
         )}
 
-        {error && <p className="rounded-lg bg-red-50 p-3 text-sm text-red-700">{error}</p>}
+        {error && <p className="rounded-lg bg-red-50 p-3 text-sm text-red-700">{t(error)}</p>}
 
         <button
           type="submit"
           disabled={busy}
           className="w-full rounded-xl bg-neutral-900 p-4 font-semibold text-white disabled:opacity-40"
         >
-          {busy ? "Please wait…" : mode === "signin" ? "Sign in" : "Create account"}
+          {busy ? t("Please wait…") : mode === "signin" ? t("Sign in") : t("Create account")}
         </button>
       </form>
 
@@ -120,16 +125,16 @@ export default function LoginPage() {
         }}
         className="mt-4 w-full text-center text-sm text-neutral-700 underline"
       >
-        {mode === "signin" ? "No account yet? Create one" : "Already have an account? Sign in"}
+        {mode === "signin" ? t("No account yet? Create one") : t("Already have an account? Sign in")}
       </button>
 
       {mode === "signin" && (
         <p className="mt-4 text-center text-xs text-neutral-600">
-          Forgot your password? Email{" "}
+          {t("Forgot your password? Email")}{" "}
           <a href={`mailto:${TEAM_EMAIL}`} className="text-blue-600 underline">
             {TEAM_EMAIL}
           </a>{" "}
-          — we&apos;ll reset it for you in minutes.
+          {t("— we'll reset it for you in minutes.")}
         </p>
       )}
     </main>

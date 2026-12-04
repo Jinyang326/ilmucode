@@ -5,6 +5,7 @@ import Link from "next/link";
 import { supabaseBrowser } from "@/lib/supabaseBrowser";
 import Inbox from "./components/Inbox";
 import MoneyDonut, { type DonutSlice } from "./components/MoneyDonut";
+import { LangToggle, useLang } from "@/lib/i18n";
 
 type Deal = {
   id: string;
@@ -40,6 +41,7 @@ function shortDate(iso: string) {
 }
 
 export default function Home() {
+  const { t } = useLang();
   const [cards, setCards] = useState<Card[]>([]);
   const [demoDeal, setDemoDeal] = useState<Deal | null>(null);
   const [signedIn, setSignedIn] = useState<boolean | null>(null);
@@ -116,7 +118,7 @@ export default function Home() {
       body: JSON.stringify({ name }),
     });
     if (!res.ok) {
-      setCreateError(((await res.json().catch(() => ({}))) as { error?: string }).error ?? "Couldn't create it.");
+      setCreateError(((await res.json().catch(() => ({}))) as { error?: string }).error ?? t("Couldn't create it."));
       return;
     }
     setNewName("");
@@ -183,7 +185,7 @@ export default function Home() {
     if (rest.length > 0) {
       slices.push({
         key: "other",
-        label: `Other (${rest.length})`,
+        label: t("Other ({n})", { n: rest.length }),
         amount: rest.reduce((s, c) => s + (c.fee ?? 0), 0),
         colour: "#a3a3a3",
       });
@@ -194,20 +196,20 @@ export default function Home() {
   const chart =
     metric === "received"
       ? {
-          title: `Received in ${lastMonthRef.toLocaleDateString(undefined, { month: "long" })} · by campaign`,
-          slices: toSlices(receivedLastMonthCards, (c) => `Paid ${shortDate(c.paidAt as string)}`),
-          empty: "Nothing marked as paid last month. Open a campaign and tap “Mark as paid” when the brand pays.",
+          title: t("Received in {month} · by campaign", { month: lastMonthRef.toLocaleDateString(undefined, { month: "long" }) }),
+          slices: toSlices(receivedLastMonthCards, (c) => t("Paid {date}", { date: shortDate(c.paidAt as string) })),
+          empty: t("Nothing marked as paid last month. Open a campaign and tap “Mark as paid” when the brand pays."),
         }
       : metric === "agreed"
         ? {
-            title: "Agreed this month · by campaign",
+            title: t("Agreed this month · by campaign"),
             slices: toSlices(agreedThisMonthCards),
-            empty: "Nothing agreed yet this month.",
+            empty: t("Nothing agreed yet this month."),
           }
         : {
-            title: "Expected later · by campaign",
-            slices: toSlices(expectedLaterCards, (c) => (c.feeAgreed ? "Agreed — not paid yet" : "Still negotiating")),
-            empty: "No fee is waiting to come in. A campaign shows here once its chat names a fee.",
+            title: t("Expected later · by campaign"),
+            slices: toSlices(expectedLaterCards, (c) => (c.feeAgreed ? t("Agreed — not paid yet") : t("Still negotiating"))),
+            empty: t("No fee is waiting to come in. A campaign shows here once its chat names a fee."),
           };
 
   return (
@@ -215,17 +217,18 @@ export default function Home() {
       <header className="sticky top-0 z-10 -mx-4 flex items-center gap-2 border-b border-neutral-200 bg-white px-4 py-3">
         <h1 className="flex-grow text-[17px] font-bold">BriefCheck</h1>
         {signedIn === true && (
-          <button onClick={signOut} className="text-[11px] text-neutral-700 underline">Sign out</button>
+          <button onClick={signOut} className="text-[11px] text-neutral-700 underline">{t("Sign out")}</button>
         )}
         {signedIn === false && (
-          <Link href="/login" className="text-[11px] font-medium text-neutral-900 underline">Sign in</Link>
+          <Link href="/login" className="text-[11px] font-medium text-neutral-900 underline">{t("Sign in")}</Link>
         )}
         <Link
           href="/inbox"
           className="rounded-full border border-amber-300 bg-amber-50 px-2.5 py-1 text-[11px] font-semibold text-amber-800"
         >
-          Inbox
+          {t("Inbox")}
         </Link>
+        <LangToggle />
       </header>
 
       {view === "money" && (
@@ -233,9 +236,9 @@ export default function Home() {
           <section className="mt-3 grid grid-cols-3 gap-1.5">
             {(
               [
-                { key: "received", label: ["Received", "last month"], value: canShowReceived ? rm(receivedLastMonth) : "—" },
-                { key: "agreed", label: ["Agreed", "this month"], value: rm(agreedThisMonth) },
-                { key: "expected", label: ["Expected", "later"], value: rm(expectedLater) },
+                { key: "received", label: [t("Received"), t("last month")], value: canShowReceived ? rm(receivedLastMonth) : "—" },
+                { key: "agreed", label: [t("Agreed"), t("this month")], value: rm(agreedThisMonth) },
+                { key: "expected", label: [t("Expected"), t("later")], value: rm(expectedLater) },
               ] as const
             ).map((m) => (
               <button
@@ -265,7 +268,7 @@ export default function Home() {
               </button>
             ))}
           </section>
-          <p className="mt-1.5 text-[10px] text-neutral-600">Tap a box to chart it by campaign.</p>
+          <p className="mt-1.5 text-[10px] text-neutral-600">{t("Tap a box to chart it by campaign.")}</p>
 
           <div className="mt-3">
             <MoneyDonut title={chart.title} slices={chart.slices} empty={chart.empty} />
@@ -273,18 +276,18 @@ export default function Home() {
           {metric === "expected" && expectedLater > 0 && (
             <div className="mt-2 grid grid-cols-2 gap-1.5">
               <div className="rounded-xl border border-neutral-200 bg-white px-3 py-2">
-                <p className="text-[10px] font-semibold uppercase tracking-wide text-neutral-700">Agreed, not paid</p>
+                <p className="text-[10px] font-semibold uppercase tracking-wide text-neutral-700">{t("Agreed, not paid")}</p>
                 <p className="mt-0.5 text-[15px] font-bold tabular-nums text-neutral-900">{rm(expectedSure)}</p>
               </div>
               <div className="rounded-xl border border-amber-300 bg-amber-50 px-3 py-2">
-                <p className="text-[10px] font-semibold uppercase tracking-wide text-amber-800">Still negotiating</p>
+                <p className="text-[10px] font-semibold uppercase tracking-wide text-amber-800">{t("Still negotiating")}</p>
                 <p className="mt-0.5 text-[15px] font-bold tabular-nums text-amber-900">{rm(expectedMaybe)}</p>
               </div>
             </div>
           )}
           {metric !== "expected" && stillOpen > 0 && (
             <p className="mt-2 text-[11px] text-amber-800">
-              {stillOpen} campaign{stillOpen === 1 ? "" : "s"} still negotiating — counted under Expected later.
+              {t(stillOpen === 1 ? "{n} campaign still negotiating — counted under Expected later." : "{n} campaigns still negotiating — counted under Expected later.", { n: stillOpen })}
             </p>
           )}
         </>
@@ -297,9 +300,9 @@ export default function Home() {
           href={`/deal/${demoDeal.id}`}
           className="mt-2.5 flex items-center gap-2 rounded-xl border border-blue-200 bg-blue-50 px-3 py-2.5"
         >
-          <span className="flex-grow text-[13px] font-semibold text-blue-900">Try the demo deal</span>
+          <span className="flex-grow text-[13px] font-semibold text-blue-900">{t("Try the demo deal")}</span>
           <span className="rounded bg-blue-600 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wide text-white">
-            Sample
+            {t("Sample")}
           </span>
         </Link>
       )}
@@ -308,11 +311,11 @@ export default function Home() {
 
       <div className="mt-5 flex items-center gap-2">
         <h2 className="flex-grow text-[11px] font-bold uppercase tracking-wide text-neutral-700">
-          Campaigns{cards.length > 0 ? ` · ${cards.length}` : ""}
+          {t("Campaigns")}{cards.length > 0 ? ` · ${cards.length}` : ""}
         </h2>
         {signedIn === false ? (
           <Link href="/login" className="rounded-lg bg-neutral-900 px-2.5 py-1 text-[11px] font-semibold text-white">
-            + Create campaign
+            {t("+ Create campaign")}
           </Link>
         ) : (
           <button
@@ -322,7 +325,7 @@ export default function Home() {
             }}
             className="rounded-lg bg-neutral-900 px-2.5 py-1 text-[11px] font-semibold text-white"
           >
-            + Create campaign
+            {t("+ Create campaign")}
           </button>
         )}
       </div>
@@ -339,8 +342,8 @@ export default function Home() {
             autoFocus
             value={newName}
             onChange={(e) => setNewName(e.target.value)}
-            placeholder="Campaign name, e.g. Glow Serum launch"
-            aria-label="Campaign name"
+            placeholder={t("Campaign name, e.g. Glow Serum launch")}
+            aria-label={t("Campaign name")}
             className="min-w-0 flex-grow rounded-lg border border-neutral-300 bg-white px-2.5 py-2 text-[12px]"
           />
           <button
@@ -348,7 +351,7 @@ export default function Home() {
             disabled={!newName.trim()}
             className="rounded-lg bg-neutral-900 px-3 py-2 text-[12px] font-semibold text-white disabled:opacity-40"
           >
-            Create
+            {t("Create")}
           </button>
         </form>
       )}
@@ -368,7 +371,7 @@ export default function Home() {
                     c.feeAgreed ? "bg-green-100 text-green-800" : "bg-amber-100 text-amber-800"
                   }`}
                 >
-                  {c.feeAgreed ? "Agreed" : "Open"}
+                  {c.feeAgreed ? t("Agreed") : t("Open")}
                 </span>
               </div>
               <div className="mt-1.5 flex items-center gap-1.5 text-[11px] text-neutral-700">
@@ -376,16 +379,16 @@ export default function Home() {
                   {c.app_source}
                 </span>
                 <span className="flex-grow truncate">
-                  {c.messages} messages
+                  {t("{n} messages", { n: c.messages })}
                   {c.from && c.to ? ` · ${shortDate(c.from)} – ${shortDate(c.to)}` : ""}
                 </span>
                 {(c.openAlerts ?? 0) > 0 && (
                   <span className="shrink-0 rounded bg-red-100 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wide text-red-700">
-                    {c.openAlerts} open ask{c.openAlerts === 1 ? "" : "s"}
+                    {t(c.openAlerts === 1 ? "{n} open ask" : "{n} open asks", { n: c.openAlerts ?? 0 })}
                   </span>
                 )}
                 {c.missing > 0 && (
-                  <span className="shrink-0 font-semibold text-amber-700">{c.missing} gaps</span>
+                  <span className="shrink-0 font-semibold text-amber-700">{t("{n} gaps", { n: c.missing })}</span>
                 )}
               </div>
             </Link>
@@ -393,7 +396,7 @@ export default function Home() {
         ))}
         {cards.length === 0 && !loadingCards && (
           <li className="rounded-xl border border-dashed border-neutral-300 px-4 py-6 text-center text-[12px] leading-snug text-neutral-600">
-            No campaigns yet. Tap “+ Create campaign”, or say yes to a chat in your Inbox.
+            {t("No campaigns yet. Tap “+ Create campaign”, or say yes to a chat in your Inbox.")}
           </li>
         )}
       </ul>
@@ -401,7 +404,7 @@ export default function Home() {
       )}
 
       <nav
-        aria-label="Pages"
+        aria-label={t("Pages")}
         className="fixed inset-x-0 bottom-0 z-20 mx-auto flex max-w-md border-t border-neutral-200 bg-white pb-[env(safe-area-inset-bottom)]"
       >
         {(
@@ -409,19 +412,19 @@ export default function Home() {
             { key: "campaigns", label: "Campaigns", icon: "M4 6h16M4 12h16M4 18h10" },
             { key: "money", label: "Money", icon: "M12 3a9 9 0 1 0 9 9h-9z M14 3.2A9 9 0 0 1 20.8 10H14z" },
           ] as const
-        ).map((t) => (
+        ).map((tab) => (
           <button
-            key={t.key}
-            onClick={() => go(t.key)}
-            aria-current={view === t.key ? "page" : undefined}
+            key={tab.key}
+            onClick={() => go(tab.key)}
+            aria-current={view === tab.key ? "page" : undefined}
             className={`flex flex-1 flex-col items-center gap-0.5 py-2 text-[10px] font-semibold ${
-              view === t.key ? "text-neutral-900" : "text-neutral-600"
+              view === tab.key ? "text-neutral-900" : "text-neutral-600"
             }`}
           >
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
-              <path d={t.icon} />
+              <path d={tab.icon} />
             </svg>
-            {t.label}
+            {t(tab.label)}
           </button>
         ))}
       </nav>

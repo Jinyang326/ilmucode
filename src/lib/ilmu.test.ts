@@ -405,8 +405,25 @@ describe("parseSummary", () => {
     );
     expect(r).toEqual({
       summary: "Brand wants one Reel.",
+      agreed: [],
+      open: [],
       mentions: { fee: true, deliverables: true, deadline: false, usage_rights: false, payment: false, revisions: false },
     });
+  });
+
+  it("reads the agreed and open lists, keeps long text whole, caps open at 4", () => {
+    const long = "A skincare brand from Penang wants a three-video series for their new sunscreen launch next month.";
+    const r = parseSummary(
+      JSON.stringify({
+        summary: long,
+        agreed: ["RM800 for 1 Reel + 2 Stories", "  "],
+        open: ["Deadline not set", "No amount for the extra story", "Usage rights not discussed", "Payment date unknown", "Revisions not discussed"],
+        mentions: { fee: true, deliverables: true, deadline: false, usage_rights: false, payment: false, revisions: false },
+      })
+    );
+    expect(r?.summary).toBe(long);
+    expect(r?.agreed).toEqual(["RM800 for 1 Reel + 2 Stories"]);
+    expect(r?.open).toHaveLength(4);
   });
 
   it("returns null for a reply without every flag", () => {
