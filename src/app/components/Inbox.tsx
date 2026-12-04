@@ -441,15 +441,10 @@ export default function Inbox({ signedIn }: { signedIn: boolean }) {
               className={`flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-bold text-white ${className}`}
               title={t("{n} waiting on {app}", { n, app: label })}
             >
-              {label} {n}
+              {label}
             </Link>
           );
         })}
-        {waiting > 0 && (
-          <Link href="/inbox" className="rounded-full bg-amber-700 px-2 py-0.5 text-[11px] font-bold text-white">
-            {waiting}
-          </Link>
-        )}
         <Link href="/inbox" aria-label="open inbox">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#525252" strokeWidth="2" aria-hidden="true">
             <path d="M9 18l6-6-6-6" />
