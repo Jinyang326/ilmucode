@@ -122,6 +122,9 @@ function seeingFetch(handle: (seen: Seen) => Response) {
 const getupdatesBody = (msgs: unknown[], cursor = "buf-next") =>
   new Response(JSON.stringify({ ret: 0, msgs, get_updates_buf: cursor }));
 
+/** Find a fetch call by endpoint (notifystart runs before getupdates now). */
+const callTo = (calls: Seen[], endpoint: string) => calls.find((c) => c.url.pathname.includes(endpoint))!;
+
 // fresh per call: a Response body is single-use and the OCR path can retry
 const ocrResponse = () =>
   new Response(JSON.stringify({ choices: [{ message: { content: "Client: RM500 for 1 video" } }] }));
@@ -169,6 +172,65 @@ describe("checkQrStatus", () => {
     expect(stored).not.toContain("made-up-bot-token");
   });
 
+  it("posts notifystart to the bot's own baseurl with the bot token after the upsert", async () => {
+    const { db, connectionsUpserts } = fakeDb();
+    const { calls, mock } = seeingFetch(() =>
+      new Response(
+        JSON.stringify({
+          status: "confirmed",
+          bot_token: "made-up-bot-token",
+          ilink_bot_id: "ilink-bot-1",
+          baseurl: "https://szextshort.weixin.qq.com",
+        })
+      )
+    );
+    vi.stubGlobal("fetch", mock);
+    const r = await checkQrStatus(db as never, "user-1", "qr-made-up");
+    expect(r).toEqual({ status: "confirmed", connectionStored: true });
+    const notify = callTo(calls, "notifystart");
+    // after the upsert: it is the only other call besides the status poll
+    expect(calls.map((c) => c.url.pathname)).toEqual([
+      expect.stringContaining("get_qrcode_status"),
+      expect.stringContaining("notifystart"),
+    ]);
+    expect(notify.method).toBe("POST");
+    expect(notify.url.host).toBe("szextshort.weixin.qq.com");
+    expect(notify.headers.Authorization).toBe("Bearer made-up-bot-token");
+    expect(JSON.parse(notify.body!)).toEqual({
+      base_info: { channel_version: "2.4.10", bot_agent: "BriefCheck" },
+    });
+    expect(connectionsUpserts).toHaveLength(1);
+  });
+
+  it("still confirms when notifystart fails (HTTP 500 or ret != 0)", async () => {
+    for (const reply of [new Response("oops", { status: 500 }), new Response(JSON.stringify({ ret: -1 }))]) {
+      const { db } = fakeDb();
+      vi.stubGlobal(
+        "fetch",
+        seeingFetch((seen) =>
+          seen.url.pathname.includes("notifystart")
+            ? reply
+            : new Response(
+                JSON.stringify({
+                  status: "confirmed",
+                  bot_token: "made-up-bot-token",
+                  ilink_bot_id: "ilink-bot-1",
+                  baseurl: "https://szextshort.weixin.qq.com",
+                })
+              )
+        ).mock
+      );
+      const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+      try {
+        const r = await checkQrStatus(db as never, "user-1", "qr-made-up");
+        expect(r).toEqual({ status: "confirmed", connectionStored: true });
+        expect(errSpy).toHaveBeenCalled();
+      } finally {
+        errSpy.mockRestore();
+      }
+    }
+  });
+
   it("reports scaned_but_redirect with the redirect host", async () => {
     const { db } = fakeDb();
     vi.stubGlobal(
@@ -204,6 +266,54 @@ describe("checkQrStatus", () => {
 });
 
 describe("syncWeChat", () => {
+  it("calls notifystart before getupdates, on the bot's own base with the token", async () => {
+    const { db } = fakeDb();
+    const { calls, mock } = seeingFetch(() => getupdatesBody([]));
+    vi.stubGlobal("fetch", mock);
+    const conn = connection();
+    conn.token_encrypted = seal(
+      JSON.stringify({ token: "made-up-bot-token", baseurl: "https://szextshort.weixin.qq.com" })
+    );
+    await syncWeChat(db as never, conn);
+    const notify = callTo(calls, "notifystart");
+    expect(calls.map((c) => c.url.pathname)).toEqual([
+      expect.stringContaining("notifystart"),
+      expect.stringContaining("getupdates"),
+    ]);
+    expect(notify.method).toBe("POST");
+    expect(notify.url.host).toBe("szextshort.weixin.qq.com");
+    expect(notify.headers.Authorization).toBe("Bearer made-up-bot-token");
+    expect(JSON.parse(notify.body!)).toEqual({
+      base_info: { channel_version: "2.4.10", bot_agent: "BriefCheck" },
+    });
+  });
+
+  it("a notifystart failure does not stop the sync (items still stored)", async () => {
+    const { db, insertedItems, connectionUpdates } = fakeDb();
+    vi.stubGlobal(
+      "fetch",
+      seeingFetch((seen) =>
+        seen.url.pathname.includes("notifystart")
+          ? new Response("oops", { status: 500 })
+          : getupdatesBody([
+              {
+                message_id: "wx-mid-ns",
+                item_list: [{ type: 1, msg_id: "i-ns", text_item: { text: "still syncs" } }],
+              },
+            ])
+      ).mock
+    );
+    const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const r = await syncWeChat(db as never, connection());
+      expect(r).toEqual({ newItems: 1 });
+      expect(insertedItems[0].masked_text).toBe("still syncs");
+      expect(connectionUpdates.at(-1)?.patch).toMatchObject({ sync_cursor: "buf-next" });
+    } finally {
+      errSpy.mockRestore();
+    }
+  });
+
   it("turns text items into masked inbox items with the connection's user id", async () => {
     const { db, insertedItems, connectionUpdates } = fakeDb();
     vi.stubGlobal(
@@ -236,16 +346,16 @@ describe("syncWeChat", () => {
       JSON.stringify({ token: "made-up-bot-token", baseurl: "https://szextshort.weixin.qq.com" })
     );
     await syncWeChat(db as never, conn);
-    expect(calls[0].url.host).toBe("szextshort.weixin.qq.com");
-    expect(calls[0].url.pathname).toContain("getupdates");
-    const body = JSON.parse(calls[0].body!);
+    const getupdates = callTo(calls, "getupdates");
+    expect(getupdates.url.host).toBe("szextshort.weixin.qq.com");
+    const body = JSON.parse(getupdates.body!);
     expect(body).toMatchObject({
       get_updates_buf: "cursor-made-up",
       base_info: { channel_version: "2.4.10", bot_agent: "BriefCheck" },
     });
-    expect(calls[0].headers.AuthorizationType).toBe("ilink_bot_token");
-    expect(calls[0].headers.Authorization).toContain("Bearer ");
-    expect(calls[0].headers["X-WECHAT-UIN"]).toBeTruthy();
+    expect(getupdates.headers.AuthorizationType).toBe("ilink_bot_token");
+    expect(getupdates.headers.Authorization).toContain("Bearer ");
+    expect(getupdates.headers["X-WECHAT-UIN"]).toBeTruthy();
   });
 
   it("falls back to the default host when the stored baseurl is not a Tencent host", async () => {
@@ -256,7 +366,7 @@ describe("syncWeChat", () => {
     // swap the sealed payload for one with a hostile baseurl
     conn.token_encrypted = seal(JSON.stringify({ token: "made-up-bot-token", baseurl: "https://evil.example.test" }));
     await syncWeChat(db as never, conn);
-    expect(calls[0].url.host).toBe(new URL(ILINK_API_URL).host);
+    expect(callTo(calls, "getupdates").url.host).toBe(new URL(ILINK_API_URL).host);
   });
 
   it("treats a getupdates timeout as no new messages, cursor unchanged", async () => {
@@ -424,13 +534,70 @@ describe("syncWeChat", () => {
   });
 
   it("stores nothing and throws on an unknown token (session error)", async () => {
-    const { db, insertedItems } = fakeDb();
+    const { db, insertedItems, connectionUpdates } = fakeDb();
     vi.stubGlobal(
       "fetch",
-      vi.fn(async () => new Response(JSON.stringify({ errcode: -14, errmsg: "session timeout" })))
+      vi.fn(async (input: RequestInfo | URL) =>
+        new URL(String(input)).pathname.includes("notifystart")
+          ? new Response(JSON.stringify({ ret: 0 }))
+          : new Response(JSON.stringify({ errcode: -14, errmsg: "session timeout" }))
+      )
     );
     const err = await syncWeChat(db as never, connection()).catch((e) => e);
     expect((err as Error).message).toContain("getupdates");
+    // the connection is marked error so she is prompted to reconnect
+    expect(connectionUpdates.at(-1)?.patch).toMatchObject({ status: "error" });
+    expect(insertedItems).toHaveLength(0);
+  });
+
+  it("marks the connection error and throws on ret 0 with errcode -14", async () => {
+    const { db, insertedItems, connectionUpdates } = fakeDb();
+    vi.stubGlobal(
+      "fetch",
+      seeingFetch((seen) =>
+        seen.url.pathname.includes("notifystart")
+          ? new Response(JSON.stringify({ ret: 0 }))
+          : new Response(JSON.stringify({ ret: 0, errcode: -14 }))
+      ).mock
+    );
+    const err = await syncWeChat(db as never, connection({ sync_cursor: "cursor-made-up" })).catch((e) => e);
+    expect((err as Error).message).toContain("reconnect");
+    expect(connectionUpdates.at(-1)?.patch).toEqual({ status: "error" });
+    expect(insertedItems).toHaveLength(0);
+    expect(connectionUpdates).toHaveLength(1);
+  });
+
+  it("marks the connection error and throws on ret -14 (no errcode)", async () => {
+    const { db, insertedItems, connectionUpdates } = fakeDb();
+    vi.stubGlobal(
+      "fetch",
+      seeingFetch((seen) =>
+        seen.url.pathname.includes("notifystart")
+          ? new Response(JSON.stringify({ ret: 0 }))
+          : new Response(JSON.stringify({ ret: -14 }))
+      ).mock
+    );
+    const err = await syncWeChat(db as never, connection({ sync_cursor: "cursor-made-up" })).catch((e) => e);
+    expect((err as Error).message).toContain("reconnect");
+    expect(connectionUpdates.at(-1)?.patch).toEqual({ status: "error" });
+    // nothing stored and the cursor stays unchanged
+    expect(insertedItems).toHaveLength(0);
+    expect(connectionUpdates).toHaveLength(1);
+  });
+
+  it("throws on ret -2 without changing the connection status", async () => {
+    const { db, insertedItems, connectionUpdates } = fakeDb();
+    vi.stubGlobal(
+      "fetch",
+      seeingFetch((seen) =>
+        seen.url.pathname.includes("notifystart")
+          ? new Response(JSON.stringify({ ret: 0 }))
+          : new Response(JSON.stringify({ ret: -2 }))
+      ).mock
+    );
+    const err = await syncWeChat(db as never, connection({ sync_cursor: "cursor-made-up" })).catch((e) => e);
+    expect((err as Error).message).toContain("getupdates");
+    expect(connectionUpdates).toHaveLength(0);
     expect(insertedItems).toHaveLength(0);
   });
 

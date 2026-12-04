@@ -2,6 +2,9 @@ import { NextRequest, NextResponse } from "next/server";
 import { currentUserId, supabaseAdmin } from "@/lib/supabase";
 import { checkQrStatus, isAllowedIlinkHost } from "@/lib/providers/wechat";
 
+/** The QR status long-poll can wait up to 20 s, so allow a longer run. */
+export const maxDuration = 60;
+
 /**
  * GET /api/connect/wechat/status?qrcode=…&host=…&verify_code=… — signed-in
  * creators only. Long-polls the QR status (≤ 20 s); on confirmed the
