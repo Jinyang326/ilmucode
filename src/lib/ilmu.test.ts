@@ -4,6 +4,7 @@ import path from "node:path";
 import {
   DEFAULT_BASE_URL,
   parseSummary,
+  parsePrescreen,
   EXTRACTION_SYSTEM_PROMPT,
   MAX_MESSAGES_PER_CALL,
   MODEL_FALLBACK,
@@ -411,5 +412,18 @@ describe("parseSummary", () => {
   it("returns null for a reply without every flag", () => {
     expect(parseSummary('{"summary":"hi","mentions":{"fee":true}}')).toBeNull();
     expect(parseSummary("not json")).toBeNull();
+  });
+});
+
+describe("parsePrescreen", () => {
+  it("reads work and a short reason", () => {
+    expect(parsePrescreen('{"work":true,"why":"asks about a paid Reel collab"}')).toEqual({
+      work: true,
+      why: "asks about a paid Reel collab",
+    });
+  });
+  it("returns null for anything else", () => {
+    expect(parsePrescreen('{"work":"yes"}')).toBeNull();
+    expect(parsePrescreen("hello")).toBeNull();
   });
 });

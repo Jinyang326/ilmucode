@@ -405,3 +405,43 @@ export async function summarizeConversation(
   }
   throw lastErr ?? new Error("summary failed");
 }
+
+const PrescreenSchema = z.object({ work: z.boolean(), why: z.string() });
+export type Prescreen = { work: boolean; why: string };
+
+export const PRESCREEN_SYSTEM_PROMPT = `A content creator got a new chat. You see only the other person's first message (it may mix English, Chinese and Malay).
+Decide if it is about paid work for her: a brand, shop, agency, PR, talent manager, headhunter or anyone offering a collaboration, sponsorship, campaign, event or job counts as work. Friends, family, fans, small talk and spam do not.
+Reply with JSON only, no code fences: {"work":true|false,"why":"..."}
+"why": at most 8 plain English words describing the request, e.g. "asks about a paid Reel collab" or "small talk from a friend". Never copy names, numbers or the message itself.`;
+
+export function parsePrescreen(raw: string): Prescreen | null {
+  let json: unknown;
+  try {
+    json = JSON.parse(stripCodeFences(raw));
+  } catch {
+    return null;
+  }
+  const parsed = PrescreenSchema.safeParse(json);
+  if (!parsed.success) return null;
+  return { work: parsed.data.work, why: parsed.data.why.trim().slice(0, 80) };
+}
+
+/**
+ * The optional first-message check (only when she turned it on): is this new
+ * chat about work? The text must already be masked; only the answer is kept.
+ */
+export async function prescreenFirstMessage(cfg: IlmuConfig, maskedText: string): Promise<Prescreen> {
+  let lastErr: Error | null = null;
+  for (const model of [MODEL_PRIMARY, MODEL_FALLBACK]) {
+    try {
+      const raw = await callIlmu(cfg, model, PRESCREEN_SYSTEM_PROMPT, maskedText.slice(0, 1000), { maxTokens: 120, json: true });
+      const parsed = parsePrescreen(raw);
+      if (parsed) return parsed;
+      lastErr = new Error(`ILMU ${model} returned a check that is not valid JSON`);
+    } catch (e) {
+      if (e instanceof IlmuError && e.isBilling) throw e;
+      lastErr = e as Error;
+    }
+  }
+  throw lastErr ?? new Error("first-message check failed");
+}

@@ -3,6 +3,7 @@ import {
   MAX_SCREENSHOTS,
   MAX_TOTAL_BASE64,
   ScreenshotBodySchema,
+  newLinesAfterOverlap,
   cleanTranscript,
   fitWithin,
   joinTranscripts,
@@ -126,5 +127,35 @@ describe("fitWithin", () => {
   it("rounds to whole pixels", () => {
     // 1333 x 3200 at scale 0.5 is 666.5 x 1600
     expect(fitWithin(1333, 3200, 1600)).toEqual({ width: 667, height: 1600 });
+  });
+});
+
+describe("newLinesAfterOverlap", () => {
+  const saved = [
+    { sender: "client" as const, body: "Hi, one video for RM500?" },
+    { sender: "creator" as const, body: "ok can" },
+  ];
+
+  it("keeps only the lines after the overlap with what is saved", () => {
+    const shot = [
+      { sender: "creator" as const, body: "OK  can" },
+      { sender: "client" as const, body: "Can add one story?" },
+      { sender: "creator" as const, body: "RM150 for that" },
+    ];
+    expect(newLinesAfterOverlap(saved, shot).map((m) => m.body)).toEqual(["Can add one story?", "RM150 for that"]);
+  });
+
+  it("everything is new when nothing overlaps", () => {
+    const shot = [{ sender: "client" as const, body: "Deadline Friday" }];
+    expect(newLinesAfterOverlap(saved, shot)).toHaveLength(1);
+  });
+
+  it("nothing is new when the screenshot is all old", () => {
+    expect(newLinesAfterOverlap(saved, saved)).toHaveLength(0);
+  });
+
+  it("the same words from the other side are not a match", () => {
+    const shot = [{ sender: "client" as const, body: "ok can" }];
+    expect(newLinesAfterOverlap(saved, shot)).toHaveLength(1);
   });
 });

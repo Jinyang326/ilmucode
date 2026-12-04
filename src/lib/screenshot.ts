@@ -98,3 +98,26 @@ export function fitWithin(
   const scale = maxSide / longest;
   return { width: Math.round(width * scale), height: Math.round(height * scale) };
 }
+
+type Line = { sender: "creator" | "client"; body: string };
+
+function lineKey(m: Line): string {
+  return `${m.sender}|${m.body.toLowerCase().replace(/\s+/g, " ").trim()}`;
+}
+
+/**
+ * Only the part of a new screenshot transcript that is not in the campaign
+ * yet. Screenshots usually overlap what was saved before, so everything up to
+ * the LAST incoming line that matches one of the campaign's recent messages
+ * (same sender, same text) is treated as already saved, and only the lines
+ * after it are new. No match at all: every line is new. Compare masked text
+ * with masked text.
+ */
+export function newLinesAfterOverlap<T extends Line>(existing: Line[], incoming: T[], window = 40): T[] {
+  const recent = new Set(existing.slice(-window).map(lineKey));
+  let lastSeen = -1;
+  incoming.forEach((m, i) => {
+    if (recent.has(lineKey(m))) lastSeen = i;
+  });
+  return incoming.slice(lastSeen + 1);
+}

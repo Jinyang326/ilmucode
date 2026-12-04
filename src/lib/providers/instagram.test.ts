@@ -19,6 +19,8 @@ type FakeDb = {
   connectionsUpdates: Record<string, unknown>[];
   insertedMessages: Record<string, unknown>[];
   insertedTerms: Record<string, unknown>[];
+  /** user_settings.prescreen for user-1 */
+  prescreen?: boolean;
 };
 
 function fakeDb(): { db: unknown; state: FakeDb } {
@@ -76,6 +78,8 @@ function fakeDb(): { db: unknown; state: FakeDb } {
           data = state.insertedMessages.map((row) => ({ external_id: row.external_id, sender: row.sender, body: row.body }));
         } else if (table === "deals") {
           data = null;
+        } else if (table === "user_settings") {
+          data = state.prescreen ? { prescreen: true } : null;
         }
         return Promise.resolve({ data, error: null }).then(onOk);
       };
@@ -214,6 +218,60 @@ describe("syncInstagram", () => {
     expect(graph.calls.some((c) => c.path === `/${PEER_ID}`)).toBe(true);
     // and last_synced_at was stamped
     expect(state.connectionsUpdates.at(-1)).toMatchObject({ last_synced_at: expect.any(String) });
+  });
+
+  it("with the first-message check on: reads their newest message once, stores only the answer", async () => {
+    const { db, state } = fakeDb();
+    state.prescreen = true;
+    // ILMU's answer for the check; the graph mock passes non-graph hosts here
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => json({ choices: [{ message: { content: '{"work":true,"why":"asks about a paid video"}' } }] }))
+    );
+    const graph = graphHandler({
+      conversations: [{ id: "t-1000000001_1", updated_time: "2026-12-01T10:00:00+0000" }],
+      messages: [
+        {
+          conversationId: "t-1000000001_1",
+          messages: [
+            { id: "mid-1", from: PEER_ID, to: IG_ACCOUNT, created_time: "2026-12-01T10:00:00+0000", message: "hi, one video for RM500?" },
+          ],
+        },
+      ],
+      profiles: {
+        [PEER_ID]: { username: "glow_pr_agency", name: "Glow PR", is_user_follow_business: false, is_business_follow_user: false },
+      },
+    });
+    vi.stubGlobal("fetch", graph.fetchMock);
+
+    await syncInstagram(db as never, connection());
+    // the check asked for at most 5 messages' sender and text
+    expect(graph.calls.some((c) => c.params.get("fields") === "messages.limit(5){from,message}")).toBe(true);
+    expect(state.conversations[0]).toMatchObject({
+      prescreen_work: true,
+      prescreen_reason: "asks about a paid video",
+      peer_keywords: ["agency", "pr"],
+    });
+    // nothing from the chat is stored before a yes
+    expect(state.insertedMessages).toHaveLength(0);
+  });
+
+  it("with the check off (the default) no text is requested", async () => {
+    const { db } = fakeDb();
+    const graph = graphHandler({
+      conversations: [{ id: "t-1000000001_1", updated_time: "2026-12-01T10:00:00+0000" }],
+      messages: [
+        {
+          conversationId: "t-1000000001_1",
+          messages: [{ id: "mid-1", from: PEER_ID, to: IG_ACCOUNT, created_time: "2026-12-01T10:00:00+0000", message: "hi" }],
+        },
+      ],
+      profiles: { [PEER_ID]: { username: "someone", name: "Someone", is_user_follow_business: true, is_business_follow_user: true } },
+    });
+    vi.stubGlobal("fetch", graph.fetchMock);
+    await syncInstagram(db as never, connection());
+    const TEXT_FIELD = /(?:^|,|\{)message(?:,|\}|$)/;
+    expect(graph.calls.some((c) => TEXT_FIELD.test(c.params.get("fields") ?? ""))).toBe(false);
   });
 
   it("appends messages with the right senders when consent is yes", async () => {

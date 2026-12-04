@@ -3,6 +3,7 @@
 import { Suspense, useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
+import { bestCampaignMatch } from "@/lib/campaignMatch";
 
 /**
  * The inbox: everything waiting for her answer, from the apps she synced.
@@ -24,6 +25,13 @@ type ConsentItem = {
   app: string;
   handle: string;
   reason: string;
+  /** the brand read from /api/inbox: likely brand, and why */
+  likely: boolean;
+  why: string[];
+  /** name and handle, for matching a campaign */
+  names: (string | null)[];
+  /** its first message was checked (she turned the check on) */
+  prescreened: boolean;
 };
 
 type AssignItem = {
@@ -48,6 +56,8 @@ type InboxResponse = {
     peer_follows: boolean | null;
     follows_peer: boolean | null;
     last_message_at: string | null;
+    brand?: { score: number; likely: boolean; reasons: string[] };
+    prescreen_work?: boolean | null;
   }[];
   items: { id: string; kind: string | null; preview: string; createdAt: string }[];
   deals: Deal[];
@@ -58,8 +68,23 @@ const SAMPLE_ITEMS: Item[] = [
     kind: "consent",
     id: "s1",
     app: "IG",
-    handle: "letsgo_5678",
+    handle: "glowbeauty.my",
     reason: "You don't follow each other · 14:02",
+    likely: true,
+    why: ["Business or creator account", "12k followers", "Profile says “official”"],
+    names: ["Glow Beauty", "glowbeauty.my"],
+    prescreened: false,
+  },
+  {
+    kind: "consent",
+    id: "s4",
+    app: "IG",
+    handle: "letsgo_5678",
+    reason: "You don't follow each other · 13:40",
+    likely: false,
+    why: [],
+    names: [null, "letsgo_5678"],
+    prescreened: false,
   },
   {
     kind: "assign",
@@ -121,6 +146,10 @@ function toItems(data: InboxResponse): Item[] {
     app: APP_LABEL[c.provider ?? ""] ?? "Chat",
     handle: c.peer_name || c.peer_handle || "Someone",
     reason: [followReason(c.peer_follows, c.follows_peer), when(c.last_message_at)].filter(Boolean).join(" · "),
+    likely: c.brand?.likely ?? false,
+    why: c.brand?.reasons ?? [],
+    names: [c.peer_name, c.peer_handle],
+    prescreened: c.prescreen_work != null,
   }));
   const notes: Item[] = data.items.map((i) => ({
     kind: "assign",
@@ -158,6 +187,9 @@ function InboxBody() {
   const [newName, setNewName] = useState("");
   const [picking, setPicking] = useState<string | null>(null);
   const [filedNote, setFiledNote] = useState<{ dealId: string; name: string } | null>(null);
+  // the optional first-message check (off by default)
+  const [prescreen, setPrescreen] = useState<boolean | null>(null);
+  const [askPrescreen, setAskPrescreen] = useState(false);
 
   const load = useCallback(async () => {
     const res = await fetch("/api/inbox");
@@ -190,12 +222,32 @@ function InboxBody() {
     if (sample) return;
     load();
     sync();
+    fetch("/api/settings")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => d && !d.unavailable && setPrescreen(d.prescreen === true))
+      .catch(() => {});
   }, [sample, load, sync]);
+
+  async function savePrescreen(on: boolean) {
+    setError(null);
+    const res = await fetch("/api/settings", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ prescreen: on }),
+    });
+    if (!res.ok) {
+      setError(((await res.json().catch(() => ({}))) as { error?: string }).error ?? "could not save the setting");
+      return;
+    }
+    setPrescreen(on);
+    setAskPrescreen(false);
+  }
 
   function startPicking(item: ConsentItem) {
     setOpen(null);
     setPicking(item.id);
-    setChoice("new");
+    // a campaign whose name shares a word with the person's is chosen for her
+    setChoice(bestCampaignMatch(item.names, deals) ?? "new");
     setNewName(item.handle === "Someone" ? "" : item.handle);
   }
 
@@ -263,86 +315,59 @@ function InboxBody() {
   const synced = (data?.connections ?? []).filter((c) => c.status === "active");
   const needsReconnect = (data?.connections ?? []).find((c) => c.status === "error");
 
-  return (
-    <main className="mx-auto min-h-dvh max-w-md bg-[#FBFAF8] px-4 pb-16">
-      <header className="sticky top-0 z-10 -mx-4 flex items-center gap-2.5 border-b border-neutral-200 bg-white px-4 py-3">
-        <Link href="/" aria-label="Back to campaigns" className="shrink-0 text-neutral-900">
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
-            <path d="M15 18l-6-6 6-6" />
-          </svg>
-        </Link>
-        <h1 className="flex-grow text-[15px] font-semibold">Inbox</h1>
-        {!sample && (
-          <button
-            onClick={sync}
-            disabled={syncing}
-            className="text-[11px] font-medium text-neutral-700 underline disabled:no-underline disabled:opacity-60"
-          >
-            {syncing ? "Syncing…" : "Sync"}
-          </button>
-        )}
-        {items.length > 0 && (
-          <span className="rounded-full bg-amber-700 px-2 py-0.5 text-[11px] font-bold text-white">{items.length}</span>
-        )}
-      </header>
+  const consentItems = items.filter((i): i is ConsentItem => i.kind === "consent");
+  const likelyItems = consentItems.filter((i) => i.likely);
+  const otherItems = consentItems.filter((i) => !i.likely);
+  const noteItems = items.filter((i) => i.kind === "assign");
 
-      <p className="mt-3 text-[11px] leading-snug text-neutral-700">
-        New people from the apps you synced land here. Answer each one once: yes starts recording the deal,
-        no and you won&apos;t see them again.
-      </p>
+  async function noToAll() {
+    if (!confirm(`Say no to all ${otherItems.length} other chats? You won't see them again.`)) return;
+    setError(null);
+    setBusyId("all");
+    try {
+      for (const item of otherItems) {
+        const res = await fetch("/api/inbox/decide", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ conversationId: item.id, decision: "no" }),
+        });
+        if (!res.ok && res.status !== 409) {
+          setError(((await res.json().catch(() => ({}))) as { error?: string }).error ?? "could not save your answer");
+          break;
+        }
+      }
+    } finally {
+      setBusyId(null);
+      await load();
+    }
+  }
 
-      {!sample && synced.length > 0 && (
-        <div className="mt-2 flex flex-wrap gap-1">
-          {synced.map((c) => (
-            <span
-              key={c.id}
-              className={`rounded px-1.5 py-0.5 text-[9px] font-bold uppercase text-white ${APP_COLOUR[APP_LABEL[c.provider] ?? ""] ?? "bg-neutral-700"}`}
-            >
-              {APP_LABEL[c.provider] ?? c.provider}
-              {c.display_name ? ` · ${c.display_name}` : ""}
-            </span>
-          ))}
-        </div>
-      )}
-
-      {sample && (
-        <p className="mt-2 rounded bg-blue-50 px-2.5 py-1.5 text-[11px] leading-snug text-blue-800">
-          Sample items — these are made up, to show the layout.
-        </p>
-      )}
-      {filedNote && (
-        <p className="mt-2 rounded bg-green-50 px-2.5 py-1.5 text-[11px] leading-snug text-green-800">
-          Recording into {filedNote.name}.{" "}
-          <Link href={`/deal/${filedNote.dealId}`} className="font-semibold underline">Open campaign</Link>
-        </p>
-      )}
-      {error && <p className="mt-2 rounded bg-red-50 px-2.5 py-1.5 text-[11px] leading-snug text-red-700">{error}</p>}
-      {needsReconnect && (
-        <p className="mt-2 rounded bg-amber-50 px-2.5 py-1.5 text-[11px] leading-snug text-amber-800">
-          {APP_LABEL[needsReconnect.provider] ?? needsReconnect.provider} access expired —{" "}
-          <Link href="/" className="font-semibold underline">reconnect it on the home page</Link>.
-        </p>
-      )}
-      {signedOut && (
-        <p className="mt-2 text-[12px] text-neutral-600">
-          <Link href="/login" className="font-semibold underline">Sign in</Link> to see your inbox.
-        </p>
-      )}
-
-      <div className="mt-3 space-y-2">
-        {items.map((item) =>
+  const renderItem = (item: Item) =>
           item.kind === "consent" ? (
             <div key={item.id} className="rounded-xl border border-dashed border-neutral-400 bg-white px-3 py-3">
               <div className="flex items-center gap-2">
                 <span className={`rounded px-1.5 py-0.5 text-[9px] font-bold uppercase text-white ${APP_COLOUR[item.app] ?? "bg-neutral-700"}`}>
                   {item.app}
                 </span>
-                <span className="min-w-0 truncate text-[13px] font-semibold">{item.handle} messaged you</span>
+                <span className="min-w-0 flex-grow truncate text-[13px] font-semibold">{item.handle} messaged you</span>
+                {item.likely && (
+                  <span className="shrink-0 rounded-full bg-green-100 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-green-800">
+                    Likely brand
+                  </span>
+                )}
               </div>
               <p className="mt-0.5 text-[11px] text-neutral-700">{item.reason}</p>
+              {item.why.length > 0 && (
+                <p className="mt-1 text-[11px] leading-snug text-neutral-800">
+                  <span className="font-semibold">Why: </span>
+                  {item.why.join(" · ")}
+                </p>
+              )}
               <p className="mt-2 text-[13px] font-semibold">Is this a brand conversation?</p>
               <p className="mt-0.5 text-[11px] leading-snug text-neutral-700">
-                We have not read this conversation. Say no and we never will.
+                {item.prescreened
+                  ? "We only checked their first message to sort it. Say no and we won't read any more."
+                  : "We have not read this conversation. Say no and we never will."}
               </p>
               {picking === item.id ? (
                 <>
@@ -530,7 +555,154 @@ function InboxBody() {
                 <path d="M9 18l6-6-6-6" />
               </svg>
             </button>
-          )
+          );
+
+  return (
+    <main className="mx-auto min-h-dvh max-w-md bg-[#FBFAF8] px-4 pb-16">
+      <header className="sticky top-0 z-10 -mx-4 flex items-center gap-2.5 border-b border-neutral-200 bg-white px-4 py-3">
+        <Link href="/" aria-label="Back to campaigns" className="shrink-0 text-neutral-900">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+            <path d="M15 18l-6-6 6-6" />
+          </svg>
+        </Link>
+        <h1 className="flex-grow text-[15px] font-semibold">Inbox</h1>
+        {!sample && (
+          <button
+            onClick={sync}
+            disabled={syncing}
+            className="text-[11px] font-medium text-neutral-700 underline disabled:no-underline disabled:opacity-60"
+          >
+            {syncing ? "Syncing…" : "Sync"}
+          </button>
+        )}
+        {items.length > 0 && (
+          <span className="rounded-full bg-amber-700 px-2 py-0.5 text-[11px] font-bold text-white">{items.length}</span>
+        )}
+      </header>
+
+      <p className="mt-3 text-[11px] leading-snug text-neutral-700">
+        New people from the apps you synced land here. Answer each one once: yes starts recording the deal,
+        no and you won&apos;t see them again.
+      </p>
+
+      {!sample && prescreen !== null && (
+        <div className="mt-2.5 rounded-xl border border-neutral-200 bg-white px-3 py-2.5">
+          <div className="flex items-center gap-2">
+            <span className="min-w-0 flex-grow">
+              <span className="block text-[13px] font-semibold text-neutral-900">Check first messages</span>
+              <span className="block text-[11px] leading-snug text-neutral-700">
+                {prescreen
+                  ? "On — new chats are sorted by whether their first message is about work."
+                  : "Off — sorting uses public profile signs only."}
+              </span>
+            </span>
+            <button
+              role="switch"
+              aria-checked={prescreen}
+              aria-label="Check first messages"
+              onClick={() => (prescreen ? savePrescreen(false) : setAskPrescreen(true))}
+              className={`relative h-6 w-11 shrink-0 rounded-full transition-colors ${prescreen ? "bg-neutral-900" : "bg-neutral-300"}`}
+            >
+              <span
+                className={`absolute top-0.5 h-5 w-5 rounded-full bg-white shadow transition-all ${prescreen ? "left-[22px]" : "left-0.5"}`}
+              />
+            </button>
+          </div>
+          {askPrescreen && (
+            <div className="mt-2.5 rounded-lg bg-[#FBFAF8] px-3 py-2.5">
+              <p className="text-[12px] font-semibold text-neutral-900">Turn on first-message checks?</p>
+              <ul className="mt-1 list-disc space-y-0.5 pl-4 text-[11px] leading-snug text-neutral-800">
+                <li>For each new chat, BriefCheck reads only the other person&apos;s first message, with names and numbers masked.</li>
+                <li>It keeps a yes/no and a few words (like &ldquo;asks about a paid Reel&rdquo;), never the message.</li>
+                <li>It applies to chats that arrive from now on. You can turn it off any time.</li>
+              </ul>
+              <div className="mt-2 flex gap-2">
+                <button
+                  onClick={() => savePrescreen(true)}
+                  className="flex-grow rounded-lg bg-neutral-900 px-3 py-1.5 text-[12px] font-semibold text-white"
+                >
+                  Turn on
+                </button>
+                <button
+                  onClick={() => setAskPrescreen(false)}
+                  className="rounded-lg border border-neutral-300 bg-white px-3 py-1.5 text-[12px] font-semibold text-neutral-800"
+                >
+                  Keep off
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {!sample && synced.length > 0 && (
+        <div className="mt-2 flex flex-wrap gap-1">
+          {synced.map((c) => (
+            <span
+              key={c.id}
+              className={`rounded px-1.5 py-0.5 text-[9px] font-bold uppercase text-white ${APP_COLOUR[APP_LABEL[c.provider] ?? ""] ?? "bg-neutral-700"}`}
+            >
+              {APP_LABEL[c.provider] ?? c.provider}
+              {c.display_name ? ` · ${c.display_name}` : ""}
+            </span>
+          ))}
+        </div>
+      )}
+
+      {sample && (
+        <p className="mt-2 rounded bg-blue-50 px-2.5 py-1.5 text-[11px] leading-snug text-blue-800">
+          Sample items — these are made up, to show the layout.
+        </p>
+      )}
+      {filedNote && (
+        <p className="mt-2 rounded bg-green-50 px-2.5 py-1.5 text-[11px] leading-snug text-green-800">
+          Recording into {filedNote.name}.{" "}
+          <Link href={`/deal/${filedNote.dealId}`} className="font-semibold underline">Open campaign</Link>
+        </p>
+      )}
+      {error && <p className="mt-2 rounded bg-red-50 px-2.5 py-1.5 text-[11px] leading-snug text-red-700">{error}</p>}
+      {needsReconnect && (
+        <p className="mt-2 rounded bg-amber-50 px-2.5 py-1.5 text-[11px] leading-snug text-amber-800">
+          {APP_LABEL[needsReconnect.provider] ?? needsReconnect.provider} access expired —{" "}
+          <Link href="/" className="font-semibold underline">reconnect it on the home page</Link>.
+        </p>
+      )}
+      {signedOut && (
+        <p className="mt-2 text-[12px] text-neutral-600">
+          <Link href="/login" className="font-semibold underline">Sign in</Link> to see your inbox.
+        </p>
+      )}
+
+      <div className="mt-3 space-y-2">
+        {likelyItems.length > 0 && (
+          <p className="pt-1 text-[11px] font-bold uppercase tracking-wide text-green-800">
+            Likely brand · {likelyItems.length}
+          </p>
+        )}
+        {likelyItems.map(renderItem)}
+
+        {noteItems.map(renderItem)}
+
+        {otherItems.length > 0 && (
+          <details open={likelyItems.length === 0} className="rounded-xl border border-neutral-200 bg-white px-3 py-2.5">
+            <summary className="cursor-pointer text-[13px] font-semibold text-neutral-900">
+              Other chats · {otherItems.length}
+            </summary>
+            <p className="mt-1.5 text-[11px] leading-snug text-neutral-700">
+              No brand signs on these. Brands sometimes write from a personal account or through an agent, so check
+              before you say no.
+            </p>
+            {!sample && (
+              <button
+                onClick={noToAll}
+                disabled={busyId !== null}
+                className="mt-2 rounded-lg border border-neutral-300 bg-white px-3 py-1.5 text-[12px] font-semibold text-neutral-800 disabled:opacity-50"
+              >
+                No to all {otherItems.length}
+              </button>
+            )}
+            <div className="mt-2 space-y-2">{otherItems.map(renderItem)}</div>
+          </details>
         )}
 
         {items.length === 0 && !signedOut && (

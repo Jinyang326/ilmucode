@@ -12,6 +12,8 @@ import { open as openSecret } from "../secretBox";
 import { upsertConversation } from "../ingest/consent";
 import { appendToDeal, type AppendMessage } from "../ingest/appendToDeal";
 import type { ConnectionRow } from "../ingest/syncAll";
+import { brandKeywords } from "../brandSignals";
+import { checkFirstMessage, prescreenEnabled } from "../ingest/prescreen";
 
 export const INSTAGRAM_API_URL = process.env.INSTAGRAM_API_URL ?? "https://graph.facebook.com/v26.0";
 
@@ -73,6 +75,8 @@ export async function syncInstagram(db: SupabaseClient, connection: ConnectionRo
   const lastSyncedAt = connection.last_synced_at ? new Date(connection.last_synced_at) : null;
 
   const out: InstagramSync = { newConversations: 0, newMessages: 0 };
+  // the optional first-message check, only if she turned it on
+  const prescreen = userId ? await prescreenEnabled(db, userId) : false;
 
   try {
     let conversations: { id: string; updated_time: string }[] = [];
@@ -102,7 +106,8 @@ export async function syncInstagram(db: SupabaseClient, connection: ConnectionRo
         connection,
         userId,
         conversation.id,
-        updated
+        updated,
+        prescreen
       );
       if (added.isNew) out.newConversations += 1;
       out.newMessages += added.newMessages;
@@ -132,7 +137,8 @@ async function syncOneConversation(
   connection: ConnectionRow,
   userId: string,
   conversationId: string,
-  lastMessageAt: Date
+  lastMessageAt: Date,
+  prescreen = false
 ): Promise<{ isNew: boolean; newMessages: number }> {
   const { data: existing } = await db
     .from("conversations")
@@ -142,7 +148,7 @@ async function syncOneConversation(
     .maybeSingle();
 
   if (!existing) {
-    await createPendingConversation(db, connection, userId, conversationId, lastMessageAt);
+    await createPendingConversation(db, connection, userId, conversationId, lastMessageAt, prescreen);
     return { isNew: true, newMessages: 0 };
   }
 
@@ -190,7 +196,8 @@ async function createPendingConversation(
   connection: ConnectionRow,
   userId: string,
   conversationId: string,
-  lastMessageAt: Date
+  lastMessageAt: Date,
+  prescreen = false
 ): Promise<void> {
   const token = connectionToken(connection);
 
@@ -211,13 +218,60 @@ async function createPendingConversation(
   if (!peerId) return;
   const peerUsername = message.from?.id === peerId ? message.from?.username : undefined;
 
-  let profile: { username?: string; name?: string; is_user_follow_business?: boolean; is_business_follow_user?: boolean } = {};
+  let profile: {
+    username?: string;
+    name?: string;
+    is_user_follow_business?: boolean;
+    is_business_follow_user?: boolean;
+    is_verified_user?: boolean;
+    follower_count?: number;
+  } = {};
   try {
     profile = await graphGet<typeof profile>(`/${peerId}`, {
-      fields: "username,name,is_user_follow_business,is_business_follow_user",
+      fields: "username,name,is_user_follow_business,is_business_follow_user,is_verified_user,follower_count",
     }, token);
   } catch {
     // a profile can be unreadable (blocked, no consent); the card still shows
+  }
+
+  // brand signals: business discovery answers only for a business or creator
+  // account, and brings its public bio; a personal account simply fails it
+  const handle = profile.username ?? peerUsername ?? null;
+  let professional: boolean | null = null;
+  let bio: string | undefined;
+  let discoveredFollowers: number | undefined;
+  if (handle && /^[A-Za-z0-9._]{1,30}$/.test(handle)) {
+    try {
+      const d = await graphGet<{ business_discovery?: { biography?: string; followers_count?: number; name?: string } }>(
+        `/${herAccount}`,
+        { fields: `business_discovery.username(${handle}){biography,followers_count,name}` },
+        token
+      );
+      professional = Boolean(d.business_discovery);
+      bio = d.business_discovery?.biography;
+      discoveredFollowers = d.business_discovery?.followers_count;
+    } catch (e) {
+      if (e instanceof GraphApiError && e.isTokenError) throw e;
+      professional = false;
+    }
+  }
+
+  // the optional first-message check: the other person's newest message only
+  let check: { work: boolean; why: string } | null = null;
+  if (prescreen) {
+    try {
+      const r = await graphGet<{ messages: { data: { from?: { id?: string }; message?: string }[] } }>(
+        `/${conversationId}`,
+        { fields: "messages.limit(5){from,message}" },
+        token
+      );
+      const theirs = (r.messages?.data ?? []).find((m) => m.from?.id === peerId && typeof m.message === "string");
+      if (theirs?.message) {
+        check = await checkFirstMessage(theirs.message, [profile.name, handle].filter((n): n is string => Boolean(n)));
+      }
+    } catch (e) {
+      if (e instanceof GraphApiError && e.isTokenError) throw e;
+    }
   }
 
   await upsertConversation(db, {
@@ -225,10 +279,16 @@ async function createPendingConversation(
     connectionId: connection.id,
     externalId: conversationId,
     peerName: profile.name ?? null,
-    peerHandle: profile.username ?? peerUsername ?? null,
+    peerHandle: handle,
     peerFollows: profile.is_user_follow_business ?? null,
     followsPeer: profile.is_business_follow_user ?? null,
     lastMessageAt,
+    peerVerified: profile.is_verified_user ?? null,
+    peerFollowers: profile.follower_count ?? discoveredFollowers ?? null,
+    peerProfessional: professional,
+    peerKeywords: brandKeywords(profile.name, handle, bio),
+    prescreenWork: check?.work ?? null,
+    prescreenReason: check?.why ?? null,
   });
 }
 

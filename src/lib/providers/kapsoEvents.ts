@@ -1,7 +1,8 @@
 /**
  * Kapso webhook event handling: creates the connection when her phone number
  * is connected, upserts conversations as pending (who/when only, text
- * dropped), and appends live messages to consented deals. Coexistence
+ * dropped — unless she turned on the first-message check, which keeps only
+ * its yes/no answer), and appends live messages to consented deals. Coexistence
  * backfill and her own phone replies arrive the same way.
  */
 
@@ -9,6 +10,8 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { upsertConversation } from "../ingest/consent";
 import { appendToDeal, type AppendMessage } from "../ingest/appendToDeal";
 import { connectPhoneNumber, loadWhatsAppHistory, messageText, type KapsoWebhookEvent } from "./kapso";
+import { brandKeywords } from "../brandSignals";
+import { checkFirstMessage, prescreenEnabled } from "../ingest/prescreen";
 
 /** A pending card is created only for messages from the last 30 days; older backfill is ignored. */
 const BACKFILL_WINDOW_MS = 30 * 24 * 60 * 60_000;
@@ -44,7 +47,7 @@ async function onPhoneNumberCreated(db: SupabaseClient, payload: Record<string, 
   await connectPhoneNumber(db, phoneNumberId, kapsoCustomerId);
 }
 
-/** Message events: pending conversations never have their text read or stored. */
+/** Message events: a pending conversation's text is never stored (the optional check keeps only its answer). */
 async function onMessageEvent(
   db: SupabaseClient,
   event: KapsoWebhookEvent,
@@ -91,6 +94,13 @@ async function onMessageEvent(
     // the last 30 days becomes a pending card
     const ts = message.timestamp ? Number(message.timestamp) * 1000 : Date.now();
     if (Date.now() - ts > BACKFILL_WINDOW_MS) return;
+    // the optional first-message check (only if she turned it on): their
+    // message only, masked, answer kept, text dropped
+    let check: { work: boolean; why: string } | null = null;
+    if (event.event !== "whatsapp.message.sent" && (await prescreenEnabled(db, connection.user_id))) {
+      const text = messageText(message);
+      if (text) check = await checkFirstMessage(text, [conversation.contact_name ?? ""].filter(Boolean));
+    }
     await upsertConversation(db, {
       userId: connection.user_id,
       connectionId: connection.id,
@@ -98,6 +108,9 @@ async function onMessageEvent(
       peerName: conversation.contact_name ?? null,
       peerHandle: conversation.phone_number,
       lastMessageAt: new Date(ts),
+      peerKeywords: brandKeywords(conversation.contact_name),
+      prescreenWork: check?.work ?? null,
+      prescreenReason: check?.why ?? null,
     });
     // update the Kapso conversation id for the row just created
     await db

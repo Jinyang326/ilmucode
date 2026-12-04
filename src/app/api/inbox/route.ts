@@ -1,14 +1,16 @@
 import { NextResponse } from "next/server";
 import { currentUserId, supabaseAdmin } from "@/lib/supabase";
+import { brandScore, type BrandInput } from "@/lib/brandSignals";
 
 /**
  * GET /api/inbox — signed-in creators only (401 otherwise). Everything the
  * inbox view needs, without any message text or token:
  * - her connections (provider, display name, status, last synced)
  * - pending conversations (peer name/handle, follow flags, last message time,
- *   and the app it came from),
- *   strangers first: people who don't follow each other, then one-way or
- *   unknown, then mutual follows; newest first within each group
+ *   the app it came from, and a brand read: score, likely, reasons),
+ *   likely brands first (highest score), then strangers (people who don't
+ *   follow each other) before one-way/unknown before mutual follows, newest
+ *   first within each
  * - unassigned inbox items (kind, created time, first 120 chars of masked text)
  * - her deals (id, client name) for the assign picker
  */
@@ -26,15 +28,7 @@ export async function GET() {
         .select("id, provider, display_name, status, last_synced_at")
         .eq("user_id", userId)
         .order("created_at", { ascending: true }),
-      db
-        .from("conversations")
-        .select(
-          "id, connection_id, peer_name, peer_handle, peer_follows, follows_peer, last_message_at, consent"
-        )
-        .eq("user_id", userId)
-        .eq("consent", "pending")
-        .order("last_message_at", { ascending: false, nullsFirst: false })
-        .limit(50),
+      pendingConversations(db, userId),
       db
         .from("inbox_items")
         .select("id, kind, masked_text, created_at")
@@ -56,8 +50,18 @@ export async function GET() {
     }
     const providerOf = new Map((connections.data ?? []).map((c) => [c.id as string, c.provider as string]));
     const pending = (conversations.data ?? [])
-      .map((c) => ({ ...c, provider: providerOf.get(c.connection_id as string) ?? null }))
-      .sort((a, b) => strangerRank(a) - strangerRank(b) || timeOf(b) - timeOf(a))
+      .map((c) => ({
+        ...c,
+        provider: providerOf.get(c.connection_id as string) ?? null,
+        brand: brandScore(c),
+      }))
+      .sort(
+        (a, b) =>
+          Number(b.brand.likely) - Number(a.brand.likely) ||
+          b.brand.score - a.brand.score ||
+          strangerRank(a) - strangerRank(b) ||
+          timeOf(b) - timeOf(a)
+      )
       .slice(0, 30);
 
     return NextResponse.json({
@@ -85,4 +89,33 @@ function strangerRank(c: { peer_follows: boolean | null; follows_peer: boolean |
 
 function timeOf(c: { last_message_at: string | null }): number {
   return c.last_message_at ? new Date(c.last_message_at).getTime() : 0;
+}
+
+const BASE_FIELDS = "id, connection_id, peer_name, peer_handle, peer_follows, follows_peer, last_message_at, consent";
+const SIGNAL_FIELDS = "peer_verified, peer_followers, peer_professional, peer_keywords, prescreen_work, prescreen_reason";
+
+type PendingRow = BrandInput & {
+  id: string;
+  connection_id: string;
+  peer_name: string | null;
+  peer_handle: string | null;
+  peer_follows: boolean | null;
+  follows_peer: boolean | null;
+  last_message_at: string | null;
+  consent: string;
+};
+
+/** Pending conversations with their brand signals; without them before migration 0007 runs. */
+async function pendingConversations(db: ReturnType<typeof supabaseAdmin>, userId: string) {
+  const query = (fields: string) =>
+    db
+      .from("conversations")
+      .select(fields)
+      .eq("user_id", userId)
+      .eq("consent", "pending")
+      .order("last_message_at", { ascending: false, nullsFirst: false })
+      .limit(50);
+  const withSignals = await query(`${BASE_FIELDS}, ${SIGNAL_FIELDS}`);
+  if (!withSignals.error) return withSignals as unknown as { data: PendingRow[] | null; error: null };
+  return (await query(BASE_FIELDS)) as unknown as { data: PendingRow[] | null; error: { message: string } | null };
 }

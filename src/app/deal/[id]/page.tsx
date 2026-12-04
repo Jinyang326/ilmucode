@@ -1,6 +1,8 @@
 "use client";
 
 import SummaryBox, { type SummaryMentions } from "../../components/SummaryBox";
+import { MAX_SCREENSHOTS, MAX_TOTAL_BASE64 } from "@/lib/screenshot";
+import { shrinkImage } from "@/lib/shrinkImage";
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
@@ -164,6 +166,55 @@ export default function DealPage() {
         : "Recorded."
     );
     load();
+  }
+
+  // screenshots (e.g. Xiaohongshu): read them, keep only what is new here
+  const [scanning, setScanning] = useState(false);
+  const [scanNote, setScanNote] = useState<{ ok: boolean; text: string } | null>(null);
+  async function addScreenshots(files: FileList | null) {
+    if (!files || files.length === 0) return;
+    setScanNote(null);
+    const list = Array.from(files).filter((f) => f.type.startsWith("image/"));
+    if (list.length > MAX_SCREENSHOTS) {
+      setScanNote({ ok: false, text: `Add at most ${MAX_SCREENSHOTS} screenshots at a time.` });
+      return;
+    }
+    setScanning(true);
+    try {
+      const images = [];
+      let total = 0;
+      for (const f of list) {
+        const img = await shrinkImage(f);
+        total += img.data.length;
+        images.push(img);
+      }
+      if (total > MAX_TOTAL_BASE64) {
+        setScanNote({ ok: false, text: "Those screenshots are too big together — add fewer at a time." });
+        return;
+      }
+      const res = await fetch(`/api/deals/${id}/screenshots`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ images }),
+      });
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setScanNote({ ok: false, text: d.error ?? "Couldn't read the screenshots." });
+        return;
+      }
+      setScanNote({
+        ok: true,
+        text:
+          d.added > 0
+            ? `Added ${d.added} new message${d.added === 1 ? "" : "s"}${d.alreadySaved > 0 ? ` · ${d.alreadySaved} were already here` : ""}.`
+            : "Nothing new — every message in these screenshots is already in this campaign.",
+      });
+      load();
+    } catch {
+      setScanNote({ ok: false, text: "Couldn't read the screenshots." });
+    } finally {
+      setScanning(false);
+    }
   }
 
   async function removeDeal() {
@@ -335,6 +386,40 @@ export default function DealPage() {
                 {savingPaid ? "Saving…" : "Mark as paid"}
               </button>
             </>
+          )}
+        </div>
+      )}
+
+      {!data.deal.is_demo && (
+        <div className="mt-2.5 rounded-xl border border-neutral-200 bg-white px-3 py-2.5">
+          <div className="flex items-center gap-2">
+            <span className="min-w-0 flex-grow">
+              <span className="block text-[13px] font-semibold text-neutral-900">Add chat screenshots</span>
+              <span className="block text-[11px] leading-snug text-neutral-700">
+                Xiaohongshu or any app. We read them and add only the new messages.
+              </span>
+            </span>
+            <label
+              className={`shrink-0 cursor-pointer rounded-lg px-3 py-1.5 text-[12px] font-semibold text-white ${
+                scanning ? "bg-neutral-500" : "bg-neutral-900"
+              }`}
+            >
+              {scanning ? "Reading…" : "Upload"}
+              <input
+                type="file"
+                accept="image/*"
+                multiple
+                disabled={scanning}
+                className="sr-only"
+                onChange={(e) => {
+                  addScreenshots(e.target.files);
+                  e.target.value = "";
+                }}
+              />
+            </label>
+          </div>
+          {scanNote && (
+            <p className={`mt-1.5 text-[11px] leading-snug ${scanNote.ok ? "text-green-800" : "text-red-700"}`}>{scanNote.text}</p>
           )}
         </div>
       )}

@@ -15,6 +15,13 @@ export type UpsertInput = {
   peerFollows?: boolean | null;
   followsPeer?: boolean | null;
   lastMessageAt?: Date | null;
+  /** brand signals (migration 0007); set only when known */
+  peerVerified?: boolean | null;
+  peerFollowers?: number | null;
+  peerProfessional?: boolean | null;
+  peerKeywords?: string[] | null;
+  prescreenWork?: boolean | null;
+  prescreenReason?: string | null;
 };
 
 /**
@@ -30,6 +37,12 @@ export async function upsertConversation(db: SupabaseClient, input: UpsertInput)
   if (input.peerFollows != null) patch.peer_follows = input.peerFollows;
   if (input.followsPeer != null) patch.follows_peer = input.followsPeer;
   if (input.lastMessageAt != null) patch.last_message_at = input.lastMessageAt.toISOString();
+  if (input.peerVerified != null) patch.peer_verified = input.peerVerified;
+  if (input.peerFollowers != null) patch.peer_followers = input.peerFollowers;
+  if (input.peerProfessional != null) patch.peer_professional = input.peerProfessional;
+  if (input.peerKeywords != null) patch.peer_keywords = input.peerKeywords;
+  if (input.prescreenWork != null) patch.prescreen_work = input.prescreenWork;
+  if (input.prescreenReason != null) patch.prescreen_reason = input.prescreenReason;
 
   const { data, error } = await db
     .from("conversations")
