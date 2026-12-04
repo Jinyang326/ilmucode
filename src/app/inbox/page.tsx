@@ -48,7 +48,7 @@ type AssignItem = {
 type Item = ConsentItem | AssignItem;
 
 type InboxResponse = {
-  connections: { id: string; provider: string; display_name: string | null; status: string }[];
+  connections: { id: string; provider: string; display_name: string | null; status: string; external_account_id?: string | null }[];
   pending: {
     id: string;
     provider: string | null;
@@ -689,7 +689,14 @@ function InboxBody() {
               className={`rounded px-1.5 py-0.5 text-[9px] font-bold uppercase text-white ${APP_COLOUR[APP_LABEL[c.provider] ?? ""] ?? "bg-neutral-700"}`}
             >
               {APP_LABEL[c.provider] ?? c.provider}
-              {c.display_name ? ` · ${c.display_name}` : ""}
+              {(() => {
+                // IG shows the username (display_name); WhatsApp's identity is
+                // the phone number kept in external_account_id
+                const id = c.provider === "whatsapp_business"
+                  ? c.display_name ?? c.external_account_id
+                  : c.display_name;
+                return id ? ` · ${id}` : "";
+              })()}
             </span>
           ))}
         </div>

@@ -26,7 +26,7 @@ export async function GET() {
     const [connections, conversations, items, deals] = await Promise.all([
       db
         .from("connections")
-        .select("id, provider, display_name, status, last_synced_at")
+        .select("id, provider, display_name, status, last_synced_at, external_account_id")
         .eq("user_id", userId)
         .order("created_at", { ascending: true }),
       pendingConversations(db, userId),
