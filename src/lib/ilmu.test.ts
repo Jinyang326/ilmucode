@@ -356,6 +356,124 @@ describe("extractTerms", () => {
     expect(seen[0].promptTokens).toBe(0);
     expect(seen[0].completionTokens).toBe(0);
   });
+
+  it("a description naming a number the quote does not becomes the quote", async () => {
+    // measured drift: description "Post by 12 Dec" for the quote
+    // "can push posting to 15 Dec instead?"
+    const msgs: LedgerMessage[] = [
+      { index: 0, sender: "client", body: "can push posting to 15 Dec instead?" },
+    ];
+    const reply = JSON.stringify({
+      terms: [
+        { kind: "deadline", description: "Post by 12 Dec", quote: "can push posting to 15 Dec instead?", status: "proposed", amount: null, sourceMessageIndex: 0 },
+      ],
+    });
+    vi.stubGlobal("fetch", vi.fn(async () => ok(reply)));
+    const r = await extractTerms(cfg, msgs);
+    expect(r.terms[0].description).toBe("can push posting to 15 Dec instead?");
+  });
+
+  it("a description whose numbers are all in the quote is kept", async () => {
+    const msgs: LedgerMessage[] = [
+      { index: 0, sender: "client", body: "post by 12 Dec 2026 ok?" },
+    ];
+    const reply = JSON.stringify({
+      terms: [
+        { kind: "deadline", description: "Post by 12 Dec 2026", quote: "post by 12 Dec 2026 ok?", status: "proposed", amount: null, sourceMessageIndex: 0 },
+      ],
+    });
+    vi.stubGlobal("fetch", vi.fn(async () => ok(reply)));
+    const r = await extractTerms(cfg, msgs);
+    expect(r.terms[0].description).toBe("Post by 12 Dec 2026");
+  });
+
+  it("a description with only small numbers the quote may lack is kept", async () => {
+    // "1 video" has a single digit, below the 2+ digit threshold
+    const msgs: LedgerMessage[] = [
+      { index: 0, sender: "client", body: "RM700 for 1 video" },
+    ];
+    const reply = JSON.stringify({
+      terms: [
+        { kind: "deliverable", description: "1 video", quote: "RM700 for 1 video", status: "proposed", amount: null, sourceMessageIndex: 0 },
+      ],
+    });
+    vi.stubGlobal("fetch", vi.fn(async () => ok(reply)));
+    const r = await extractTerms(cfg, msgs);
+    expect(r.terms[0].description).toBe("1 video");
+  });
+
+  it("a long quote that replaces the description is capped at 200 characters", async () => {
+    const long = "yes ".repeat(150) + "final ok";
+    const msgs: LedgerMessage[] = [
+      { index: 0, sender: "client", body: `RM700 for 1 video ${long}` },
+    ];
+    const reply = JSON.stringify({
+      terms: [
+        { kind: "deliverable", description: "2 videos 15 Dec", quote: `RM700 for 1 video ${long}`, status: "proposed", amount: null, sourceMessageIndex: 0 },
+      ],
+    });
+    vi.stubGlobal("fetch", vi.fn(async () => ok(reply)));
+    const r = await extractTerms(cfg, msgs);
+    expect(r.terms[0].description).toBe(`RM700 for 1 video ${long}`.trim().slice(0, 200));
+    expect(r.terms[0].description.length).toBeLessThanOrEqual(200);
+  });
+
+  it("retries once when the reply has no fee but the window holds a price", async () => {
+    const msgs: LedgerMessage[] = [
+      { index: 0, sender: "client", body: "hello" },
+      { index: 1, sender: "creator", body: "RM700 for 1 video" },
+    ];
+    const feeReply = JSON.stringify({
+      terms: [
+        { kind: "fee", description: "fee", quote: "RM700 for 1 video", status: "proposed", amount: 700, sourceMessageIndex: 1 },
+      ],
+    });
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(ok('{"terms":[]}'))
+      .mockResolvedValueOnce(ok(feeReply));
+    vi.stubGlobal("fetch", fetchMock);
+    const r = await extractTerms(cfg, msgs);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(r.terms[0].kind).toBe("fee");
+    expect(r.terms[0].amount).toBe(700);
+  });
+
+  it("makes no second call when the reply already has a fee", async () => {
+    const msgs: LedgerMessage[] = [
+      { index: 0, sender: "creator", body: "RM700 for 1 video" },
+    ];
+    const feeReply = JSON.stringify({
+      terms: [
+        { kind: "fee", description: "fee", quote: "RM700 for 1 video", status: "proposed", amount: 700, sourceMessageIndex: 0 },
+      ],
+    });
+    const fetchMock = vi.fn(async () => ok(feeReply));
+    vi.stubGlobal("fetch", fetchMock);
+    await extractTerms(cfg, msgs);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("makes no second call when the window holds no price and no request", async () => {
+    const msgs: LedgerMessage[] = [
+      { index: 0, sender: "client", body: "thanks for the update!" },
+    ];
+    const fetchMock = vi.fn(async () => ok('{"terms":[]}'));
+    vi.stubGlobal("fetch", fetchMock);
+    await extractTerms(cfg, msgs);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("never makes more than 2 calls per window, whatever the replies", async () => {
+    const msgs: LedgerMessage[] = [
+      { index: 0, sender: "creator", body: "RM700 for 1 video" },
+    ];
+    const fetchMock = vi.fn(async () => ok('{"terms":[]}'));
+    vi.stubGlobal("fetch", fetchMock);
+    const r = await extractTerms(cfg, msgs);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(r.terms).toHaveLength(0);
+  });
 });
 
 describe("readScreenshot", () => {

@@ -12,7 +12,7 @@
 import { z } from "zod";
 import { checkQuote } from "./quoteCheck";
 import { dedupeTerms } from "./termDedupe";
-import { settleStatus, settleWithDictionary, amountFromQuote } from "./termStatus";
+import { settleStatus, settleWithDictionary, amountFromQuote, messageHoldsPrice } from "./termStatus";
 
 export const MODEL_PRIMARY = process.env.ILMU_MODEL_PRIMARY ?? "ilmu-glm-5.3-flash";
 export const MODEL_FALLBACK = process.env.ILMU_MODEL_FALLBACK ?? "ilmu-v3.1";
@@ -197,6 +197,23 @@ export type ExtractionResult = {
   droppedByQuoteCheck: number;
 };
 
+/** Digit runs of a text, with thousands separators removed ("12 Dec, 1,500" -> "12", "1500"). */
+function digitRuns(s: string): Set<string> {
+  return new Set([...s.replace(/,/g, "").matchAll(/\d+/g)].map((m) => m[0]));
+}
+
+/**
+ * Does the description name a number the quote does not? Measured drift: a
+ * "Post by 12 Dec" description for the quote "can push posting to 15 Dec
+ * instead?" — the 12 is the model's own, not the chat's. Only runs of 2+
+ * digits count, so the RM amount check and descriptions whose small numbers
+ * ("1 video") are all in the quote stay untouched.
+ */
+function descriptionNamesUnknownNumber(description: string, quote: string): boolean {
+  const quoteRuns = digitRuns(quote);
+  return [...digitRuns(description)].some((d) => d.length >= 2 && !quoteRuns.has(d));
+}
+
 /** Split a thread into windows of at most MAX_MESSAGES_PER_CALL messages. */
 export function extractionWindows(count: number): { contextStart: number; start: number; end: number }[] {
   const windows: { contextStart: number; start: number; end: number }[] = [];
@@ -234,16 +251,23 @@ async function extractWindow(
     .join("\n");
   let lastError: Error | null = null;
   // The model occasionally under-extracts (returns [] for a real ask), so a
-  // window whose newest message clearly contains a request gets one retry.
+  // window whose newest message clearly contains a request gets one retry; it
+  // also sometimes misses a price that is right there in the window, so a
+  // reply with no fee term while a message holds a price gets one too. At
+  // most ONE retry per window in total — the two reasons never stack.
   const newest = window[window.length - 1];
   const looksLikeRequest =
     newest?.sender === "client" &&
     /\b(add|also|extra|another|one more|can you|could you|please|make|edit|film|shoot|post|send|raw files?)\b/i.test(newest.body);
+  const holdsPrice = window.some((m) => messageHoldsPrice(m.body));
+  const needsRetry = (parsed: Extraction): boolean =>
+    (parsed.terms.length === 0 && looksLikeRequest) ||
+    (!parsed.terms.some((t) => t.kind === "fee") && holdsPrice);
   for (const model of models) {
     try {
       const raw = await callIlmu(cfg, model, EXTRACTION_SYSTEM_PROMPT, thread, { json: true });
       let parsed = parseExtraction(raw);
-      if (parsed && parsed.terms.length === 0 && looksLikeRequest) {
+      if (parsed && needsRetry(parsed)) {
         const retry = await callIlmu(cfg, model, EXTRACTION_SYSTEM_PROMPT, thread, { json: true });
         parsed = parseExtraction(retry) ?? parsed;
       }
@@ -301,7 +325,15 @@ export async function extractTerms(
     const corrected = settled.map((t) =>
       t.kind === "fee" ? { ...t, amount: amountFromQuote(t.amount, t.quote) } : t
     );
-    return { kept: corrected, dropped, model: r.model };
+    // a description naming a number the quote does not ("Post by 12 Dec" for
+    // the quote "can push posting to 15 Dec instead?") is drift: the quote is
+    // what the chat really says, so the description becomes the quote
+    const corrected2 = corrected.map((t) =>
+      descriptionNamesUnknownNumber(t.description, t.quote)
+        ? { ...t, description: t.quote.trim().slice(0, 200) }
+        : t
+    );
+    return { kept: corrected2, dropped, model: r.model };
   });
   // the model extracts one real thing as several rows ("Raw files" proposed,
   // "RM200 extra for raw files" agreed); measured on real chats this is the
