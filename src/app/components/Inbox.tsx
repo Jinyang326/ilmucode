@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import BrandLogo from "./BrandLogo";
 import { useLang } from "@/lib/i18n";
@@ -61,7 +61,9 @@ export default function Inbox({ signedIn }: { signedIn: boolean }) {
   const [connectedNote, setConnectedNote] = useState<string | null>(null);
   // WhatsApp asks for her permission once; the answer is kept in this browser
   const [askWhatsApp, setAskWhatsApp] = useState(false);
-  const [wechatQr, setWechatQr] = useState<{ img: string; qrcode: string } | null>(null);
+  const [wechatQr, setWechatQr] = useState<{ img: string; url: string; qrcode: string } | null>(null);
+  // the status poll belongs to one QR: a new connect (or unmount) bumps the id and the old loop stops
+  const wechatPollRun = useRef(0);
   const [wechatStatus, setWechatStatus] = useState<string | null>(null);
   const [wechatVerifyCode, setWechatVerifyCode] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -98,6 +100,13 @@ export default function Inbox({ signedIn }: { signedIn: boolean }) {
       .catch(() => {})
       .finally(() => load());
   }, [signedIn, load]);
+
+  useEffect(() => {
+    // the status poll must die with the component
+    return () => {
+      wechatPollRun.current += 1;
+    };
+  }, []);
 
   async function syncNow() {
     setBusy(true);
@@ -165,24 +174,28 @@ export default function Inbox({ signedIn }: { signedIn: boolean }) {
     setWechatStatus(null);
     setWechatVerifyCode(null);
     setBusy(true);
+    // a fresh connect stops the previous QR's status poll
+    const runId = ++wechatPollRun.current;
     try {
       const res = await fetch("/api/connect/wechat", { method: "POST" });
       if (!res.ok) {
         setError(((await res.json().catch(() => ({}))) as { error?: string }).error ?? "could not get a WeChat QR code");
         return;
       }
-      const r = (await res.json()) as { qrcode: string; qrcodeImgContent: string };
-      setWechatQr({ img: r.qrcodeImgContent, qrcode: r.qrcode });
+      const r = (await res.json()) as { qrcode: string; qrImage: string; qrUrl: string };
+      setWechatQr({ img: r.qrImage, url: r.qrUrl, qrcode: r.qrcode });
       // poll the QR status until confirmed, expired or blocked
-      pollWeChatStatus(r.qrcode);
+      pollWeChatStatus(runId, r.qrcode);
     } finally {
       setBusy(false);
     }
   }
 
-  async function pollWeChatStatus(qrcode: string, host?: string) {
+  async function pollWeChatStatus(runId: number, qrcode: string, host?: string) {
     for (;;) {
+      if (runId !== wechatPollRun.current) return; // a newer connect (or unmount) took over
       await new Promise((r) => setTimeout(r, 3_000));
+      if (runId !== wechatPollRun.current) return;
       let r:
         | { status?: string; connectionStored?: boolean; redirectHost?: string }
         | null = null;
@@ -276,9 +289,12 @@ export default function Inbox({ signedIn }: { signedIn: boolean }) {
       {wechatQr && (
         <div className="mt-2 rounded-lg border p-3 text-sm">
           <p>{t("Scan this in WeChat to connect your ClawBot:")}</p>
-          {/* a base64 data URL the QR endpoint returns; next/image cannot optimize it */}
+          {/* a PNG data URL the API renders from the link iLink returns; next/image cannot optimize it */}
           {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src={`data:image/png;base64,${wechatQr.img}`} alt={t("WeChat login QR code")} className="mt-2 h-48 w-48" />
+          <img src={wechatQr.img} alt={t("WeChat login QR code")} className="mt-2 h-48 w-48" />
+          <a href={wechatQr.url} className="mt-2 inline-block text-[13px] font-semibold underline">
+            {t("On this phone? Open in WeChat")}
+          </a>
         </div>
       )}
       {wechatStatus?.includes("verification code") && wechatQr && (
@@ -286,7 +302,7 @@ export default function Inbox({ signedIn }: { signedIn: boolean }) {
           className="mt-2 flex gap-2"
           onSubmit={(e) => {
             e.preventDefault();
-            if (wechatVerifyCode) pollWeChatStatus(wechatQr.qrcode);
+            if (wechatVerifyCode) pollWeChatStatus(wechatPollRun.current, wechatQr.qrcode);
           }}
         >
           <input
