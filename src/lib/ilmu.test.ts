@@ -474,6 +474,90 @@ describe("extractTerms", () => {
     expect(fetchMock).toHaveBeenCalledTimes(2);
     expect(r.terms).toHaveLength(0);
   });
+
+  it("a yes in a later window upgrades the offer the earlier window kept", async () => {
+    // 60 messages: window 1 keeps the offer at index 35 (client), window 2
+    // returns it again with her "ok can" at index 45 as the decision
+    const msgs: LedgerMessage[] = Array.from({ length: 60 }, (_, i) => ({
+      index: i,
+      sender: i === 45 ? ("creator" as const) : ("client" as const),
+      body:
+        i === 35
+          ? "can you do RM500 for the video?"
+          : i === 45
+            ? "ok can"
+            : `message number ${i}`,
+    }));
+    const offerReply = JSON.stringify({
+      terms: [
+        { kind: "fee", description: "RM500 fee", quote: "can you do RM500 for the video?", status: "proposed", amount: 500, sourceMessageIndex: 35 },
+      ],
+    });
+    const decisionReply = JSON.stringify({
+      terms: [
+        {
+          kind: "fee",
+          description: "RM500 fee",
+          quote: "can you do RM500 for the video?",
+          status: "agreed",
+          amount: 500,
+          sourceMessageIndex: 35,
+          decidedInMessageIndex: 45,
+          decisionQuote: "ok can",
+        },
+      ],
+    });
+    const fetchMock = vi.fn(async (...args: unknown[]) => {
+      // window 1 holds messages 0..39, window 2 holds 30..59
+      const labels = labelsSent(args);
+      return ok(labels[labels.length - 1] < 40 ? offerReply : decisionReply);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const r = await extractTerms(cfg, msgs);
+    expect(r.terms).toHaveLength(1);
+    expect(r.terms[0].status).toBe("agreed");
+    expect(r.terms[0].sourceMessageIndex).toBe(35);
+    expect(r.terms[0].decidedInMessageIndex).toBe(45);
+    expect(r.terms[0].decisionQuote).toBe("ok can");
+  });
+
+  it("a context term whose decision fails settleStatus upgrades nothing", async () => {
+    // window 2 returns the offer at 35 "agreed" by a question at 45 (same
+    // side, not a decision): the kept term stays proposed
+    const msgs: LedgerMessage[] = Array.from({ length: 60 }, (_, i) => ({
+      index: i,
+      sender: "client" as const,
+      body: i === 35 ? "can you do RM500 for the video?" : `message number ${i}`,
+    }));
+    const offerReply = JSON.stringify({
+      terms: [
+        { kind: "fee", description: "RM500 fee", quote: "can you do RM500 for the video?", status: "proposed", amount: 500, sourceMessageIndex: 35 },
+      ],
+    });
+    const decisionReply = JSON.stringify({
+      terms: [
+        {
+          kind: "fee",
+          description: "RM500 fee",
+          quote: "can you do RM500 for the video?",
+          status: "agreed",
+          amount: 500,
+          sourceMessageIndex: 35,
+          decidedInMessageIndex: 45,
+          decisionQuote: "message number 45",
+        },
+      ],
+    });
+    const fetchMock = vi.fn(async (...args: unknown[]) => {
+      const labels = labelsSent(args);
+      return ok(labels[labels.length - 1] < 40 ? offerReply : decisionReply);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const r = await extractTerms(cfg, msgs);
+    expect(r.terms).toHaveLength(1);
+    expect(r.terms[0].status).toBe("proposed");
+    expect(r.terms[0].decidedInMessageIndex).toBeNull();
+  });
 });
 
 describe("readScreenshot", () => {

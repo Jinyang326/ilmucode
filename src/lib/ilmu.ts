@@ -11,7 +11,7 @@
 
 import { z } from "zod";
 import { checkQuote } from "./quoteCheck";
-import { dedupeTerms } from "./termDedupe";
+import { dedupeTerms, sameThing } from "./termDedupe";
 import { settleStatus, settleWithDictionary, amountFromQuote, messageHoldsPrice } from "./termStatus";
 
 export const MODEL_PRIMARY = process.env.ILMU_MODEL_PRIMARY ?? "ilmu-glm-5.3-flash";
@@ -308,9 +308,22 @@ export async function extractTerms(
     const windowMessages = new Map(messages.slice(w.contextStart, w.end).map((m) => [m.index, m]));
     const r = await extractWindow(cfg, messages.slice(w.contextStart, w.end), models);
     let dropped = 0;
+    // a decision this window holds for a term of the window before: the model
+    // returned that earlier term here with its yes (or no) in THIS window
+    const decidedInContext: ExtractedTerm[] = [];
     const kept = r.terms.filter((t) => {
       // a term on a context message belongs to the window before; skip it here
-      if (context.has(t.sourceMessageIndex)) return false;
+      if (context.has(t.sourceMessageIndex)) {
+        const settled = settleStatus(t, windowMessages);
+        if (
+          (settled.status === "agreed" || settled.status === "rejected") &&
+          settled.decidedInMessageIndex != null &&
+          own.has(settled.decidedInMessageIndex)
+        ) {
+          decidedInContext.push(settled);
+        }
+        return false;
+      }
       const msg = own.get(t.sourceMessageIndex);
       const ok = msg ? checkQuote(msg.body, t.quote).ok : false;
       if (!ok) dropped += 1;
@@ -333,12 +346,35 @@ export async function extractTerms(
         ? { ...t, description: t.quote.trim().slice(0, 200) }
         : t
     );
-    return { kept: corrected2, dropped, model: r.model };
+    return { kept: corrected2, dropped, model: r.model, decidedInContext };
   });
+  // a yes can arrive after the window that holds the offer: when a later
+  // window returns that earlier term with a decision in the later window's
+  // own messages, the kept term is upgraded with the decision's evidence.
+  // Runs before dedupe so the merged row carries the better-evidenced status.
+  const windows = results.map((r) => r.kept);
+  for (let i = 0; i < results.length; i++) {
+    for (const decision of results[i].decidedInContext) {
+      for (let j = 0; j < i; j++) {
+        for (const t of windows[j]) {
+          if (
+            (t.kind !== decision.kind || t.sourceMessageIndex !== decision.sourceMessageIndex) &&
+            !(t.kind === decision.kind && sameThing(t.description, decision.description))
+          ) {
+            continue;
+          }
+          if (t.status !== "proposed" && t.status !== "unclear") continue;
+          t.status = decision.status;
+          t.decidedInMessageIndex = decision.decidedInMessageIndex;
+          t.decisionQuote = decision.decisionQuote ?? null;
+        }
+      }
+    }
+  }
   // the model extracts one real thing as several rows ("Raw files" proposed,
   // "RM200 extra for raw files" agreed); measured on real chats this is the
   // main source of an unstable-looking ledger. Merge duplicates after settle.
-  const merged = dedupeTerms(results.flatMap((r) => r.kept));
+  const merged = dedupeTerms(windows.flatMap((kept) => kept));
   return {
     terms: merged,
     model: [...new Set(results.map((r) => r.model))].join(", ") || MODEL_PRIMARY,
