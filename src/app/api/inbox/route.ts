@@ -65,8 +65,18 @@ export async function GET() {
       )
       .slice(0, 30);
 
+    // webhook channels (whatsapp_business) never poll, so last_synced_at stays
+    // null and the card must speak of the latest pushed message instead
+    const lastActivity: Record<string, string | null> = {};
+    for (const c of conversations.data ?? []) {
+      const prev = lastActivity[c.connection_id as string] ?? null;
+      const at = c.last_message_at;
+      if (at && (!prev || at > prev)) lastActivity[c.connection_id as string] = at;
+    }
+
     return NextResponse.json({
       connections: connections.data ?? [],
+      lastActivity,
       pending,
       items: (items.data ?? []).map((i) => ({
         id: i.id,

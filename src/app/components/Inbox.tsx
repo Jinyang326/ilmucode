@@ -14,6 +14,8 @@ import { useLang } from "@/lib/i18n";
 
 type InboxData = {
   connections: { id: string; provider: string; display_name: string | null; status: string; last_synced_at: string | null }[];
+  /** latest conversation activity per connection id (webhook channels have no last_synced_at) */
+  lastActivity?: Record<string, string | null>;
   pending: {
     id: string;
     peer_name: string | null;
@@ -37,8 +39,20 @@ const APP_STYLE: Record<string, { hint: string }> = {
   wechat: { hint: "Notes you forward to your ClawBot" },
 };
 
+/** "· last message 3 min ago" for webhook channels; empty when nothing yet */
+function activityAgo(iso: string | null | undefined, t: (en: string, vars?: Record<string, string | number>) => string): string {
+  if (!iso) return "";
+  const min = Math.round((Date.now() - new Date(iso).getTime()) / 60_000);
+  if (min < 1) return ` · ${t("last message just now")}`;
+  if (min < 60) return ` · ${t("last message {n} min ago", { n: min })}`;
+  const h = Math.round(min / 60);
+  if (h < 24) return ` · ${t("last message {n} h ago", { n: h })}`;
+  return ` · ${t("last message {date}", { date: new Date(iso).toLocaleDateString(undefined, { day: "numeric", month: "short" }) })}`;
+}
+
 function syncedAgo(iso: string | null, t: (en: string, vars?: Record<string, string | number>) => string): string {
   if (!iso) return t("Not synced yet");
+  // (whatsapp_business never polls: see the realtime label in the connection card)
   const min = Math.round((Date.now() - new Date(iso).getTime()) / 60_000);
   if (min < 1) return t("Synced just now");
   if (min < 60) return t("Synced {n} min ago", { n: min });
@@ -352,7 +366,9 @@ export default function Inbox({ signedIn }: { signedIn: boolean }) {
                       ? t(style.hint)
                       : broken
                         ? t("Access expired — reconnect")
-                        : `${conn.display_name ? `${conn.display_name} · ` : ""}${syncedAgo(conn.last_synced_at, t)}`}
+                        : conn.provider === "whatsapp_business"
+                          ? `${conn.display_name ? `${conn.display_name} · ` : ""}${t("Realtime push")}${activityAgo(data.lastActivity?.[conn.id], t)}`
+                          : `${conn.display_name ? `${conn.display_name} · ` : ""}${syncedAgo(conn.last_synced_at, t)}`}
                   </span>
                 </span>
                 {!conn ? (
