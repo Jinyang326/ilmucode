@@ -331,6 +331,61 @@ describe("extractTerms", () => {
     expect(r.terms[0].decisionQuote).toBe("ok deal");
   });
 
+  it("a fee agreed by a reply naming another price goes back to proposed", async () => {
+    // measured case10 run 2: RM1,500 ("can do 1,500 for 2 videos") came back
+    // agreed with decisionQuote "ok can 1.3k" — the yes was for RM1,300
+    const msgs: LedgerMessage[] = [
+      { index: 0, sender: "creator", body: "can do 1,500 for 2 videos" },
+      { index: 1, sender: "client", body: "ok can 1.3k" },
+    ];
+    const reply = JSON.stringify({
+      terms: [
+        {
+          kind: "fee",
+          description: "fee",
+          quote: "can do 1,500 for 2 videos",
+          status: "agreed",
+          amount: 1500,
+          sourceMessageIndex: 0,
+          decidedInMessageIndex: 1,
+          decisionQuote: "ok can 1.3k",
+        },
+      ],
+    });
+    vi.stubGlobal("fetch", vi.fn(async () => ok(reply)));
+    const r = await extractTerms(cfg, msgs);
+    expect(r.terms).toHaveLength(1);
+    expect(r.terms[0].status).toBe("proposed");
+    expect(r.terms[0].decidedInMessageIndex).toBeNull();
+    expect(r.terms[0].decisionQuote).toBeNull();
+    expect(r.terms[0].amount).toBe(1500);
+  });
+
+  it("a fee agreed by a plain yes with no price stays agreed", async () => {
+    const msgs: LedgerMessage[] = [
+      { index: 0, sender: "creator", body: "can do RM1,500 for 2 videos" },
+      { index: 1, sender: "client", body: "ok can" },
+    ];
+    const reply = JSON.stringify({
+      terms: [
+        {
+          kind: "fee",
+          description: "fee",
+          quote: "can do RM1,500 for 2 videos",
+          status: "agreed",
+          amount: 1500,
+          sourceMessageIndex: 0,
+          decidedInMessageIndex: 1,
+          decisionQuote: "ok can",
+        },
+      ],
+    });
+    vi.stubGlobal("fetch", vi.fn(async () => ok(reply)));
+    const r = await extractTerms(cfg, msgs);
+    expect(r.terms[0].status).toBe("agreed");
+    expect(r.terms[0].decidedInMessageIndex).toBe(1);
+  });
+
   it("sends the no-capture header on every call", async () => {
     const msgs = thread(1);
     const fetchMock = vi.fn(async () => ok(termFor(msgs[0])));
@@ -441,6 +496,23 @@ describe("extractTerms", () => {
     const r = await extractTerms(cfg, msgs);
     expect(r.terms[0].description).toBe(`RM700 for 1 video ${long}`.trim().slice(0, 200));
     expect(r.terms[0].description.length).toBeLessThanOrEqual(200);
+  });
+
+  it("a quote that names no 2+ digit number keeps the description", async () => {
+    // measured (chat1 run 1): description "Creator asked whether RM350 covers
+    // transport" for the quote "没有，这是overall payment" was replaced by the
+    // quote, losing the word "transport" — the quote contradicts nothing
+    const msgs: LedgerMessage[] = [
+      { index: 0, sender: "creator", body: "没有，这是overall payment" },
+    ];
+    const reply = JSON.stringify({
+      terms: [
+        { kind: "other", description: "Creator asked whether RM350 covers transport", quote: "没有，这是overall payment", status: "proposed", amount: null, sourceMessageIndex: 0 },
+      ],
+    });
+    vi.stubGlobal("fetch", vi.fn(async () => ok(reply)));
+    const r = await extractTerms(cfg, msgs);
+    expect(r.terms[0].description).toBe("Creator asked whether RM350 covers transport");
   });
 
   it("a k-form in the quote covers the description's plain number: 'rm1.2k' vs 'RM1,200' keeps the description", async () => {

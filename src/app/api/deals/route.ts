@@ -29,7 +29,10 @@ export async function GET() {
     if (userId && mine.length > 0) {
       const dealIds = mine.map((d) => d.id as string);
       const [terms, cards] = await Promise.all([
-        db.from("terms").select("id, deal_id, kind, description, status, amount, created_at, updated_at, messages(sender, sent_at)").in("deal_id", dealIds),
+        // "*" so terms rows carry the addon column (migration 0009) when it
+        // exists: without it currentTerms folds an add-on into the main fee
+        // line and the home badge can disagree with the deal page
+        db.from("terms").select("*, messages(sender, sent_at)").in("deal_id", dealIds),
         db.from("rate_cards").select("deal_id, item, amount").in("deal_id", dealIds),
       ]);
       if (terms.error) throw new Error(terms.error.message);

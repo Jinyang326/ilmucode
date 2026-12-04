@@ -12,7 +12,7 @@
 import { z } from "zod";
 import { checkQuote } from "./quoteCheck";
 import { dedupeTerms, sameThing } from "./termDedupe";
-import { settleStatus, settleWithDictionary, amountFromQuote, messageHoldsPrice } from "./termStatus";
+import { settleStatus, settleWithDictionary, amountFromQuote, messageHoldsPrice, decisionNamesOtherPrice } from "./termStatus";
 
 export const MODEL_PRIMARY = process.env.ILMU_MODEL_PRIMARY ?? "ilmu-glm-5.3-flash";
 export const MODEL_FALLBACK = process.env.ILMU_MODEL_FALLBACK ?? "ilmu-v3.1";
@@ -216,15 +216,20 @@ function digitRuns(s: string): Set<string> {
 }
 
 /**
- * Does the description name a number the quote does not? Measured drift: a
- * "Post by 12 Dec" description for the quote "can push posting to 15 Dec
- * instead?" — the 12 is the model's own, not the chat's. Only runs of 2+
- * digits count, so the RM amount check and descriptions whose small numbers
- * ("1 video") are all in the quote stay untouched.
+ * Does the quote name, as its own 2+ digit run, a number the description
+ * names but the quote does not? Measured drift: a "Post by 12 Dec"
+ * description for the quote "can push posting to 15 Dec instead?" — the 12
+ * is the model's own, not the chat's, and the 15 contradicts it, so the
+ * quote replaces the description. A quote with no such number never
+ * contradicts the description (measured: "Creator asked whether RM350 covers
+ * transport" for the quote "没有，这是overall payment" kept the description,
+ * so the word "transport" survives). Only runs of 2+ digits count, so the RM
+ * amount check and descriptions whose small numbers ("1 video") are all in
+ * the quote stay untouched.
  */
 function descriptionNamesUnknownNumber(description: string, quote: string): boolean {
   const quoteRuns = digitRuns(quote);
-  return [...digitRuns(description)].some((d) => d.length >= 2 && !quoteRuns.has(d));
+  return [...digitRuns(description)].some((d) => d.length >= 2 && quoteRuns.size > 0 && !quoteRuns.has(d));
 }
 
 /** Split a thread into windows of at most MAX_MESSAGES_PER_CALL messages. */
@@ -373,10 +378,25 @@ export async function extractTerms(
     const corrected = settled.map((t) =>
       t.kind === "fee" ? { ...t, amount: amountFromQuote(t.amount, t.quote) } : t
     );
+    // a fee agreed by a reply that names a different price was not agreed:
+    // the yes was for the other price (measured case10 run 2: RM1,500 "agreed"
+    // by "ok can 1.3k"), so the fee goes back to proposed with no decision
+    const correctedPrice = corrected.map((t) =>
+      t.kind === "fee" &&
+      t.status === "agreed" &&
+      t.decisionQuote != null &&
+      decisionNamesOtherPrice(t.amount, t.decisionQuote)
+        ? { ...t, status: "proposed" as const, decidedInMessageIndex: null, decisionQuote: null }
+        : t
+    );
     // a description naming a number the quote does not ("Post by 12 Dec" for
     // the quote "can push posting to 15 Dec instead?") is drift: the quote is
-    // what the chat really says, so the description becomes the quote
-    const corrected2 = corrected.map((t) =>
+    // what the chat really says, so the description becomes the quote — but
+    // only when the quote names that number as its own 2+ digit run; a quote
+    // with no such number never contradicts the description (measured: the
+    // description "Creator asked whether RM350 covers transport" was replaced
+    // by "没有，这是overall payment", losing the word "transport")
+    const corrected2 = correctedPrice.map((t) =>
       descriptionNamesUnknownNumber(t.description, t.quote)
         ? { ...t, description: t.quote.trim().slice(0, 200) }
         : t

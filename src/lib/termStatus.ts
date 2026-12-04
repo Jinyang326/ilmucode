@@ -319,6 +319,48 @@ export function messageHoldsPrice(body: string): boolean {
 }
 
 /**
+ * The prices a decision quote names, in any rojak spelling: RM amounts,
+ * standalone k-forms and thousands-separated numbers ("ok can 1.3k" -> 1300).
+ * Numbers with no price marker and no separator are not read — the reply may
+ * legitimately name counts, dates or halves ("2 videos", "by 20 Dec", "50%
+ * deposit"), and only the explicit price spellings prove the yes was for
+ * another price.
+ */
+function pricesInQuote(quote: string): number[] {
+  const out: number[] = [];
+  const rmMatches = [...quote.matchAll(RM_AMOUNT)];
+  for (const m of rmMatches) {
+    if (!followedByPercent(quote, (m.index ?? 0) + m[0].length)) out.push(parseRmCapture(m[0]));
+  }
+  for (const m of quote.matchAll(BARE_K)) {
+    const inside = rmMatches.some((r) => (r.index ?? 0) <= (m.index ?? 0) && (m.index ?? 0) < (r.index ?? 0) + r[0].length);
+    if (inside) continue;
+    if (followedByPercent(quote, (m.index ?? 0) + m[1].length + m[2].length)) continue;
+    out.push(parseRmCapture(m[2]));
+  }
+  for (const m of quote.matchAll(/\d+(?:,\d{3})+(?:\.\d+)?/g)) {
+    if (followedByPercent(quote, (m.index ?? 0) + m[0].length)) continue;
+    out.push(Number(m[0].replace(/,/g, "")));
+  }
+  return out;
+}
+
+/**
+ * Did a fee get agreed by a reply that names a DIFFERENT price (measured
+ * case10 run 2: RM1,500 came back agreed with the decision quote "ok can
+ * 1.3k" — the yes was for RM1,300)? True when the decision quote names a
+ * price (RM amount, k-form or thousands-separated number) and none of the
+ * named prices equals the fee's amount. A decision quote with no price is
+ * never "other price": a plain yes settles the fee it answers.
+ */
+export function decisionNamesOtherPrice(amount: number | null | undefined, decisionQuote: string): boolean {
+  if (amount == null) return false;
+  const prices = pricesInQuote(decisionQuote);
+  if (prices.length === 0) return false;
+  return prices.every((p) => p !== amount);
+}
+
+/**
  * Dictionary settle: after the evidence-chain settle, an undecided term gets
  * one more deterministic chance — the other side's DIRECT reply right after
  * the proposal (their messages up to the proposer's next message, not any

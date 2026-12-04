@@ -170,9 +170,13 @@ export async function getDealSummary(db: SupabaseClient, deal: CachedDeal): Prom
   const messageCount = count ?? 0;
   if (messageCount === 0) return null;
 
+  // "*" (not a named column list): before migration 0009 adds the addon
+  // column, a select naming it fails, termRows comes back null and the lists
+  // silently read EMPTY — "*" works before and after the migration, the same
+  // way the deal page route already reads terms
   const { data: termRows } = await db
     .from("terms")
-    .select("id, kind, description, status, amount, addon, created_at, messages(sent_at)")
+    .select("*, messages(sent_at)")
     .eq("deal_id", deal.id);
   const terms = (termRows ?? []) as SummaryTermRow[];
 

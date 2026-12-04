@@ -8,6 +8,10 @@
  * descriptions share >= 60% of the longer one's content words. The merged
  * row keeps the best-evidenced status (agreed/rejected need a decision
  * message; proposed/unclear rank below) and the first non-null amount.
+ * Two deadline or payment_date rows naming different days are different
+ * offers, never duplicates; a status upgrade also takes the other row's
+ * description, so the merged row never pairs one row's words with another
+ * row's evidence.
  */
 
 import { normalizeForQuoteCheck } from "./quoteCheck";
@@ -36,6 +40,34 @@ export type MergeableTerm = {
 // filler words never carry meaning in term descriptions; numbers and
 // currency codes always do ("12 dec", "rm500")
 const FILLER = new Set(["the", "and", "for", "too", "with", "her", "his", "you", "our", "are", "was", "will", "can", "per", "extra", "additional"]);
+
+/** 1-2 digit runs ("12 Dec" -> "12") and k-form values ("rm1.2k" -> "1200"). */
+function smallNumbers(s: string): Set<string> {
+  const runs = new Set(
+    [...normalizeForQuoteCheck(s).matchAll(/\d+/g)].map((m) => m[0]).filter((r) => r.length <= 2)
+  );
+  for (const m of s.matchAll(/(\d+(?:[.,]\d+)?)k(?!\p{L})/giu)) {
+    const value = String(Math.round(Number(m[1].replace(",", ".")) * 1000));
+    if (value.length <= 2) runs.add(value);
+  }
+  return runs;
+}
+
+/**
+ * A moved date is never a duplicate (measured: "post by 12 Dec" merged with
+ * "can push posting to 15 Dec instead?" and the ledger showed 12 Dec as
+ * agreed): two deadline or payment_date rows are different offers when each
+ * names a 1-2 digit day or date number the other does not. "15 Dec" vs "post
+ * on 15 Dec" share their number, so they stay mergeable; rows naming no
+ * small number never conflict.
+ */
+function datesConflict(a: MergeableTerm, b: MergeableTerm): boolean {
+  if (a.kind !== "deadline" && a.kind !== "payment_date") return false;
+  const na = smallNumbers(`${a.description} ${a.quote}`);
+  const nb = smallNumbers(`${b.description} ${b.quote}`);
+  if (na.size === 0 || nb.size === 0) return false;
+  return [...na].every((n) => !nb.has(n));
+}
 
 function contentWords(s: string): string[] {
   return normalizeForQuoteCheck(s)
@@ -77,15 +109,22 @@ export function dedupeTerms<T extends MergeableTerm>(terms: T[]): T[] {
         o.kind === t.kind &&
         !(o.kind === "fee" && o.amount != null && t.amount != null && o.amount !== t.amount) &&
         !(o.kind === "fee" && Boolean(o.addon) !== Boolean(t.addon)) &&
-        sameThing(o.description, t.description)
+        !datesConflict(o, t) &&
+        (sameThing(o.description, t.description) || outAliases.get(o)?.some((d) => sameThing(d, t.description)))
     );
     if (!dup) {
       out.push({ ...t });
+      outAliases.set(out[out.length - 1], [t.description]);
       continue;
     }
-    // keep the better-evidenced status
+    const aliases = outAliases.get(dup) ?? [];
+    if (!aliases.includes(t.description)) aliases.push(t.description);
+    // keep the better-evidenced status; the evidence comes from the other row,
+    // so its description comes along too (the merged row must never say 12 Dec
+    // over a quote that says 15 Dec)
     if ((STATUS_RANK[t.status] ?? 0) > (STATUS_RANK[dup.status] ?? 0)) {
       dup.status = t.status;
+      dup.description = t.description;
       dup.quote = t.quote;
       dup.sourceMessageIndex = t.sourceMessageIndex;
       dup.decidedInMessageIndex = t.decidedInMessageIndex ?? null;
@@ -96,6 +135,9 @@ export function dedupeTerms<T extends MergeableTerm>(terms: T[]): T[] {
   }
   return out;
 }
+
+/** The absorbed descriptions of each merged row: a later row may match any of them. */
+const outAliases = new Map<MergeableTerm, string[]>();
 
 /**
  * Shared message-to-term matching (C-fix): confirm-lock, outcome taps and

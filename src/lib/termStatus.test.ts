@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import type { ExtractedTerm, LedgerMessage } from "./ilmu";
-import { settleStatus, settleWithDictionary, amountFromQuote, isDecisionQuote } from "./termStatus";
+import { settleStatus, settleWithDictionary, amountFromQuote, isDecisionQuote, decisionNamesOtherPrice } from "./termStatus";
 
 /** The chat from the 1 Dec field test: a client offer, then the creator's yes. */
 const thread: LedgerMessage[] = [
@@ -521,6 +521,29 @@ describe("settleWithDictionary", () => {
       expect(terms[0].status).toBe("rejected");
       expect(terms[0].decidedInMessageIndex).toBe(1);
     });
+  });
+});
+
+describe("decisionNamesOtherPrice", () => {
+  it("a yes naming another price does not agree the fee's amount", () => {
+    // measured (case10 run 2): RM1,500 agreed with the decision quote "ok can 1.3k"
+    expect(decisionNamesOtherPrice(1500, "ok can 1.3k")).toBe(true);
+  });
+
+  it("the fee's own price is not another price", () => {
+    expect(decisionNamesOtherPrice(1300, "ok can 1.3k")).toBe(false);
+  });
+
+  it("a quote naming the fee's amount among others is not another price", () => {
+    expect(decisionNamesOtherPrice(400, "ok can, RM400 deal")).toBe(false);
+  });
+
+  it("a quote with no price is never another price", () => {
+    expect(decisionNamesOtherPrice(450, "ok can")).toBe(false);
+  });
+
+  it("a sum that includes the fee's amount is not another price", () => {
+    expect(decisionNamesOtherPrice(600, "RM450 + RM150 = RM600 ok")).toBe(false);
   });
 });
 
