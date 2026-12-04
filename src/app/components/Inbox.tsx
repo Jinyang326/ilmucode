@@ -14,6 +14,8 @@ import { useLang } from "@/lib/i18n";
 
 type InboxData = {
   connections: { id: string; provider: string; display_name: string | null; status: string; last_synced_at: string | null }[];
+  /** latest conversation activity per connection id (webhook channels have no last_synced_at) */
+  lastActivity?: Record<string, string | null>;
   pending: {
     id: string;
     peer_name: string | null;
@@ -21,6 +23,7 @@ type InboxData = {
     peer_follows: boolean | null;
     follows_peer: boolean | null;
     last_message_at: string | null;
+    provider: string | null;
   }[];
   items: { id: string; kind: string | null; preview: string; createdAt: string }[];
   deals: { id: string; client_name: string }[];
@@ -37,8 +40,28 @@ const APP_STYLE: Record<string, { hint: string }> = {
   wechat: { hint: "Notes you forward to your ClawBot" },
 };
 
+/** "· last message 3 min ago" for webhook channels; empty when nothing yet */
+function activityAgo(iso: string | null | undefined, t: (en: string, vars?: Record<string, string | number>) => string): string {
+  if (!iso) return "";
+  const min = Math.round((Date.now() - new Date(iso).getTime()) / 60_000);
+  if (min < 1) return ` · ${t("last message just now")}`;
+  if (min < 60) return ` · ${t("last message {n} min ago", { n: min })}`;
+  const h = Math.round(min / 60);
+  if (h < 24) return ` · ${t("last message {n} h ago", { n: h })}`;
+  return ` · ${t("last message {date}", { date: new Date(iso).toLocaleDateString(undefined, { day: "numeric", month: "short" }) })}`;
+}
+
+/** Channel chips on the home inbox bar: shown only when that channel has
+ *  waiting cards, and each links to that channel's view of /inbox. */
+const CHANNEL_BADGES = [
+  { key: "instagram", label: "IG", className: "bg-[#7b3ff2]" },
+  { key: "whatsapp_business", label: "WA", className: "bg-[#22c55e]" },
+  { key: "wechat", label: "微信", className: "bg-[#07c160]" },
+] as const;
+
 function syncedAgo(iso: string | null, t: (en: string, vars?: Record<string, string | number>) => string): string {
   if (!iso) return t("Not synced yet");
+  // (whatsapp_business never polls: see the realtime label in the connection card)
   const min = Math.round((Date.now() - new Date(iso).getTime()) / 60_000);
   if (min < 1) return t("Synced just now");
   if (min < 60) return t("Synced {n} min ago", { n: min });
@@ -352,7 +375,9 @@ export default function Inbox({ signedIn }: { signedIn: boolean }) {
                       ? t(style.hint)
                       : broken
                         ? t("Access expired — reconnect")
-                        : `${conn.display_name ? `${conn.display_name} · ` : ""}${syncedAgo(conn.last_synced_at, t)}`}
+                        : conn.provider === "whatsapp_business"
+                          ? `${conn.display_name ? `${conn.display_name} · ` : ""}${t("Realtime push")}${activityAgo(data.lastActivity?.[conn.id], t)}`
+                          : `${conn.display_name ? `${conn.display_name} · ` : ""}${syncedAgo(conn.last_synced_at, t)}`}
                   </span>
                 </span>
                 {!conn ? (
@@ -400,20 +425,32 @@ export default function Inbox({ signedIn }: { signedIn: boolean }) {
         })}
       </ul>
 
-      <Link
-        href="/inbox"
-        className="mt-3 flex items-center gap-2 rounded-xl border border-neutral-200 bg-white px-3 py-2.5"
-      >
-        <span className="flex-grow text-[13px] font-semibold">
-          {waiting > 0 ? t("{n} waiting in your inbox", { n: waiting }) : t("Inbox — nothing waiting")}
-        </span>
-        {waiting > 0 && (
-          <span className="rounded-full bg-amber-700 px-2 py-0.5 text-[11px] font-bold text-white">{waiting}</span>
-        )}
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#525252" strokeWidth="2" aria-hidden="true">
-          <path d="M9 18l6-6-6-6" />
-        </svg>
-      </Link>
+      <div className="mt-3 flex items-center gap-1.5 rounded-xl border border-neutral-200 bg-white px-3 py-2.5">
+        <Link href="/inbox" className="flex min-w-0 flex-grow items-center gap-2">
+          <span className="flex-grow text-[13px] font-semibold">
+            {waiting > 0 ? t("{n} waiting in your inbox", { n: waiting }) : t("Inbox — nothing waiting")}
+          </span>
+        </Link>
+        {CHANNEL_BADGES.map(({ key, label, className }) => {
+          const n = data.pending.filter((c) => c.provider === key).length;
+          if (n === 0) return null;
+          return (
+            <Link
+              key={key}
+              href={`/inbox?app=${label}`}
+              className={`flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-bold text-white ${className}`}
+              title={t("{n} waiting on {app}", { n, app: label })}
+            >
+              {label}
+            </Link>
+          );
+        })}
+        <Link href="/inbox" aria-label="open inbox">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#525252" strokeWidth="2" aria-hidden="true">
+            <path d="M9 18l6-6-6-6" />
+          </svg>
+        </Link>
+      </div>
     </section>
   );
 }

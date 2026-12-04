@@ -271,4 +271,11 @@ export const ZH: Record<string, string> = {
   "Continue with Google": "使用 Google 继续",
   "or use email": "或使用邮箱",
   "The social sign-in did not complete. Try again, or use email.": "社交登录未完成。请重试,或使用邮箱。",
+  "Realtime push": "实时推送",
+  "last message just now": "最新消息刚刚",
+  "last message {n} min ago": "最新消息 {n} 分钟前",
+  "last message {n} h ago": "最新消息 {n} 小时前",
+  "last message {date}": "最新消息 {date}",
+  "{n} waiting on {app}": "{app} 有 {n} 条待处理",
+  "All": "全部",
 };

@@ -48,7 +48,7 @@ type AssignItem = {
 type Item = ConsentItem | AssignItem;
 
 type InboxResponse = {
-  connections: { id: string; provider: string; display_name: string | null; status: string }[];
+  connections: { id: string; provider: string; display_name: string | null; status: string; external_account_id?: string | null }[];
   pending: {
     id: string;
     provider: string | null;
@@ -194,7 +194,10 @@ function InboxBody() {
         return t(part);
       })
       .join(" · ");
-  const sample = useSearchParams().get("sample") === "1";
+  const searchParams = useSearchParams();
+  const sample = searchParams.get("sample") === "1";
+  /** channel filter set by the home-page chips: IG / WA / 微信, or all */
+  const appFilter = searchParams.get("app");
   const [data, setData] = useState<InboxResponse | null>(null);
   const [signedOut, setSignedOut] = useState(false);
   const [syncing, setSyncing] = useState(false);
@@ -333,7 +336,9 @@ function InboxBody() {
   const synced = (data?.connections ?? []).filter((c) => c.status === "active");
   const needsReconnect = (data?.connections ?? []).find((c) => c.status === "error");
 
-  const consentItems = items.filter((i): i is ConsentItem => i.kind === "consent");
+  const consentItems = items
+    .filter((i): i is ConsentItem => i.kind === "consent")
+    .filter((i) => !appFilter || i.app === appFilter);
   const likelyItems = consentItems.filter((i) => i.likely);
   const otherItems = consentItems.filter((i) => !i.likely);
   const noteItems = items.filter((i) => i.kind === "assign");
@@ -359,6 +364,29 @@ function InboxBody() {
       await load();
     }
   }
+
+
+/** Render consent cards grouped by channel: a coloured chip per group, so
+ *  Instagram and WhatsApp cards each sit under their own label. */
+  const renderGrouped = (list: ConsentItem[]) => {
+    const groups: { app: string; cards: ConsentItem[] }[] = [];
+    for (const item of list) {
+      const g = groups.find((x) => x.app === item.app);
+      if (g) g.cards.push(item);
+      else groups.push({ app: item.app, cards: [item] });
+    }
+    return groups.map((g) => (
+      <div key={g.app} className="space-y-2">
+        <p className="pt-1 text-[11px] font-bold uppercase tracking-wide text-neutral-500">
+          <span className={`mr-1.5 rounded px-1.5 py-0.5 text-[9px] font-bold uppercase text-white ${APP_COLOUR[g.app] ?? "bg-neutral-700"}`}>
+            {g.app}
+          </span>
+          {g.cards.length}
+        </p>
+        {g.cards.map(renderItem)}
+      </div>
+    ));
+  };
 
   const renderItem = (item: Item) =>
           item.kind === "consent" ? (
@@ -661,7 +689,14 @@ function InboxBody() {
               className={`rounded px-1.5 py-0.5 text-[9px] font-bold uppercase text-white ${APP_COLOUR[APP_LABEL[c.provider] ?? ""] ?? "bg-neutral-700"}`}
             >
               {APP_LABEL[c.provider] ?? c.provider}
-              {c.display_name ? ` · ${c.display_name}` : ""}
+              {(() => {
+                // IG shows the username (display_name); WhatsApp's identity is
+                // the phone number kept in external_account_id
+                const id = c.provider === "whatsapp_business"
+                  ? c.display_name ?? c.external_account_id
+                  : c.display_name;
+                return id ? ` · ${id}` : "";
+              })()}
             </span>
           ))}
         </div>
@@ -691,13 +726,42 @@ function InboxBody() {
         </p>
       )}
 
+      {data && !sample && (() => {
+        const counts: Record<string, number> = {};
+        for (const c of data.pending) {
+          const app = c.provider === "instagram" ? "IG" : c.provider === "whatsapp_business" ? "WA" : c.provider === "wechat" ? "微信" : null;
+          if (app) counts[app] = (counts[app] ?? 0) + 1;
+        }
+        const apps = Object.entries(counts).filter(([, n]) => n > 0);
+        if (apps.length === 0) return null;
+        return (
+          <div className="mt-3 flex items-center gap-1.5">
+            <Link
+              href="/inbox"
+              className={`rounded-full px-2.5 py-1 text-[11px] font-bold ${!appFilter ? "bg-neutral-900 text-white" : "border border-neutral-300 bg-white text-neutral-800"}`}
+            >
+              {t("All")} {data.pending.length}
+            </Link>
+            {apps.map(([app, n]) => (
+              <Link
+                key={app}
+                href={`/inbox?app=${app}`}
+                className={`rounded-full px-2.5 py-1 text-[11px] font-bold ${appFilter === app ? "bg-neutral-900 text-white" : "border border-neutral-300 bg-white text-neutral-800"}`}
+              >
+                {app} {n}
+              </Link>
+            ))}
+          </div>
+        );
+      })()}
+
       <div className="mt-3 space-y-2">
         {likelyItems.length > 0 && (
           <p className="pt-1 text-[11px] font-bold uppercase tracking-wide text-green-800">
             {t("Likely brand")} · {likelyItems.length}
           </p>
         )}
-        {likelyItems.map(renderItem)}
+        {renderGrouped(likelyItems)}
 
         {noteItems.map(renderItem)}
 
@@ -709,6 +773,7 @@ function InboxBody() {
             <p className="mt-1.5 text-[11px] leading-snug text-neutral-700">
               {t("No brand signs on these. Brands sometimes write from a personal account or through an agent, so check before you say no.")}
             </p>
+            <div className="space-y-1.5">{renderGrouped(otherItems)}</div>
             {!sample && (
               <button
                 onClick={noToAll}
@@ -718,7 +783,6 @@ function InboxBody() {
                 {t("No to all {n}", { n: otherItems.length })}
               </button>
             )}
-            <div className="mt-2 space-y-2">{otherItems.map(renderItem)}</div>
           </details>
         )}
 

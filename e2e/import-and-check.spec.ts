@@ -37,10 +37,11 @@ test("b. edit a term, reload, the change is still there", async ({ page }) => {
   await signIn(page);
   await page.goto(dealPath);
 
-  // mark the fee agreed through the page's Edit control
-  await page.getByRole("button", { name: "Ledger" }).click();
+  // mark the fee agreed through the page's Edit control (terms are on the
+  // deal page since the mobile redesign; no Ledger tab to open first)
   await page
-    .locator("div.rounded-lg.border", { hasText: "RM500 fee" })
+    .locator("div", { hasText: "RM500 fee" })
+    .filter({ has: page.getByRole("button", { name: "Edit" }) })
     .first()
     .getByRole("button", { name: "Edit" })
     .click();
@@ -67,7 +68,7 @@ test("c. delete the deal; it is gone from the home page list", async ({ page }) 
   await page.goto(dealPath);
 
   page.once("dialog", (d) => d.accept());
-  await page.getByRole("button", { name: "Delete" }).click();
+  await page.getByRole("button", { name: "Delete", exact: true }).click();
   await expect(page).toHaveURL(/\/$/);
   await expect(page.getByRole("heading", { name: "BriefCheck" })).toBeVisible();
   await expect(page.getByRole("link", { name: /SampleBrand/ })).toHaveCount(0);
