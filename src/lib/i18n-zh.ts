@@ -264,4 +264,8 @@ export const ZH: Record<string, string> = {
   "— we'll reset it for you in minutes.": "— 我们会在几分钟内帮你重设。",
   "← All deals": "← 全部合作",
   "← Back": "← 返回",
+  "Continue with Instagram": "使用 Instagram 继续",
+  "Continue with Google": "使用 Google 继续",
+  "or use email": "或使用邮箱",
+  "The social sign-in did not complete. Try again, or use email.": "社交登录未完成。请重试,或使用邮箱。",
 };

@@ -21,6 +21,27 @@ import { LangToggle, useLang } from "@/lib/i18n";
 
 const TEAM_EMAIL = "jinyangwong3839@gmail.com";
 
+function InstagramIcon() {
+  return (
+    <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden>
+      <rect x="3" y="3" width="18" height="18" rx="5" fill="none" stroke="currentColor" strokeWidth="2" />
+      <circle cx="12" cy="12" r="4" fill="none" stroke="currentColor" strokeWidth="2" />
+      <circle cx="17.2" cy="6.8" r="1.3" fill="currentColor" />
+    </svg>
+  );
+}
+
+function GoogleIcon() {
+  return (
+    <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden>
+      <path fill="#4285F4" d="M23 12.3c0-.9-.1-1.5-.2-2.2H12v4h6.2c-.1 1-.8 2.6-2.3 3.6l3.6 2.8c2.1-2 3.5-4.9 3.5-8.2z" />
+      <path fill="#34A853" d="M12 23c3 0 5.5-1 7.3-2.7l-3.6-2.8c-1 .7-2.4 1.2-3.7 1.2-2.9 0-5.3-1.9-6.2-4.5l-3.8 2.9C3.9 20.6 7.7 23 12 23z" />
+      <path fill="#FBBC05" d="M5.8 14.2c-.2-.7-.4-1.5-.4-2.2s.1-1.5.4-2.2L2 7c-.9 1.6-1.4 3.3-1.4 5s.5 3.4 1.4 5l3.8-2.8z" />
+      <path fill="#EA4335" d="M12 4.8c1.6 0 3 .6 4.1 1.6l3.1-3.1C17.5 1.6 15 0.6 12 0.6 7.7 0.6 3.9 3 2 7l3.8 2.8C6.7 7.2 9.1 4.8 12 4.8z" />
+    </svg>
+  );
+}
+
 export default function LoginPage() {
   const { t } = useLang();
   const router = useRouter();
@@ -28,7 +49,26 @@ export default function LoginPage() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(
+    typeof window !== "undefined" && new URLSearchParams(window.location.search).get("auth_error") === "oauth"
+      ? "The social sign-in did not complete. Try again, or use email."
+      : null
+  );
+
+  async function socialSignIn(provider: "facebook" | "google") {
+    setError(null);
+    setBusy(true);
+    const supabase = supabaseBrowser();
+    const { error } = await supabase.auth.signInWithOAuth({
+      provider,
+      options: { redirectTo: `${window.location.origin}/auth/callback` },
+    });
+    if (error) {
+      setError(error.message);
+      setBusy(false);
+    }
+    // success: the browser left for the provider and comes back to /auth/callback
+  }
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
@@ -72,7 +112,33 @@ export default function LoginPage() {
       <h1 className="mt-2 text-2xl font-bold">{mode === "signin" ? t("Sign in") : t("Create an account")}</h1>
       <p className="mt-1 text-sm text-neutral-700">{t("Your deals are private to your account.")}</p>
 
-      <form onSubmit={submit} className="mt-6 space-y-4">
+      <div className="mt-6 grid grid-cols-2 gap-2">
+        <button
+          type="button"
+          onClick={() => socialSignIn("facebook")}
+          disabled={busy}
+          className="flex items-center justify-center gap-2 rounded-xl border border-neutral-300 bg-white p-3 text-sm font-semibold text-neutral-900 disabled:opacity-40"
+        >
+          <InstagramIcon />
+          {t("Continue with Instagram")}
+        </button>
+        <button
+          type="button"
+          onClick={() => socialSignIn("google")}
+          disabled={busy}
+          className="flex items-center justify-center gap-2 rounded-xl border border-neutral-300 bg-white p-3 text-sm font-semibold text-neutral-900 disabled:opacity-40"
+        >
+          <GoogleIcon />
+          {t("Continue with Google")}
+        </button>
+      </div>
+      <div className="mt-6 flex items-center gap-3 text-xs text-neutral-400">
+        <span className="h-px flex-grow bg-neutral-200" />
+        {t("or use email")}
+        <span className="h-px flex-grow bg-neutral-200" />
+      </div>
+
+      <form onSubmit={submit} className="mt-3 space-y-4">
         <label className="block">
           <span className="text-sm font-medium">{t("Email")}</span>
           <input
