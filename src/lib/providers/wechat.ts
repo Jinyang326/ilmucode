@@ -23,6 +23,9 @@ const ILINK_APP_ID = "bot";
 const ILINK_APP_CLIENT_VERSION = String((2 << 16) | (4 << 8) | 10);
 const CHANNEL_VERSION = "2.4.10";
 
+/** Sent with getupdates and notifystart, as in the package's channel. */
+const BASE_INFO = { channel_version: CHANNEL_VERSION, bot_agent: "BriefCheck" };
+
 /** The package holds getupdates open up to ~35 s; we give up sooner. */
 const GETUPDATES_TIMEOUT_MS = 8_000;
 const QR_STATUS_TIMEOUT_MS = 20_000;
@@ -104,6 +107,27 @@ async function ilinkGet<T>(base: string, endpoint: string, timeoutMs = 20_000): 
   return (await res.json()) as T;
 }
 
+/**
+ * Tell the bot a channel started (as the package does on every start).
+ * Best-effort like the package: a failure is only logged, never thrown.
+ */
+async function notifyStart(base: string, token: string): Promise<void> {
+  try {
+    const r = await ilinkPost<{ ret?: number; errmsg?: string }>(
+      base,
+      "ilink/bot/msg/notifystart",
+      { base_info: BASE_INFO },
+      token,
+      10_000
+    );
+    if (typeof r.ret === "number" && r.ret !== 0) {
+      console.error(`wechat notifystart failed: ${r.errmsg ?? r.ret}`);
+    }
+  } catch (e) {
+    console.error(`wechat notifystart failed: ${(e as Error).message}`);
+  }
+}
+
 // ---- QR login (protocol as in the package's auth/login-qr.ts) ----
 
 type QrCodeResponse = { qrcode: string; qrcode_img_content: string };
@@ -167,6 +191,8 @@ export async function checkQrStatus(
     { onConflict: "provider,external_account_id" }
   );
   if (error) throw new Error(error.message);
+  // as in the package: the channel tells the bot it started; best-effort
+  await notifyStart(botBaseUrl(r.baseurl), r.bot_token);
   return { status: r.status, connectionStored: true };
 }
 
@@ -251,6 +277,9 @@ export async function syncWeChat(db: SupabaseClient, connection: ConnectionRow):
   };
   const base = botBaseUrl(baseurl);
 
+  // as in the package: tell the bot the channel started before polling
+  await notifyStart(base, token);
+
   let resp: GetUpdatesResp;
   try {
     resp = await ilinkPost<GetUpdatesResp>(
@@ -258,7 +287,7 @@ export async function syncWeChat(db: SupabaseClient, connection: ConnectionRow):
       "ilink/bot/getupdates",
       {
         get_updates_buf: connection.sync_cursor ?? "",
-        base_info: { channel_version: CHANNEL_VERSION, bot_agent: "BriefCheck" },
+        base_info: BASE_INFO,
       },
       token,
       GETUPDATES_TIMEOUT_MS
@@ -270,8 +299,17 @@ export async function syncWeChat(db: SupabaseClient, connection: ConnectionRow):
     }
     throw e;
   }
-  if (typeof resp.errcode === "number" && resp.errcode !== 0) {
-    throw new Error(`ilink getupdates failed: ${resp.errmsg ?? resp.errcode}`);
+  // the package treats the reply as failed when ret OR errcode is non-zero
+  const failed =
+    (typeof resp.ret === "number" && resp.ret !== 0) || (typeof resp.errcode === "number" && resp.errcode !== 0);
+  if (failed) {
+    if (resp.ret === -14 || resp.errcode === -14) {
+      // the bot token is stale: mark the connection so she can reconnect
+      await db.from("connections").update({ status: "error" }).eq("id", connection.id);
+      throw new Error("ilink getupdates failed: WeChat session expired, reconnect WeChat");
+    }
+    const code = (typeof resp.ret === "number" && resp.ret !== 0) ? resp.ret : resp.errcode;
+    throw new Error(`ilink getupdates failed: ${resp.errmsg ?? code}`);
   }
 
   const items: { kind: "text" | "image" | "file"; maskedText: string }[] = [];
