@@ -429,6 +429,99 @@ describe("settleWithDictionary", () => {
     );
     expect(terms[0].status).toBe("agreed"); // untouched, evidence chain already settled it
   });
+
+  describe("ask-price-confirm", () => {
+    /** The case06 shape: client asks, creator prices, client's reply confirms. */
+    const ask = (): ExtractedTerm => ({
+      kind: "deliverable",
+      description: "10 extra photos",
+      quote: "can you also shoot 10 extra photos?",
+      status: "proposed",
+      amount: null,
+      sourceMessageIndex: 0,
+      decidedInMessageIndex: null,
+      decisionQuote: null,
+    });
+
+    it("the case06 shape agrees at the proposer's confirm", () => {
+      const terms = settleWithDictionary(
+        [ask()],
+        thread([
+          ["client", "can you also shoot 10 extra photos?"],
+          ["creator", "photos extra RM300"],
+          ["client", "noted, RM300 for 10 photos approved"],
+        ])
+      );
+      expect(terms[0].status).toBe("agreed");
+      expect(terms[0].decidedInMessageIndex).toBe(2);
+      expect(terms[0].decisionQuote).toBe("approved");
+    });
+
+    it("a fee is never settled by the rule (a counter-price is a new fee line)", () => {
+      // "1 reel RM300?" -> "RM500" -> "ok can": the RM300 must not turn agreed
+      const terms = settleWithDictionary(
+        [proposed(0)],
+        thread([
+          ["creator", "1 reel RM300?"],
+          ["client", "RM500"],
+          ["creator", "ok can"],
+        ])
+      );
+      expect(terms[0].status).toBe("proposed");
+    });
+
+    it("a confirm at sourceMessageIndex + 5 does not count", () => {
+      const terms = settleWithDictionary(
+        [ask()],
+        new Map<number, LedgerMessage>([
+          [0, { index: 0, sender: "client", body: "can you also shoot 10 extra photos?" }],
+          [1, { index: 1, sender: "creator", body: "photos extra RM300" }],
+          [5, { index: 5, sender: "client", body: "noted, RM300 for 10 photos approved" }],
+        ])
+      );
+      expect(terms[0].status).toBe("proposed");
+    });
+
+    it("a question confirm does not count", () => {
+      const terms = settleWithDictionary(
+        [ask()],
+        thread([
+          ["client", "can you also shoot 10 extra photos?"],
+          ["creator", "photos extra RM300"],
+          ["client", "RM300 approved?"],
+        ])
+      );
+      expect(terms[0].status).toBe("proposed");
+    });
+
+    it("'not approved' does not count (negation)", () => {
+      const terms = settleWithDictionary(
+        [ask()],
+        thread([
+          ["client", "can you also shoot 10 extra photos?"],
+          ["creator", "photos extra RM300"],
+          ["client", "not approved"],
+        ])
+      );
+      expect(terms[0].status).toBe("proposed");
+    });
+
+    it("a reject in the creator's reply never lets the rule agree the ask", () => {
+      // "cannot, RM300 extra" holds a reject phrase, so it is a direct reject
+      // (see the 不可以/cannot tests above) and the price in the same reply,
+      // with a confirm after, must never turn the ask agreed
+      const terms = settleWithDictionary(
+        [ask()],
+        thread([
+          ["client", "can you also shoot 10 extra photos?"],
+          ["creator", "cannot, RM300 extra"],
+          ["client", "noted, RM300 for 10 photos approved"],
+        ])
+      );
+      expect(terms[0].status).toBe("rejected");
+      expect(terms[0].decidedInMessageIndex).toBe(1);
+    });
+  });
 });
 
 describe("amountFromQuote", () => {

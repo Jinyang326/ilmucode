@@ -418,6 +418,38 @@ describe("extractTerms", () => {
     expect(r.terms[0].description.length).toBeLessThanOrEqual(200);
   });
 
+  it("a k-form in the quote covers the description's plain number: 'rm1.2k' vs 'RM1,200' keeps the description", async () => {
+    // measured: description "Client proposes RM1,200 budget" for the quote
+    // "budget for the campaign rm1.2k, can?" was replaced by the raw quote
+    const msgs: LedgerMessage[] = [
+      { index: 0, sender: "client", body: "budget for the campaign rm1.2k, can?" },
+    ];
+    const reply = JSON.stringify({
+      terms: [
+        { kind: "fee", description: "Client proposes RM1,200 budget", quote: "budget for the campaign rm1.2k, can?", status: "proposed", amount: null, sourceMessageIndex: 0 },
+      ],
+    });
+    vi.stubGlobal("fetch", vi.fn(async () => ok(reply)));
+    const r = await extractTerms(cfg, msgs);
+    expect(r.terms[0].description).toBe("Client proposes RM1,200 budget");
+  });
+
+  it("a k followed by a letter is not a number: '2kg' adds no 2000", async () => {
+    // the description's 2000 is not covered by the quote's "2kg", so the
+    // drift check still replaces the description
+    const msgs: LedgerMessage[] = [
+      { index: 0, sender: "client", body: "can include 2kg of props?" },
+    ];
+    const reply = JSON.stringify({
+      terms: [
+        { kind: "deliverable", description: "2000 grams of props", quote: "can include 2kg of props?", status: "proposed", amount: null, sourceMessageIndex: 0 },
+      ],
+    });
+    vi.stubGlobal("fetch", vi.fn(async () => ok(reply)));
+    const r = await extractTerms(cfg, msgs);
+    expect(r.terms[0].description).toBe("can include 2kg of props?");
+  });
+
   it("retries once when the reply has no fee but the window holds a price", async () => {
     const msgs: LedgerMessage[] = [
       { index: 0, sender: "client", body: "hello" },
@@ -462,6 +494,88 @@ describe("extractTerms", () => {
     vi.stubGlobal("fetch", fetchMock);
     await extractTerms(cfg, msgs);
     expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("retries when the reply's fee fails the quote check and keeps the retry's valid fee", async () => {
+    // measured case10: the model returns a fee whose quote fails the quote
+    // check (wrong message or reworded words), so the fee is dropped later
+    // and no fee survives — the retry then names the price correctly
+    const msgs: LedgerMessage[] = [
+      { index: 0, sender: "client", body: "hello" },
+      { index: 1, sender: "creator", body: "RM700 for 1 video" },
+    ];
+    const badFeeReply = JSON.stringify({
+      terms: [
+        // wrong source message AND a reworded quote: fails checkQuote
+        { kind: "fee", description: "fee", quote: "can do RM700 for one video", status: "proposed", amount: 700, sourceMessageIndex: 0 },
+      ],
+    });
+    const goodFeeReply = JSON.stringify({
+      terms: [
+        { kind: "fee", description: "fee", quote: "RM700 for 1 video", status: "proposed", amount: 700, sourceMessageIndex: 1 },
+      ],
+    });
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(ok(badFeeReply))
+      .mockResolvedValueOnce(ok(goodFeeReply));
+    vi.stubGlobal("fetch", fetchMock);
+    const r = await extractTerms(cfg, msgs);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(r.terms).toHaveLength(1);
+    expect(r.terms[0].kind).toBe("fee");
+    expect(r.terms[0].sourceMessageIndex).toBe(1);
+    expect(r.terms[0].amount).toBe(700);
+    expect(r.droppedByQuoteCheck).toBe(0); // the bad fee never reached the ledger: the retry replaced it
+  });
+
+  it("makes no second call when the reply already has a quote-passing fee", async () => {
+    const msgs: LedgerMessage[] = [
+      { index: 0, sender: "creator", body: "RM700 for 1 video" },
+    ];
+    const feeReply = JSON.stringify({
+      terms: [
+        { kind: "fee", description: "fee", quote: "RM700 for 1 video", status: "proposed", amount: 700, sourceMessageIndex: 0 },
+      ],
+    });
+    const fetchMock = vi.fn(async () => ok(feeReply));
+    vi.stubGlobal("fetch", fetchMock);
+    await extractTerms(cfg, msgs);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the first reply's terms when the retry is worse (no fee)", async () => {
+    // the first reply holds a bad fee (quote fails the check) plus a valid
+    // deliverable; the retry has no fee and no valid term, so the FIRST
+    // reply wins the tie-break and its terms are kept
+    const msgs: LedgerMessage[] = [
+      { index: 0, sender: "client", body: "hello can you do 1 video" },
+      { index: 1, sender: "creator", body: "RM700 for 1 video" },
+    ];
+    const firstReply = JSON.stringify({
+      terms: [
+        // wrong source message AND a reworded quote: fails checkQuote
+        { kind: "fee", description: "fee", quote: "can do RM700 for one video", status: "proposed", amount: 700, sourceMessageIndex: 0 },
+        { kind: "deliverable", description: "1 video", quote: "hello can you do 1 video", status: "proposed", amount: null, sourceMessageIndex: 0 },
+      ],
+    });
+    const worseReply = JSON.stringify({
+      terms: [
+        { kind: "deliverable", description: "one video", quote: "sure can do one video", status: "proposed", amount: null, sourceMessageIndex: 0 },
+      ],
+    });
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(ok(firstReply))
+      .mockResolvedValueOnce(ok(worseReply));
+    vi.stubGlobal("fetch", fetchMock);
+    const r = await extractTerms(cfg, msgs);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    // the first reply's terms were kept: the valid deliverable, with the bad
+    // fee dropped by the quote check; the retry's terms never reached the ledger
+    expect(r.terms).toHaveLength(1);
+    expect(r.terms[0].description).toBe("1 video");
+    expect(r.droppedByQuoteCheck).toBe(1);
   });
 
   it("never makes more than 2 calls per window, whatever the replies", async () => {

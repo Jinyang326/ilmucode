@@ -71,7 +71,18 @@ const REJECT_PHRASES = [
 ];
 
 /** A negation right before a consent phrase cancels it ("not sure", "no deal"). */
-const NEGATIONS = ["not sure", "不确定", "no deal"];
+const NEGATIONS = ["not sure", "不确定", "no deal", "not approved", "not confirmed", "not agreed"];
+
+/**
+ * Confirm phrases for the ask-price-confirm rule only: a consent phrase, or
+ * an explicit "approved"/"confirmed"/"deal"/"agreed" from the proposer after
+ * the other side accepted her price ("noted, RM300 for 10 photos approved").
+ * The dictionary's direct-reply settle still uses CONSENT_PHRASES alone.
+ */
+const CONFIRM_PHRASES = [
+  ...CONSENT_PHRASES,
+  "approved", "confirmed", "confirm", "deal", "agreed",
+];
 
 /** Yes/no words a question's lead-in may hold: the consent and reject phrases plus plain answers. */
 const YES_NO_PHRASES = [
@@ -314,6 +325,10 @@ export function messageHoldsPrice(body: string): boolean {
  * later text in the window), when it clearly says yes or no. Questions never
  * decide, negated consents reject, and a superseded offer of the same kind
  * (a later fee/deadline/payment_date in the same extraction) is never agreed.
+ * Ask-price-confirm: for a non-fee term, a direct reply that holds a price
+ * (no reject, no consent) is settled by the PROPOSER's own confirm ("ok can",
+ * "approved") in her next messages, up to 4 indexes on and before the other
+ * side speaks again — a fee is never settled this way.
  */
 export function settleWithDictionary(
   terms: ExtractedTerm[],
@@ -340,11 +355,15 @@ export function settleWithDictionary(
     if (superseded.has(term)) return term;
     const sourceMsg = messagesByIndex.get(term.sourceMessageIndex);
     if (!sourceMsg) return term;
+    // the other side's direct reply: their messages up to the proposer's
+    // next message, not any later text in the window
+    const replies: [number, LedgerMessage][] = [];
     for (const [idx, msg] of [...messagesByIndex.entries()].sort((a, b) => a[0] - b[0])) {
-      // only the other side's reply right after the proposal: their messages
-      // up to the next message from the proposer, not any later text
       if (idx <= term.sourceMessageIndex) continue;
       if (msg.sender === sourceMsg.sender) break; // proposer spoke again: the reply window closed
+      replies.push([idx, msg]);
+    }
+    for (const [idx, msg] of replies) {
       if (isQuestion(msg.body)) continue;
       // rejects are checked before consents, so an ambiguous both-ways reply counts as a no
       const reject = messageHoldsPhrase(msg.body, REJECT_PHRASES);
@@ -355,6 +374,32 @@ export function settleWithDictionary(
       // a negation before a consent cancels it ("not sure, ok can"): no decision here
       if (consent && !hasNegation(msg.body)) {
         return { ...term, status: "agreed", decidedInMessageIndex: idx, decisionQuote: consent };
+      }
+    }
+    // ask-price-confirm (measured case06: "can you also shoot 10 extra
+    // photos?" -> "photos extra RM300" -> "noted, RM300 for 10 photos
+    // approved"): the direct reply is a price, not a yes, and the proposer
+    // herself confirms soon after. A fee is never settled here — a
+    // counter-price is a new fee line, so "1 reel RM300?" -> "RM500" -> "ok"
+    // must not agree the RM300.
+    if (
+      term.kind !== "fee" &&
+      replies.length > 0 &&
+      replies.some(([, m]) => messageHoldsPrice(m.body)) &&
+      !replies.some(([, m]) => messageHoldsPhrase(m.body, REJECT_PHRASES)) &&
+      !replies.some(([, m]) => messageHoldsPhrase(m.body, CONSENT_PHRASES))
+    ) {
+      // the proposer's next messages, after the reply window closed (so from
+      // the message after her last reply), up to the other side's next message
+      const afterReplies = replies[replies.length - 1][0];
+      for (const [idx, msg] of [...messagesByIndex.entries()].sort((a, b) => a[0] - b[0])) {
+        if (idx <= afterReplies || idx > term.sourceMessageIndex + 4) continue;
+        if (msg.sender !== sourceMsg.sender) break; // the other side spoke again: the confirm window closed
+        if (isQuestion(msg.body)) continue;
+        const confirm = messageHoldsPhrase(msg.body, CONFIRM_PHRASES);
+        if (confirm && !hasNegation(msg.body)) {
+          return { ...term, status: "agreed", decidedInMessageIndex: idx, decisionQuote: confirm };
+        }
       }
     }
     return term;

@@ -197,9 +197,17 @@ export type ExtractionResult = {
   droppedByQuoteCheck: number;
 };
 
-/** Digit runs of a text, with thousands separators removed ("12 Dec, 1,500" -> "12", "1500"). */
+/**
+ * Digit runs of a text, with thousands separators removed ("12 Dec, 1,500"
+ * -> "12", "1500"). A k-form also adds its value ("rm1.2k" -> "1200"); the k
+ * must not be followed by a letter, so "2kg" is a weight, not 2000.
+ */
 function digitRuns(s: string): Set<string> {
-  return new Set([...s.replace(/,/g, "").matchAll(/\d+/g)].map((m) => m[0]));
+  const runs = new Set([...s.replace(/,/g, "").matchAll(/\d+/g)].map((m) => m[0]));
+  for (const m of s.matchAll(/(\d+(?:[.,]\d+)?)k(?!\p{L})/giu)) {
+    runs.add(String(Math.round(Number(m[1].replace(",", ".")) * 1000)));
+  }
+  return runs;
 }
 
 /**
@@ -252,24 +260,46 @@ async function extractWindow(
   let lastError: Error | null = null;
   // The model occasionally under-extracts (returns [] for a real ask), so a
   // window whose newest message clearly contains a request gets one retry; it
-  // also sometimes misses a price that is right there in the window, so a
-  // reply with no fee term while a message holds a price gets one too. At
-  // most ONE retry per window in total — the two reasons never stack.
+  // also sometimes returns a fee whose quote fails the quote check (wrong
+  // sourceMessageIndex, or reworded words), so the fee is dropped later and
+  // the window ends up with no fee — a reply with no quote-passing fee while
+  // a message holds a price gets one too. At most ONE retry per window in
+  // total — the two reasons never stack.
   const newest = window[window.length - 1];
   const looksLikeRequest =
     newest?.sender === "client" &&
     /\b(add|also|extra|another|one more|can you|could you|please|make|edit|film|shoot|post|send|raw files?)\b/i.test(newest.body);
   const holdsPrice = window.some((m) => messageHoldsPrice(m.body));
+  const messagesByIndex = new Map(window.map((m) => [m.index, m]));
+  // a fee counts only when its quote passes the quote check against the
+  // message it cites — a fee that will be dropped later is no fee
+  const quotePasses = (t: ExtractedTerm): boolean => {
+    const msg = messagesByIndex.get(t.sourceMessageIndex);
+    return msg !== undefined && checkQuote(msg.body, t.quote).ok;
+  };
+  const validFees = (parsed: Extraction): number =>
+    parsed.terms.filter((t) => t.kind === "fee" && quotePasses(t)).length;
+  const validTerms = (parsed: Extraction): number => parsed.terms.filter(quotePasses).length;
   const needsRetry = (parsed: Extraction): boolean =>
     (parsed.terms.length === 0 && looksLikeRequest) ||
-    (!parsed.terms.some((t) => t.kind === "fee") && holdsPrice);
+    (validFees(parsed) === 0 && holdsPrice);
   for (const model of models) {
     try {
       const raw = await callIlmu(cfg, model, EXTRACTION_SYSTEM_PROMPT, thread, { json: true });
       let parsed = parseExtraction(raw);
       if (parsed && needsRetry(parsed)) {
         const retry = await callIlmu(cfg, model, EXTRACTION_SYSTEM_PROMPT, thread, { json: true });
-        parsed = parseExtraction(retry) ?? parsed;
+        const retryParsed = parseExtraction(retry);
+        // keep the better reply, not always the retry: more quote-passing
+        // fees first, then more quote-passing terms of any kind, then the
+        // first reply; an unparseable retry keeps the first reply too
+        if (
+          retryParsed &&
+          (validFees(retryParsed) > validFees(parsed) ||
+            (validFees(retryParsed) === validFees(parsed) && validTerms(retryParsed) > validTerms(parsed)))
+        ) {
+          parsed = retryParsed;
+        }
       }
       if (parsed) return { terms: parsed.terms, model };
       lastError = new Error(`${model} did not return valid JSON terms`);
