@@ -66,12 +66,21 @@ export async function GET() {
       .slice(0, 30);
 
     // webhook channels (whatsapp_business) never poll, so last_synced_at stays
-    // null and the card must speak of the latest pushed message instead
+    // null and the card must speak of the latest pushed message instead.
+    // All her conversations count, not just pending ones — a Yes'd chat is
+    // exactly where the pushed messages are going.
     const lastActivity: Record<string, string | null> = {};
-    for (const c of conversations.data ?? []) {
-      const prev = lastActivity[c.connection_id as string] ?? null;
-      const at = c.last_message_at;
-      if (at && (!prev || at > prev)) lastActivity[c.connection_id as string] = at;
+    {
+      const { data: allConvs } = await db
+        .from("conversations")
+        .select("connection_id, last_message_at")
+        .eq("user_id", userId)
+        .not("last_message_at", "is", null);
+      for (const c of allConvs ?? []) {
+        const prev = lastActivity[c.connection_id as string] ?? null;
+        const at = c.last_message_at as string;
+        if (!prev || at > prev) lastActivity[c.connection_id as string] = at;
+      }
     }
 
     return NextResponse.json({
