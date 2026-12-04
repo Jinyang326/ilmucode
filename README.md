@@ -68,6 +68,8 @@ Next.js (App Router) on Vercel (region Singapore) · Supabase auth and Postgres 
    - `0008_message_source.sql` (where each message came from, for deleting an item)
 4. `node scripts/seed-demo.mjs` to add the labelled demo deal.
 5. `npm test` for the unit tests (redaction, quote check, money maths, parsers, brand signals, campaign matching, summaries). `npm run typecheck` and `npm run lint` before every commit. `npm run e2e` (Playwright; ILMU and Kapso mocked; uses the Supabase keys in `.env.local` and a throwaway `@briefcheck.test` user that it deletes afterwards). `npm run model-test` (real chats in `.realchats/`, never committed; scored against `.realchats/expected.json`).
+
+**Model test cases**: `scripts/model-test/cases/` is a committed set of 12 made-up edge-case chats (no real people or chats) with hand-checked answers in its `expected.json`, so the model score is repeatable on any machine without the local `.realchats/`. The harness runs both sets; committed cases are labelled `cases/<file>`. `MODEL_TEST_FILES` (comma-separated substrings) runs only the matching chats. Example: `MODEL_TEST_MODELS=ilmu-glm-5.3-flash MODEL_TEST_RUNS=3 npm run model-test` (calls the paid ILMU API; output in `scripts/model-test/out/`, git-ignored).
 6. `npm run dev`
 
 Wording: every interface line is English in the code and looked up in `src/lib/i18n-zh.ts` for 中文 (a missing line shows in English). Wrap new text in `t("…")` from `useLang()` and add its Chinese there.
