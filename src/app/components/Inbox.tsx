@@ -113,6 +113,11 @@ export default function Inbox({
   const [wechatVerifyCode, setWechatVerifyCode] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [connectError, setConnectError] = useState<string | null>(null);
+  // the provider whose card is asking "Disconnect <App>?" (inline confirm)
+  const [confirmDisconnect, setConfirmDisconnect] = useState<string | null>(null);
+  const [disconnectError, setDisconnectError] = useState<string | null>(null);
+  // "<App> disconnected." after a successful disconnect
+  const [disconnectedNote, setDisconnectedNote] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     const res = await fetch("/api/inbox");
@@ -162,6 +167,30 @@ export default function Inbox({
       const res = await fetch("/api/sync", { method: "POST" });
       const message = await syncErrorMessage(res);
       if (message) setError(message);
+      await load();
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  /** Disconnect an app: revoke this user's rows; campaigns and notes stay. */
+  async function disconnect(provider: string) {
+    setBusy(true);
+    setDisconnectError(null);
+    try {
+      const res = await fetch("/api/connect/disconnect", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ provider }),
+      });
+      if (!res.ok) {
+        setDisconnectError(
+          ((await res.json().catch(() => ({}))) as { error?: string }).error ?? "could not disconnect"
+        );
+        return;
+      }
+      setConfirmDisconnect(null);
+      setDisconnectedNote(provider);
       await load();
     } finally {
       setBusy(false);
@@ -466,6 +495,52 @@ export default function Inbox({
                   </span>
                 )}
               </div>
+
+              {/* connected (or access-expired): a small Disconnect text button,
+                  its confirm inline in this card — no window.confirm */}
+              {conn && confirmDisconnect !== p.key && (
+                <button
+                  onClick={() => {
+                    setConfirmDisconnect(p.key);
+                    setDisconnectError(null);
+                  }}
+                  disabled={busy}
+                  className="mt-1 text-[11px] text-neutral-500 underline disabled:opacity-50"
+                >
+                  {t("Disconnect")}
+                </button>
+              )}
+              {conn && confirmDisconnect === p.key && (
+                <div className="mt-2.5 rounded-lg border border-neutral-300 bg-[#FBFAF8] px-3 py-2.5">
+                  <p className="text-[13px] leading-snug text-neutral-900">
+                    {t("Disconnect {app}? BriefCheck stops reading it. Campaigns and notes you already have stay.", {
+                      app: p.label,
+                    })}
+                  </p>
+                  <div className="mt-2.5 flex gap-2">
+                    <button
+                      onClick={() => disconnect(p.key)}
+                      disabled={busy}
+                      className="rounded-lg border border-red-200 bg-white px-3 py-1.5 text-[13px] font-semibold text-red-600 disabled:opacity-50"
+                    >
+                      {t("Disconnect")}
+                    </button>
+                    <button
+                      onClick={() => setConfirmDisconnect(null)}
+                      disabled={busy}
+                      className="rounded-lg border border-neutral-300 bg-white px-3 py-1.5 text-[13px] font-semibold text-neutral-800 disabled:opacity-50"
+                    >
+                      {t("Cancel")}
+                    </button>
+                  </div>
+                </div>
+              )}
+              {disconnectedNote === p.key && (
+                <p className="mt-1.5 text-[12px] text-green-700">{t("{app} disconnected.", { app: p.label })}</p>
+              )}
+              {disconnectError && confirmDisconnect === p.key && (
+                <p className="mt-1.5 text-[12px] text-red-600">{t(disconnectError)}</p>
+              )}
 
               {p.key === "whatsapp_business" && askWhatsApp && (
                 <div className="mt-2.5 rounded-lg border border-neutral-300 bg-[#FBFAF8] px-3 py-2.5">
