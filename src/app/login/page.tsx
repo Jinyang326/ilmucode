@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { supabaseBrowser } from "@/lib/supabaseBrowser";
@@ -54,6 +54,18 @@ export default function LoginPage() {
       ? "The social sign-in did not complete. Try again, or use email."
       : null
   );
+  // the demo deal's id: /api/deals serves it without login (demo only), so
+  // the link below can go straight to the ledger
+  const [demoId, setDemoId] = useState<string | null>(null);
+  useEffect(() => {
+    fetch("/api/deals")
+      .then((r) => (r.ok ? r.json() : { deals: [] }))
+      .then((d: { deals?: { id: string; is_demo: boolean }[] }) => {
+        const demo = (d.deals ?? []).find((x) => x.is_demo);
+        if (demo) setDemoId(demo.id);
+      })
+      .catch(() => {});
+  }, []);
 
   async function socialSignIn(provider: "facebook" | "google") {
     setError(null);
@@ -202,6 +214,16 @@ export default function LoginPage() {
           </a>{" "}
           {t("— we'll reset it for you in minutes.")}
         </p>
+      )}
+
+      {/* the demo needs no account — judges use it, so it stays reachable here */}
+      {demoId && (
+        <Link
+          href={`/deal/${demoId}`}
+          className="mt-6 flex items-center justify-center gap-2 rounded-xl border border-blue-200 bg-blue-50 px-3 py-2.5 text-[13px] font-semibold text-blue-900"
+        >
+          {t("Try the demo deal")}
+        </Link>
       )}
     </main>
   );

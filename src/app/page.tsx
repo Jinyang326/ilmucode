@@ -64,8 +64,8 @@ export default function Home() {
   const [demoDeal, setDemoDeal] = useState<Deal | null>(null);
   const [signedIn, setSignedIn] = useState<boolean | null>(null);
   const [loadingCards, setLoadingCards] = useState(false);
-  // two pages behind the bottom bar; the hash keeps the page on reload/back
-  const [view, setView] = useState<"campaigns" | "money">("campaigns");
+  // three pages behind the bottom bar; the hash keeps the page on reload/back
+  const [view, setView] = useState<"campaigns" | "apps" | "money">("campaigns");
   const [metric, setMetric] = useState<"received" | "agreed" | "expected">("agreed");
   const [creating, setCreating] = useState(false);
   const [newName, setNewName] = useState("");
@@ -74,6 +74,9 @@ export default function Home() {
   // the Money tab's range + search, kept in the #money hash so a reload or a
   // shared link holds the same view (bad values fall back to This month)
   const [moneyQuery, setMoneyQuery] = useState<MoneyQuery>(() => parseMoneyHash("#"));
+  // how many apps are connected — the Campaigns view's "connect in Apps" hint
+  // shows while it is 0 (the Inbox block reports it as it loads)
+  const [connectedCount, setConnectedCount] = useState<number | null>(null);
   const setMoneyQueryAndHash = useCallback((next: MoneyQuery) => {
     setMoneyQuery(next);
     const params = new URLSearchParams();
@@ -88,19 +91,29 @@ export default function Home() {
     // coming back keeps the selection
     window.history.replaceState(null, "", qs === "" ? "#money" : `#money?${qs}`);
   }, []);
+  // the hash picks the tab on mount; OAuth / connect flows return with
+  // ?connected=… or ?connect_error=… on the URL, and those land on the Apps
+  // tab so the message is on screen
   useEffect(() => {
-    if (window.location.hash === "#money" || window.location.hash.startsWith("#money?")) {
+    const hash = window.location.hash;
+    if (hash === "#money" || hash.startsWith("#money?")) {
       setView("money");
-      setMoneyQuery(parseMoneyHash(window.location.hash));
+      setMoneyQuery(parseMoneyHash(hash));
+      return;
     }
+    const params = new URLSearchParams(window.location.search);
+    const connectReturn =
+      params.get("connected") != null || params.get("connect_error") != null || params.get("connect_failed") != null;
+    if (hash === "#apps" || connectReturn) setView("apps");
   }, []);
 
-  function go(next: "campaigns" | "money") {
+  function go(next: "campaigns" | "apps" | "money") {
     setView(next);
     if (next === "money") {
       setMoneyQueryAndHash(moneyQuery);
     } else {
-      window.history.replaceState(null, "", window.location.pathname);
+      // the Apps and Campaigns tabs are addressable in the URL too
+      window.history.replaceState(null, "", next === "apps" ? "#apps" : window.location.pathname);
     }
     window.scrollTo({ top: 0 });
   }
@@ -194,7 +207,9 @@ export default function Home() {
 
   async function signOut() {
     await supabaseBrowser().auth.signOut();
-    window.location.reload();
+    // a full navigation to the sign-in page, so no signed-in data stays on
+    // screen (a plain reload would show the signed-out home instead)
+    window.location.href = "/login";
   }
 
   const now = new Date();
@@ -324,6 +339,21 @@ export default function Home() {
         </Link>
         <LangToggle />
       </header>
+
+      {view === "apps" && (
+        <>
+          {signedIn === false ? (
+            <p className="mt-5 rounded-xl border border-dashed border-neutral-300 px-4 py-6 text-center text-[12px] leading-snug text-neutral-600">
+              {t("Sign in to connect your apps.")}{" "}
+              <Link href="/login" className="font-semibold underline">
+                {t("Sign in")}
+              </Link>
+            </p>
+          ) : (
+            <Inbox signedIn={signedIn === true} view="apps" />
+          )}
+        </>
+      )}
 
       {view === "money" && (
         <>
@@ -477,7 +507,19 @@ export default function Home() {
         </Link>
       )}
 
-      <Inbox signedIn={signedIn === true} />
+      <Inbox
+        signedIn={signedIn === true}
+        onConnections={(n) => setConnectedCount(n)}
+      />
+
+      {signedIn === true && connectedCount === 0 && (
+        <p className="mt-2 text-[11px] text-neutral-600">
+          {t("Connect Instagram, WhatsApp or WeChat in Apps.")}{" "}
+          <button onClick={() => go("apps")} className="font-semibold underline">
+            {t("Open Apps")}
+          </button>
+        </p>
+      )}
 
       <div className="mt-5 flex items-center gap-2">
         <h2 className="flex-grow text-[11px] font-bold uppercase tracking-wide text-neutral-700">
@@ -586,6 +628,7 @@ export default function Home() {
         {(
           [
             { key: "campaigns", label: "Campaigns", icon: "M4 6h16M4 12h16M4 18h10" },
+            { key: "apps", label: "Apps", icon: "M12 3h8v6h-8M4 15h8v6H4M4 3h8v8H4M12 13h8v8h-8" },
             { key: "money", label: "Money", icon: "M12 3a9 9 0 1 0 9 9h-9z M14 3.2A9 9 0 0 1 20.8 10H14z" },
           ] as const
         ).map((tab) => (

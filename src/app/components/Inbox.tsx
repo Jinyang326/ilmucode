@@ -6,9 +6,10 @@ import BrandLogo from "./BrandLogo";
 import { useLang } from "@/lib/i18n";
 
 /**
- * The home page's social media block: connect buttons, the apps she synced,
- * sync now, and a link to /inbox with how many items are waiting. The
- * yes/no cards and the WeChat notes live on /inbox, not here. It calls
+ * The home page's social media block, in two shapes: the Apps tab view holds
+ * the connect buttons, the apps she synced and sync now; the Campaigns view
+ * keeps only the inbox bar (channel chips and how many items are waiting).
+ * The yes/no cards and the WeChat notes live on /inbox, not here. It calls
  * POST /api/sync once on load, then shows what /api/inbox returns.
  */
 
@@ -87,7 +88,16 @@ const PROVIDERS = [
   { key: "wechat", label: "WeChat", connect: null },
 ];
 
-export default function Inbox({ signedIn }: { signedIn: boolean }) {
+export default function Inbox({
+  signedIn,
+  view = "campaigns",
+  onConnections,
+}: {
+  signedIn: boolean;
+  view?: "campaigns" | "apps";
+  /** reports how many apps are connected, each time /api/inbox loads */
+  onConnections?: (n: number) => void;
+}) {
   const { t } = useLang();
   const [data, setData] = useState<InboxData | null>(null);
   const [busy, setBusy] = useState(false);
@@ -110,8 +120,10 @@ export default function Inbox({ signedIn }: { signedIn: boolean }) {
       setError((await res.json().catch(() => ({}))).error ?? "could not load the inbox");
       return;
     }
-    setData(await res.json());
-  }, []);
+    const body = (await res.json()) as InboxData;
+    setData(body);
+    onConnections?.(body.connections.length);
+  }, [onConnections]);
 
   useEffect(() => {
     if (!signedIn) return;
@@ -291,10 +303,45 @@ export default function Inbox({ signedIn }: { signedIn: boolean }) {
   const needsReconnect = data.connections.find((c) => c.status === "error");
   const waiting = data.pending.length + data.items.length;
 
+  // the Campaigns view keeps only the inbox bar: the connect cards and their
+  // states (sync button, QR flow, connect notes) are the Apps tab's
+  if (view === "campaigns") {
+    return (
+      <section className="mt-5">
+        <div className="mt-3 flex items-center gap-1.5 rounded-xl border border-neutral-200 bg-white px-3 py-2.5">
+          <Link href="/inbox" className="flex min-w-0 flex-grow items-center gap-2">
+            <span className="flex-grow text-[13px] font-semibold">
+              {waiting > 0 ? t("{n} waiting in your inbox", { n: waiting }) : t("Inbox — nothing waiting")}
+            </span>
+          </Link>
+          {CHANNEL_BADGES.map(({ key, label, className }) => {
+            const n = data.pending.filter((c) => c.provider === key).length;
+            if (n === 0) return null;
+            return (
+              <Link
+                key={key}
+                href={`/inbox?app=${label}`}
+                className={`flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-bold text-white ${className}`}
+                title={t("{n} waiting on {app}", { n, app: label })}
+              >
+                {label}
+              </Link>
+            );
+          })}
+          <Link href="/inbox" aria-label="open inbox">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#525252" strokeWidth="2" aria-hidden="true">
+              <path d="M9 18l6-6-6-6" />
+            </svg>
+          </Link>
+        </div>
+      </section>
+    );
+  }
+
   return (
     <section className="mt-5">
       <div className="flex items-center justify-between">
-        <h2 className="text-[11px] font-bold uppercase tracking-wide text-neutral-700">{t("Your social media")}</h2>
+        <h2 className="text-[11px] font-bold uppercase tracking-wide text-neutral-700">{t("Apps")}</h2>
         {data.connections.length > 0 && (
           <button
             onClick={syncNow}
@@ -444,32 +491,14 @@ export default function Inbox({ signedIn }: { signedIn: boolean }) {
         })}
       </ul>
 
-      <div className="mt-3 flex items-center gap-1.5 rounded-xl border border-neutral-200 bg-white px-3 py-2.5">
-        <Link href="/inbox" className="flex min-w-0 flex-grow items-center gap-2">
-          <span className="flex-grow text-[13px] font-semibold">
-            {waiting > 0 ? t("{n} waiting in your inbox", { n: waiting }) : t("Inbox — nothing waiting")}
-          </span>
+      <p className="mt-3 text-[11px] text-neutral-600">
+        {waiting > 0
+          ? t("{n} waiting in your inbox", { n: waiting })
+          : t("Inbox — nothing waiting")}{" "}
+        <Link href="/inbox" className="font-semibold underline">
+          {t("Open the inbox")}
         </Link>
-        {CHANNEL_BADGES.map(({ key, label, className }) => {
-          const n = data.pending.filter((c) => c.provider === key).length;
-          if (n === 0) return null;
-          return (
-            <Link
-              key={key}
-              href={`/inbox?app=${label}`}
-              className={`flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-bold text-white ${className}`}
-              title={t("{n} waiting on {app}", { n, app: label })}
-            >
-              {label}
-            </Link>
-          );
-        })}
-        <Link href="/inbox" aria-label="open inbox">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#525252" strokeWidth="2" aria-hidden="true">
-            <path d="M9 18l6-6-6-6" />
-          </svg>
-        </Link>
-      </div>
+      </p>
     </section>
   );
 }
