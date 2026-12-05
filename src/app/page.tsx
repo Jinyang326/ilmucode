@@ -1,11 +1,19 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { supabaseBrowser } from "@/lib/supabaseBrowser";
 import Inbox from "./components/Inbox";
 import MoneyDonut, { type DonutSlice } from "./components/MoneyDonut";
-import { moneyTotals } from "@/lib/money";
+import {
+  moneyTotals,
+  parseMoneyHash,
+  rangeOf,
+  MONEY_PRESETS,
+  type MoneyCard,
+  type MoneyPreset,
+  type MoneyQuery,
+} from "@/lib/money";
 import { LangToggle, useLang } from "@/lib/i18n";
 
 type Deal = {
@@ -24,6 +32,8 @@ type Deal = {
 type Card = Deal & {
   fee: number | null;
   feeAgreed: boolean;
+  /** the latest price's sentAt (the message that named the price); null = none */
+  agreedAt: string | null;
   messages: number;
   from: string | null;
   to: string | null;
@@ -33,6 +43,9 @@ type Card = Deal & {
   /** the amount recorded when it was marked paid; null = none recorded */
   paidAmount: number | null;
 };
+
+/** A Card is one of the Money tab's rows (it carries all moneyTotals needs). */
+const asMoneyCard = (c: Card): MoneyCard => c;
 
 /** The term kinds a complete deal covers; what is absent is what costs creators. */
 const EXPECTED_KINDS = ["deliverable", "fee", "deadline", "revisions", "usage_rights", "payment_date"];
@@ -58,18 +71,40 @@ export default function Home() {
   const [newName, setNewName] = useState("");
   const [createError, setCreateError] = useState<string | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
-  useEffect(() => {
-    if (window.location.hash === "#money") setView("money");
+  // the Money tab's range + search, kept in the #money hash so a reload or a
+  // shared link holds the same view (bad values fall back to This month)
+  const [moneyQuery, setMoneyQuery] = useState<MoneyQuery>(() => parseMoneyHash("#"));
+  const setMoneyQueryAndHash = useCallback((next: MoneyQuery) => {
+    setMoneyQuery(next);
+    const params = new URLSearchParams();
+    params.set("range", next.preset);
+    if (next.preset === "custom") {
+      if (next.from != null) params.set("from", next.from);
+      if (next.to != null) params.set("to", next.to);
+    }
+    if (next.q !== "") params.set("q", next.q);
+    const qs = params.toString();
+    // also swap the hash when a non-money hash is showing, so leaving and
+    // coming back keeps the selection
+    window.history.replaceState(null, "", qs === "" ? "#money" : `#money?${qs}`);
   }, []);
+  useEffect(() => {
+    if (window.location.hash === "#money" || window.location.hash.startsWith("#money?")) {
+      setView("money");
+      setMoneyQuery(parseMoneyHash(window.location.hash));
+    }
+  }, []);
+
   function go(next: "campaigns" | "money") {
     setView(next);
-    window.history.replaceState(null, "", next === "money" ? "#money" : window.location.pathname);
+    if (next === "money") {
+      setMoneyQueryAndHash(moneyQuery);
+    } else {
+      window.history.replaceState(null, "", window.location.pathname);
+    }
     window.scrollTo({ top: 0 });
   }
 
-  useEffect(() => {
-    if (window.location.hash === "#money") setView("money");
-  }, []);
   useEffect(() => {
     fetch("/api/deals")
       .then((r) => r.json())
@@ -89,6 +124,7 @@ export default function Home() {
               ...deal,
               fee: null,
               feeAgreed: false,
+              agreedAt: null as string | null,
               messages: 0,
               from: null,
               to: null,
@@ -105,12 +141,21 @@ export default function Home() {
               // the latest message that names one, with its own status — plus
               // its agreed add-ons, so an agreed "extra story RM150" on top of
               // an agreed RM800 reads RM950, not RM150
-              const latest: { amount: number | null; status: string; total?: number | null } | null = j.latestPrice ?? null;
-              const dates: string[] = j.coverage?.dates ?? [];
-              return {
-                ...deal,
-                fee: latest != null ? latest.total ?? latest.amount : null,
-                feeAgreed: latest?.status === "agreed",
+            const latest: {
+              amount: number | null;
+              status: string;
+              total?: number | null;
+              sentAt?: string | null;
+            } | null = j.latestPrice ?? null;
+            const dates: string[] = j.coverage?.dates ?? [];
+            return {
+              ...deal,
+              fee: latest != null ? latest.total ?? latest.amount : null,
+              feeAgreed: latest?.status === "agreed",
+              // the agreed date: the message that named the current price; no
+              // price message (or an empty sentAt) falls back to created_at
+              // inside moneyTotals
+              agreedAt: latest?.sentAt ? latest.sentAt : null,
                 messages: (j.messages ?? []).length,
                 from: dates[0] ?? null,
                 to: dates.length ? dates[dates.length - 1] : null,
@@ -153,36 +198,61 @@ export default function Home() {
   }
 
   const now = new Date();
-  const sameMonth = (iso: string, ref: Date) => {
-    const d = new Date(iso);
-    return d.getMonth() === ref.getMonth() && d.getFullYear() === ref.getFullYear();
-  };
 
-  const thisMonth = cards.filter((c) => sameMonth(c.created_at, now));
-  const agreedThisMonthCards = thisMonth.filter((c) => c.feeAgreed && c.fee != null);
+  // The Money tab's selection: the preset's local range (custom carries its
+  // own days), then every RM figure, list and count from the one pure
+  // function in money.ts — this page only renders what it returns.
+  const preset = moneyQuery.preset;
+  const customFrom =
+    preset === "custom" && moneyQuery.from != null ? new Date(`${moneyQuery.from}T00:00:00`) : null;
+  const customTo =
+    preset === "custom" && moneyQuery.to != null ? new Date(`${moneyQuery.to}T23:59:59.999`) : null;
+  const range = customFrom != null || customTo != null ? { from: customFrom, to: customTo, preset } : rangeOf(preset, now);
 
-  // all the Money tab's RM figures and the still-negotiating count come from
-  // one pure function, so the count can never include a card Expected later
-  // does not (no fee, or paid)
-  const totals = moneyTotals(cards, now);
-  const agreedThisMonth = totals.agreedThisMonth;
+  const totals = moneyTotals(cards.map(asMoneyCard), {
+    from: range.from,
+    to: range.to,
+    query: moneyQuery.q,
+  });
+  const received = totals.received;
+  const agreed = totals.agreed;
   const expectedSure = totals.expectedSure;
   const expectedMaybe = totals.expectedMaybe;
   const expectedLater = totals.expectedLater;
   const stillOpen = totals.stillNegotiating;
+  const canShowReceived = cards.some((c) => c.paidAt != null);
 
-  // Received: the stored paid amount (0011), falling back to the fee for
-  // campaigns marked paid before it existed. The box says the full received
-  // total; the donut still splits LAST month's payments by campaign.
-  const paidCards = cards.filter((c) => c.paidAt != null);
-  const lastMonthRef = new Date(now.getFullYear(), now.getMonth() - 1, 1);
-  const received = totals.received;
-  const canShowReceived = paidCards.length > 0;
-  const receivedLastMonthCards = paidCards.filter((c) => sameMonth(c.paidAt as string, lastMonthRef));
-
-  // Money that may still come in: agreed but not paid (sure), plus fees
-  // still being negotiated (maybe). Paid campaigns are out.
-  const expectedLaterCards = cards.filter((c) => c.fee != null && c.paidAt == null);
+  // the chip labels a box or the donut title carries, e.g. "Received · Dec 2026"
+  const rangeLabel =
+    preset === "this_month"
+      ? t("{month} {year}", { month: now.toLocaleDateString(undefined, { month: "short" }), year: String(now.getFullYear()) })
+      : preset === "last_month"
+        ? t("{month} {year}", {
+            month: new Date(now.getFullYear(), now.getMonth() - 1, 1).toLocaleDateString(undefined, { month: "short" }),
+            year: String(new Date(now.getFullYear(), now.getMonth() - 1, 1).getFullYear()),
+          })
+        : preset === "last3"
+          ? t("Last 3 months")
+          : preset === "this_year"
+            ? t("{year}", { year: String(now.getFullYear()) })
+            : preset === "all_time"
+              ? t("All time")
+              : moneyQuery.from != null || moneyQuery.to != null
+                ? [
+                    moneyQuery.from ?? t("…"),
+                    moneyQuery.to ?? t("…"),
+                  ]
+                    .map((d) => (d === t("…") ? d : shortDate(d)))
+                    .join(" – ")
+                : t("All time");
+  const PRESET_LABEL: Record<MoneyPreset, string> = {
+    this_month: t("This month"),
+    last_month: t("Last month"),
+    last3: t("Last 3 months"),
+    this_year: t("This year"),
+    all_time: t("All time"),
+    custom: t("Custom"),
+  };
 
   // one colour per campaign, by creation order, the same on every chart;
   // past seven, campaigns fold into a grey "Other"
@@ -193,7 +263,7 @@ export default function Home() {
       .slice(0, SERIES.length)
       .map((c, i) => [c.id, SERIES[i]])
   );
-  const toSlices = (list: Card[], note?: (c: Card) => string | undefined): DonutSlice[] => {
+  const toSlices = (list: MoneyCard[], note?: (c: MoneyCard) => string | undefined): DonutSlice[] => {
     const own = list.filter((c) => colourOf.has(c.id));
     const rest = list.filter((c) => !colourOf.has(c.id));
     const slices: DonutSlice[] = own.map((c) => ({
@@ -216,19 +286,23 @@ export default function Home() {
   const chart =
     metric === "received"
       ? {
-          title: t("Received in {month} · by campaign", { month: lastMonthRef.toLocaleDateString(undefined, { month: "long" }) }),
-          slices: toSlices(receivedLastMonthCards, (c) => t("Paid {date}", { date: shortDate(c.paidAt as string) })),
-          empty: t("Nothing marked as paid last month. Open a campaign and tap “Mark as paid” when the brand pays."),
+          title: t("Received · {range} · by campaign", { range: rangeLabel }),
+          slices: toSlices(totals.receivedCards, (c) =>
+            t("Paid {date}", { date: shortDate((c.paidAt ?? c.created_at) as string) })
+          ),
+          empty: t("Nothing marked as paid in this range. Open a campaign and tap “Mark as paid” when the brand pays."),
         }
       : metric === "agreed"
         ? {
-            title: t("Agreed this month · by campaign"),
-            slices: toSlices(agreedThisMonthCards),
-            empty: t("Nothing agreed yet this month."),
+            title: t("Agreed · {range} · by campaign", { range: rangeLabel }),
+            slices: toSlices(totals.agreedCards),
+            empty: t("Nothing agreed in this range."),
           }
         : {
             title: t("Expected later · by campaign"),
-            slices: toSlices(expectedLaterCards, (c) => (c.feeAgreed ? t("Agreed — not paid yet") : t("Still negotiating"))),
+            slices: toSlices(totals.expectedLaterCards, (c) =>
+              c.feeAgreed ? t("Agreed — not paid yet") : t("Still negotiating")
+            ),
             empty: t("No fee is waiting to come in. A campaign shows here once its chat names a fee."),
           };
 
@@ -253,11 +327,84 @@ export default function Home() {
 
       {view === "money" && (
         <>
+          <div className="mt-3">
+            <input
+              type="search"
+              value={moneyQuery.q}
+              onChange={(e) => setMoneyQueryAndHash({ ...moneyQuery, q: e.target.value })}
+              placeholder={t("Search campaigns")}
+              aria-label={t("Search campaigns")}
+              className="w-full rounded-lg border border-neutral-300 bg-white px-2.5 py-2 text-[12px]"
+            />
+          </div>
+
+          <div className="mt-2 flex flex-wrap gap-1" role="group" aria-label={t("Date range")}>
+            {MONEY_PRESETS.map((p) => (
+              <button
+                key={p}
+                onClick={() =>
+                  setMoneyQueryAndHash({
+                    ...moneyQuery,
+                    preset: p,
+                    // switching to a preset drops any custom days; opening
+                    // Custom again starts from this month
+                    from: p === "custom" ? moneyQuery.from : null,
+                    to: p === "custom" ? moneyQuery.to : null,
+                  })
+                }
+                aria-pressed={preset === p}
+                className={`rounded-full px-2.5 py-1 text-[11px] font-semibold ${
+                  preset === p
+                    ? "bg-neutral-900 text-white"
+                    : "border border-neutral-200 bg-white text-neutral-700"
+                }`}
+              >
+                {PRESET_LABEL[p]}
+              </button>
+            ))}
+          </div>
+          {preset === "custom" && (
+            <div className="mt-2 flex items-center gap-2">
+              <label className="flex items-center gap-1 text-[11px] text-neutral-700">
+                {t("From")}
+                <input
+                  type="date"
+                  value={moneyQuery.from ?? ""}
+                  max={moneyQuery.to ?? undefined}
+                  onChange={(e) =>
+                    setMoneyQueryAndHash({
+                      ...moneyQuery,
+                      // an empty or moved-after-To day drops the other bound,
+                      // so To ≥ From always holds (money.ts rejects the rest)
+                      from: e.target.value === "" ? null : e.target.value <= (moneyQuery.to ?? "9999") ? e.target.value : null,
+                    })
+                  }
+                  className="rounded-lg border border-neutral-300 bg-white px-2 py-1.5 text-[12px]"
+                />
+              </label>
+              <label className="flex items-center gap-1 text-[11px] text-neutral-700">
+                {t("To")}
+                <input
+                  type="date"
+                  value={moneyQuery.to ?? ""}
+                  min={moneyQuery.from ?? undefined}
+                  onChange={(e) =>
+                    setMoneyQueryAndHash({
+                      ...moneyQuery,
+                      to: e.target.value === "" ? null : e.target.value >= (moneyQuery.from ?? "0000") ? e.target.value : null,
+                    })
+                  }
+                  className="rounded-lg border border-neutral-300 bg-white px-2 py-1.5 text-[12px]"
+                />
+              </label>
+            </div>
+          )}
+
           <section className="mt-3 grid grid-cols-3 gap-1.5">
             {(
               [
-                { key: "received", label: [t("Received"), t("last month")], value: canShowReceived ? rm(received) : "—" },
-                { key: "agreed", label: [t("Agreed"), t("this month")], value: rm(agreedThisMonth) },
+                { key: "received", label: [t("Received"), rangeLabel], value: canShowReceived ? rm(received) : "—" },
+                { key: "agreed", label: [t("Agreed"), rangeLabel], value: rm(agreed) },
                 { key: "expected", label: [t("Expected"), t("later")], value: rm(expectedLater) },
               ] as const
             ).map((m) => (
@@ -288,7 +435,10 @@ export default function Home() {
               </button>
             ))}
           </section>
-          <p className="mt-1.5 text-[10px] text-neutral-600">{t("Tap a box to chart it by campaign.")}</p>
+          <p className="mt-1.5 text-[10px] text-neutral-600">
+            {t("Tap a box to chart it by campaign.")}
+            {metric === "expected" ? ` ${t("Not limited by dates")}` : ""}
+          </p>
 
           <div className="mt-3">
             <MoneyDonut title={chart.title} slices={chart.slices} empty={chart.empty} />

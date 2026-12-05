@@ -4,6 +4,10 @@ import {
   computeMoneyAtRisk,
   formatRM,
   moneyTotals,
+  rangeOf,
+  parseMoneyHash,
+  DEFAULT_MONEY_QUERY,
+  type MoneyCard,
 } from "./money";
 
 const card = [
@@ -51,31 +55,149 @@ describe("formatRM", () => {
   });
 });
 
+describe("rangeOf", () => {
+  it("this month is the calendar month of now", () => {
+    const r = rangeOf("this_month", new Date(2026, 11, 5));
+    expect(r.from).toEqual(new Date(2026, 11, 1, 0, 0, 0, 0));
+    expect(r.to).toEqual(new Date(2026, 11, 31, 23, 59, 59, 999));
+  });
+
+  it("last month on 1 Dec is November, not a day-count back", () => {
+    const r = rangeOf("last_month", new Date(2026, 11, 1));
+    expect(r.from).toEqual(new Date(2026, 10, 1, 0, 0, 0, 0));
+    expect(r.to).toEqual(new Date(2026, 10, 30, 23, 59, 59, 999));
+  });
+
+  it("last month rolls over the year: 31 Jan -> December of the year before", () => {
+    const r = rangeOf("last_month", new Date(2027, 0, 31));
+    expect(r.from).toEqual(new Date(2026, 11, 1, 0, 0, 0, 0));
+    expect(r.to).toEqual(new Date(2026, 11, 31, 23, 59, 59, 999));
+  });
+
+  it("last 3 months starts two months back and ends at this month's end", () => {
+    const r = rangeOf("last3", new Date(2026, 11, 5));
+    expect(r.from).toEqual(new Date(2026, 9, 1, 0, 0, 0, 0));
+    expect(r.to).toEqual(new Date(2026, 11, 31, 23, 59, 59, 999));
+  });
+
+  it("last 3 months crossing a year boundary still uses whole months", () => {
+    const r = rangeOf("last3", new Date(2027, 1, 10));
+    expect(r.from).toEqual(new Date(2026, 11, 1, 0, 0, 0, 0));
+    expect(r.to).toEqual(new Date(2027, 1, 28, 23, 59, 59, 999));
+  });
+
+  it("this year is Jan 1 to Dec 31, and 2024's February runs to the 29th (leap year)", () => {
+    const r = rangeOf("this_year", new Date(2024, 1, 15));
+    expect(r.from).toEqual(new Date(2024, 0, 1, 0, 0, 0, 0));
+    expect(r.to).toEqual(new Date(2024, 11, 31, 23, 59, 59, 999));
+    const feb = rangeOf("this_month", new Date(2024, 1, 15));
+    expect(feb.to).toEqual(new Date(2024, 1, 29, 23, 59, 59, 999));
+    // and a common year's February ends on the 28th
+    const feb27 = rangeOf("this_month", new Date(2027, 1, 15));
+    expect(feb27.to).toEqual(new Date(2027, 1, 28, 23, 59, 59, 999));
+  });
+
+  it("all time is unbounded", () => {
+    const r = rangeOf("all_time", new Date(2026, 11, 5));
+    expect(r.from).toBeNull();
+    expect(r.to).toBeNull();
+  });
+});
+
+describe("parseMoneyHash", () => {
+  it("an empty or plain #money hash is This month with no search", () => {
+    expect(parseMoneyHash("#money")).toEqual(DEFAULT_MONEY_QUERY);
+    expect(parseMoneyHash("")).toEqual(DEFAULT_MONEY_QUERY);
+    expect(parseMoneyHash("#money?")).toEqual(DEFAULT_MONEY_QUERY);
+  });
+
+  it("reads range and q", () => {
+    expect(parseMoneyHash("#money?range=last3&q=bloom")).toEqual({
+      preset: "last3",
+      from: null,
+      to: null,
+      q: "bloom",
+    });
+  });
+
+  it("reads a custom range's days", () => {
+    expect(parseMoneyHash("#money?range=custom&from=2026-11-01&to=2026-11-30")).toEqual({
+      preset: "custom",
+      from: "2026-11-01",
+      to: "2026-11-30",
+      q: "",
+    });
+  });
+
+  it("bad values fall back to This month", () => {
+    expect(parseMoneyHash("#money?range=someday").preset).toBe("this_month");
+    expect(parseMoneyHash("#money?range=whatever&q=hi")).toEqual({
+      preset: "this_month",
+      from: null,
+      to: null,
+      q: "hi",
+    });
+  });
+
+  it("a custom range without usable days falls back to This month", () => {
+    // no days at all
+    expect(parseMoneyHash("#money?range=custom").preset).toBe("this_month");
+    // garbage days
+    expect(parseMoneyHash("#money?range=custom&from=soon&to=later").preset).toBe("this_month");
+    // To before From
+    expect(
+      parseMoneyHash("#money?range=custom&from=2026-11-30&to=2026-11-01").preset
+    ).toBe("this_month");
+    // an impossible date
+    expect(parseMoneyHash("#money?range=custom&from=2026-02-30&to=2026-03-01").preset).toBe(
+      "this_month"
+    );
+  });
+});
+
 describe("moneyTotals", () => {
   const now = new Date("2026-12-05T12:00:00");
-  const dec = (n: number) => `2026-12-${String(n).padStart(2, "0")}T10:00:00`;
-  const nov = (n: number) => `2026-11-${String(n).padStart(2, "0")}T10:00:00`;
+  // the scope the Money tab defaults to: December 2026, no search
+  const dec = { from: rangeOf("this_month", now).from, to: rangeOf("this_month", now).to, query: "" };
+  const nov = { from: rangeOf("last_month", now).from, to: rangeOf("last_month", now).to, query: "" };
+  const decS = (n: number) => `2026-12-${String(n).padStart(2, "0")}T10:00:00`;
+  const novS = (n: number) => `2026-11-${String(n).padStart(2, "0")}T10:00:00`;
 
-  it("a pending fee is Still negotiating and Expected later; an agreed one is Agreed this month", () => {
+  /** An agreed card: agreedAt defaults to its own creation when not set. */
+  const card = (over: Partial<MoneyCard>): MoneyCard => ({
+    id: "x",
+    client_name: "Brand",
+    fee: null,
+    feeAgreed: false,
+    agreedAt: null,
+    created_at: decS(1),
+    paidAt: null,
+    ...over,
+  });
+
+  it("a pending fee is Still negotiating and Expected later; an agreed one is Agreed", () => {
     const r = moneyTotals(
       [
-        { id: "a", fee: 300, feeAgreed: false, created_at: dec(1), paidAt: null },
-        { id: "b", fee: 450, feeAgreed: true, created_at: dec(2), paidAt: null },
+        card({ id: "a", client_name: "A", fee: 300, created_at: decS(1) }),
+        card({ id: "b", client_name: "B", fee: 450, feeAgreed: true, created_at: decS(2) }),
       ],
-      now
+      dec
     );
-    expect(r).toEqual({
-      agreedThisMonth: 450,
+    expect(r).toMatchObject({
+      agreed: 450,
       expectedLater: 750,
       expectedSure: 450,
       expectedMaybe: 300,
       stillNegotiating: 1,
       received: 0,
     });
+    expect(r.receivedCards).toHaveLength(0);
+    expect(r.agreedCards.map((c) => c.id)).toEqual(["b"]);
+    expect(r.expectedLaterCards.map((c) => c.id).sort()).toEqual(["a", "b"]);
   });
 
   it("a campaign with no fee is never still negotiating — it is not in Expected later either", () => {
-    const r = moneyTotals([{ id: "a", fee: null, feeAgreed: false, created_at: dec(1), paidAt: null }], now);
+    const r = moneyTotals([card({ id: "a", fee: null, created_at: decS(1) })], dec);
     expect(r.stillNegotiating).toBe(0);
     expect(r.expectedLater).toBe(0);
     expect(r.expectedMaybe).toBe(0);
@@ -84,67 +206,148 @@ describe("moneyTotals", () => {
   it("a paid campaign is out of Expected later and not still negotiating", () => {
     const r = moneyTotals(
       [
-        { id: "a", fee: 600, feeAgreed: true, created_at: dec(1), paidAt: dec(3) },
-        { id: "b", fee: 300, feeAgreed: false, created_at: dec(2), paidAt: null },
+        card({ id: "a", fee: 600, feeAgreed: true, created_at: decS(1), paidAt: decS(3) }),
+        card({ id: "b", fee: 300, created_at: decS(2) }),
       ],
-      now
+      dec
     );
     expect(r.stillNegotiating).toBe(1); // only b
     expect(r.expectedLater).toBe(300); // b's fee; a is paid
   });
 
-  it("Received uses paid_amount, falling back to the fee when there is none", () => {
+  it("Received counts only payments inside the range, paid_amount ?? fee", () => {
     const r = moneyTotals(
       [
-        // paid after 0011: the stored amount wins, even if the fee moved since
-        { id: "a", fee: 700, feeAgreed: true, created_at: dec(1), paidAt: dec(3), paidAmount: 600 },
-        // paid before 0011: no stored amount, the fee is the best figure
-        { id: "b", fee: 300, feeAgreed: true, created_at: dec(2), paidAt: dec(4) },
+        // paid inside December after 0011: the stored amount wins, even if the fee moved since
+        card({ id: "a", fee: 700, feeAgreed: true, created_at: decS(1), paidAt: decS(3), paidAmount: 600 }),
+        // paid inside December before 0011: no stored amount, the fee is the best figure
+        card({ id: "b", fee: 300, feeAgreed: true, created_at: decS(2), paidAt: decS(4) }),
+        // paid LAST month: outside this month's range
+        card({ id: "c", fee: 250, feeAgreed: true, created_at: novS(1), paidAt: novS(20) }),
         // not paid: nothing received
-        { id: "c", fee: 200, feeAgreed: true, created_at: dec(5), paidAt: null },
+        card({ id: "d", fee: 200, feeAgreed: true, created_at: decS(5) }),
       ],
-      now
+      dec
     );
     expect(r.received).toBe(900);
+    expect(r.receivedCards.map((c) => c.id)).toEqual(["a", "b"]);
+    // and last month's range sees only c
+    const lastMonth = moneyTotals(
+      [
+        card({ id: "a", fee: 700, feeAgreed: true, paidAt: decS(3), paidAmount: 600 }),
+        card({ id: "c", fee: 250, feeAgreed: true, paidAt: novS(20) }),
+      ],
+      nov
+    );
+    expect(lastMonth.received).toBe(250);
+    expect(lastMonth.receivedCards.map((c) => c.id)).toEqual(["c"]);
   });
 
   it("a paid card with neither paid_amount nor fee counts as 0 and is never still negotiating", () => {
     const r = moneyTotals(
       [
-        { id: "a", fee: null, feeAgreed: false, created_at: dec(1), paidAt: dec(2), paidAmount: null },
-        { id: "b", fee: 300, feeAgreed: false, created_at: dec(3), paidAt: null },
+        card({ id: "a", fee: null, paidAt: decS(2), paidAmount: null }),
+        card({ id: "b", fee: 300, created_at: decS(3) }),
       ],
-      now
+      dec
     );
     expect(r.received).toBe(0); // a's 0, not NaN
     expect(r.stillNegotiating).toBe(1); // only b
     expect(r.expectedLater).toBe(300);
   });
 
-  it("agreed-this-month only counts this month's campaigns; a pending one adds nothing", () => {
+  it("Agreed uses the price's sentAt, falling back to the campaign's created_at", () => {
+    // a: the price message landed on 20 Nov — the card was created 1 Dec
+    const a = card({
+      id: "a",
+      fee: 450,
+      feeAgreed: true,
+      created_at: decS(1),
+      agreedAt: novS(20),
+    });
+    // b: no price message of its own; the campaign's creation is the best date
+    const b = card({ id: "b", fee: 300, feeAgreed: true, created_at: decS(2), agreedAt: null });
+    expect(moneyTotals([a, b], dec).agreed).toBe(300); // only b in December
+    expect(moneyTotals([a, b], nov).agreed).toBe(450); // only a in November
+  });
+
+  it("a custom range is inclusive on both ends", () => {
+    // a custom 1–30 Nov range is inclusive on both ends
+    const scope = {
+      from: new Date("2026-11-01T00:00:00"),
+      to: new Date("2026-11-30T23:59:59.999"),
+      query: "",
+    };
     const r = moneyTotals(
       [
-        { id: "a", fee: 450, feeAgreed: true, created_at: nov(20), paidAt: null },
-        { id: "b", fee: 300, feeAgreed: false, created_at: dec(1), paidAt: null },
+        card({ id: "edge-in", fee: 100, feeAgreed: true, agreedAt: "2026-11-01T00:00:00" }),
+        card({ id: "edge-out", fee: 100, feeAgreed: true, agreedAt: "2026-11-30T23:59:59.999" }),
+        card({ id: "day-before", fee: 100, feeAgreed: true, agreedAt: "2026-10-31T23:59:59.999" }),
+        card({ id: "day-after", fee: 100, feeAgreed: true, agreedAt: "2026-12-01T00:00:00" }),
       ],
-      now
+      scope
     );
-    expect(r.agreedThisMonth).toBe(0);
-    expect(r.expectedLater).toBe(750);
+    expect(r.agreedCards.map((c) => c.id).sort()).toEqual(["edge-in", "edge-out"]);
+    expect(r.agreed).toBe(200);
+  });
+
+  it("Expected later ignores the range but follows the search", () => {
+    const cards = [
+      card({ id: "a", client_name: "Bloom Tea", fee: 450, feeAgreed: true, created_at: novS(1) }),
+      card({ id: "b", client_name: "Quiet Labs", fee: 300, created_at: novS(2) }),
+    ];
+    // agreed in November, not paid: nothing agreed for December's range…
+    expect(moneyTotals(cards, dec).agreed).toBe(0);
+    // …but the money is still coming, so Expected later holds all of it
+    expect(moneyTotals(cards, dec).expectedLater).toBe(750);
+    // the search narrows it to one brand
+    const search = { ...dec, query: "bloom" };
+    const r = moneyTotals(cards, search);
+    expect(r.expectedLater).toBe(450);
+    expect(r.expectedLaterCards.map((c) => c.id)).toEqual(["a"]);
+  });
+
+  it("the search narrows every number and list, case-insensitively", () => {
+    const cards = [
+      card({ id: "a", client_name: "Bloom Tea", fee: 450, feeAgreed: true, created_at: decS(1) }),
+      card({ id: "b", client_name: "Quiet Labs", fee: 300, created_at: decS(2) }),
+      card({ id: "c", client_name: "Bloom Care", fee: 150, created_at: decS(3), paidAt: decS(4), paidAmount: 150 }),
+    ];
+    const r = moneyTotals(cards, { ...dec, query: "BLOOM" });
+    expect(r.agreed).toBe(450); // Bloom Tea only
+    expect(r.agreedCards.map((c) => c.id)).toEqual(["a"]);
+    expect(r.received).toBe(150); // Bloom Care's payment
+    expect(r.receivedCards.map((c) => c.id)).toEqual(["c"]);
+    expect(r.expectedMaybe).toBe(0); // Quiet Labs is not a Bloom
+    expect(r.stillNegotiating).toBe(0);
+    expect(r.expectedLater).toBe(450);
+    // and a search that matches nothing zeroes every box
+    const none = moneyTotals(cards, { ...dec, query: "zzz" });
+    expect(none.agreed).toBe(0);
+    expect(none.received).toBe(0);
+    expect(none.expectedLater).toBe(0);
   });
 
   it("the count and the RM figure come from the same cards", () => {
     // two negotiating campaigns: the count is 2 and the RM is their sum
     const r = moneyTotals(
       [
-        { id: "a", fee: 300, feeAgreed: false, created_at: dec(1), paidAt: null },
-        { id: "b", fee: 200, feeAgreed: false, created_at: dec(2), paidAt: null },
-        { id: "c", fee: null, feeAgreed: false, created_at: dec(3), paidAt: null },
+        card({ id: "a", client_name: "A", fee: 300, created_at: decS(1) }),
+        card({ id: "b", client_name: "B", fee: 200, created_at: decS(2) }),
+        card({ id: "c", client_name: "C", fee: null, created_at: decS(3) }),
       ],
-      now
+      dec
     );
     expect(r.stillNegotiating).toBe(2);
     expect(r.expectedMaybe).toBe(500);
     expect(r.expectedLater).toBe(500);
+  });
+
+  it("all time has no bounds: a payment from any year counts", () => {
+    const r = moneyTotals(
+      [card({ id: "old", fee: 100, feeAgreed: true, created_at: "2020-01-01T10:00:00", paidAt: "2020-06-15T10:00:00", paidAmount: 100 })],
+      { from: null, to: null, query: "" }
+    );
+    expect(r.received).toBe(100);
   });
 });

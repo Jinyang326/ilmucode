@@ -87,6 +87,15 @@ function figures() {
   return { price };
 }
 
+/**
+ * The Money tab's box labels follow the range now, so "Agreed" reads
+ * "Agreed · Dec 2026" — the same local month-year the page formats. Computed
+ * at run time so the spec never hardcodes today's date.
+ */
+const monthLabel = (d: Date) => d.toLocaleDateString("en", { month: "short", year: "numeric" });
+const THIS_MONTH = monthLabel(new Date());
+const LAST_MONTH = monthLabel(new Date(new Date().getFullYear(), new Date().getMonth() - 1, 1));
+
 function signedEvent(event: string, payload: Record<string, unknown>, idempotencyKey: string) {
   const raw = JSON.stringify(payload);
   return {
@@ -115,12 +124,15 @@ function waEvent(text: string, id: string, idempotencyKey: string, timestampSec 
 
 /** One sent (creator) WhatsApp message event — the sender is her. */
 function sentEvent(text: string, id: string, idempotencyKey: string) {
+  // her rate lands a moment after the first message, and minutes (not days)
+  // ago so the whole story sits in the current month whatever day the suite
+  // runs (the mock's history timestamps follow the same rule)
   return signedEvent(
     "whatsapp.message.sent",
     {
       phone_number_id: PHONE_NUMBER_ID,
       conversation: { id: KAPSO_CONV_ID, phone_number: PEER_PHONE, contact_name: PEER_NAME },
-      message: { id, timestamp: String(1795574500), text: { body: text } },
+      message: { id, timestamp: String(Math.floor(Date.now() / 1000) - 600 + 100), text: { body: text } },
     },
     idempotencyKey
   );
@@ -172,6 +184,15 @@ async function metric(page: import("@playwright/test").Page, first: string, seco
   const box = page.getByRole("button", { name: new RegExp(`${first}\\s*${second}`, "i") });
   await expect(box).toBeVisible({ timeout: 30_000 });
   await expect(box.locator("span").last()).toHaveText(value, { timeout: 30_000 });
+}
+
+/**
+ * The Money tab's chip bar: the preset chips share wording with the box's
+ * second label (This month), so pick the chip by its pressed state inside
+ * the range group instead.
+ */
+function rangeChip(page: import("@playwright/test").Page, name: string) {
+  return page.getByRole("group", { name: "Date range" }).getByRole("button", { name });
 }
 
 /** The "Agreed, not paid" and "Still negotiating" RM pair (Expected metric only). */
@@ -269,7 +290,7 @@ test("a. WhatsApp: first message -> consent card -> Yes -> new campaign at RM300
   await expect(page.getByText("Pending").first()).toBeVisible();
 
   // the Money tab: nothing agreed, RM300 waiting, one campaign negotiating
-  await metric(page, "Agreed", "this month", "RM0");
+  await metric(page, "Agreed", THIS_MONTH, "RM0");
   await metric(page, "Expected", "later", "RM300");
   await expect(page.getByText("1 campaign still negotiating")).toBeVisible();
 
@@ -284,7 +305,7 @@ test("b. WhatsApp continues: the creator's rate and the brand's counter -> RM450
   // counter a received one) — the same messages a real webhook would deliver
   await scenario("lifecycle", 2);
   await postEvent(request, sentEvent("my rate is RM500 for a reel", "lc-wa-1", EVT_KEYS.rate));
-  await postEvent(request, waEvent("budget tight, RM450 final?", "lc-wa-2", EVT_KEYS.counter, 1795574560));
+  await postEvent(request, waEvent("budget tight, RM450 final?", "lc-wa-2", EVT_KEYS.counter, Math.floor(Date.now() / 1000) - 600 + 160));
   await signIn(page);
   await page.getByRole("link", { name: /Lifecycle Brand/ }).first().click();
   await expect(page).toHaveURL(/\/deal\/.+/, { timeout: 30_000 });
@@ -293,7 +314,7 @@ test("b. WhatsApp continues: the creator's rate and the brand's counter -> RM450
   await expect(page.getByText(/RM300 → RM500 → RM450/)).toBeVisible();
 
   // the Money tab: still nothing agreed, RM450 now the waiting figure
-  await metric(page, "Agreed", "this month", "RM0");
+  await metric(page, "Agreed", THIS_MONTH, "RM0");
   await metric(page, "Expected", "later", "RM450");
   await expect(page.getByText("1 campaign still negotiating")).toBeVisible();
 });
@@ -407,7 +428,7 @@ test("c. WeChat: the 'ok can RM450, post by 15 Dec' note -> the SAME campaign, t
   await expect(dealSummary.getByText("RM450 fee")).toBeVisible({ timeout: 30_000 });
 
   // the Money tab: agreed this month, everything RM450, nobody negotiating
-  await metric(page, "Agreed", "this month", "RM450");
+  await metric(page, "Agreed", THIS_MONTH, "RM450");
   await metric(page, "Expected", "later", "RM450");
   await expect(page.getByText(/still negotiating/)).toHaveCount(0);
   const pair3 = await moneyPair(page);
@@ -504,7 +525,7 @@ test("d. Instagram: the extra story at RM150 -> the SAME campaign, the RM150 fee
   await expect(page.getByRole("link", { name: /Lifecycle Brand/ })).toHaveCount(1);
   await expect(page.getByRole("link", { name: /Lifecycle Brand/ }).first().getByText(fig.price)).toBeVisible();
   await metric(page, "Expected", "later", fig.price);
-  await metric(page, "Agreed", "this month", fig.price);
+  await metric(page, "Agreed", THIS_MONTH, fig.price);
 });
 
 /** The lifecycle deal's id, read in the signed-in page's session. */
@@ -614,6 +635,50 @@ test("g. a second campaign with no chat and no fee shows no Mark-as-paid button"
   // negotiating"). The page is on the deal page now, so the #money hash
   // works directly (the hash is read on mount)
   await page.goto("/#money");
-  await page.getByRole("button", { name: /Agreed\s*this month/ }).click();
+  await page.getByRole("button", { name: new RegExp(`Agreed\\s*${THIS_MONTH}`) }).click();
   await expect(page.getByText(/still negotiating/)).toHaveCount(0);
+});
+
+test("h. the Money tab follows the range and the search", async ({ page }) => {
+  await signIn(page);
+  const { price } = figures();
+
+  // This month: the payment from test f is Received (paid today, this month)
+  await metric(page, "Received", THIS_MONTH, price);
+  // a fresh #money load defaults the donut to Agreed, so select Received
+  await page.getByRole("button", { name: new RegExp(`Received\\s*${THIS_MONTH}`) }).click();
+  await expect(page.getByText(`Received · ${THIS_MONTH} · by campaign`)).toBeVisible();
+
+  // Last month shows RM0 — nothing was paid last month — and the donut keeps
+  // its empty wording
+  await rangeChip(page, "Last month").click();
+  const box = page.getByRole("button", { name: new RegExp(`Received\\s*${LAST_MONTH}`) });
+  await expect(box.locator("span").last()).toHaveText("RM0", { timeout: 30_000 });
+  await expect(page.getByText(`Received · ${LAST_MONTH} · by campaign`)).toBeVisible();
+  await expect(page.getByText("Nothing marked as paid in this range")).toBeVisible();
+
+  // searching Quiet narrows every number to Quiet Brand's: RM0 received, RM0
+  // agreed, RM0 expected (it has no chat and no fee)
+  await rangeChip(page, "This month").click();
+  await page.getByLabel("Search campaigns").fill("Quiet");
+  await expect(page.getByRole("button", { name: new RegExp(`Received\\s*${THIS_MONTH}`) }).locator("span").last()).toHaveText(
+    "RM0",
+    { timeout: 30_000 }
+  );
+  await expect(page.getByRole("button", { name: new RegExp(`Agreed\\s*${THIS_MONTH}`) }).locator("span").last()).toHaveText("RM0");
+  await expect(page.getByRole("button", { name: /Expected\s*later/ }).locator("span").last()).toHaveText("RM0");
+
+  // the selection lives in the URL: a reload keeps the search
+  await page.reload();
+  await expect(page.getByLabel("Search campaigns")).toHaveValue("Quiet", { timeout: 30_000 });
+  await expect(page.getByRole("button", { name: new RegExp(`Received\\s*${THIS_MONTH}`) }).locator("span").last()).toHaveText("RM0", {
+    timeout: 30_000,
+  });
+
+  // and Lifecycle Brand's money is one search away (the fee from test d/f)
+  await page.getByLabel("Search campaigns").fill("Lifecycle");
+  await expect(page.getByRole("button", { name: new RegExp(`Received\\s*${THIS_MONTH}`) }).locator("span").last()).toHaveText(
+    price,
+    { timeout: 30_000 }
+  );
 });
