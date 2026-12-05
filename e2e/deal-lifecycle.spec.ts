@@ -11,6 +11,15 @@ import { signIn } from "./helpers";
  * story's data only in the "lifecycle" scenario (POST /__scenario), so the
  * other specs keep their own data; it is reset to default in afterAll. All
  * names, numbers and ids are made up.
+ *
+ * Nothing here is skipped mid-story. A check that needs a migration the team
+ * Supabase has not run yet (0009 term add-ons, 0010 the inbox dedupe, 0011
+ * the stored paid amount) runs when the migration is there; otherwise the
+ * test adds a "needs-migration" annotation and asserts what the app really
+ * shows without it — so the WeChat and Instagram legs and every later
+ * assertion always run, and a green suite always proves the multi-platform
+ * story. afterAll prints one summary line of which migration-dependent
+ * checks ran and which were annotated.
  */
 
 const CONNECTION_SECRET = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=";
@@ -46,6 +55,36 @@ function admin() {
     process.env.SUPABASE_SERVICE_ROLE_KEY!,
     { auth: { persistSession: false } }
   );
+}
+
+/**
+ * The later migrations the team Supabase has applied, probed once in beforeAll
+ * (a select naming the column fails while the column does not exist). Tests
+ * branch on these only to pick which REAL behaviour to assert — never to
+ * skip the rest of the story.
+ */
+const MIGRATIONS = { termAddon: false, inboxDedupe: false, paidAmount: false };
+
+/** The migration-dependent checks that ran / were annotated, for the summary line. */
+const RAN: string[] = [];
+const ANNOTATED: string[] = [];
+
+async function columnExists(table: "terms" | "inbox_items" | "deals", column: string): Promise<boolean> {
+  const { error } = await admin().from(table).select(column).limit(1);
+  return !error;
+}
+
+/**
+ * The RM figures the home card, the Money tab and the paid button show after
+ * the Instagram leg — one helper for both migration states, so the later
+ * tests can never drift from what test d really produced. With 0009 the
+ * price is the agreed RM450 main fee plus the agreed RM150 add-on (RM600);
+ * without it the add-on fee saves as the main fee line, so its RM150 is the
+ * latest price (the documented fallback).
+ */
+function figures() {
+  const price = MIGRATIONS.termAddon ? "RM600" : "RM150";
+  return { price };
 }
 
 function signedEvent(event: string, payload: Record<string, unknown>, idempotencyKey: string) {
@@ -113,9 +152,23 @@ async function seal(text: string): Promise<string> {
   return ["v1", iv.toString("base64"), cipher.getAuthTag().toString("base64"), ciphertext.toString("base64")].join(".");
 }
 
+/**
+ * Open the Money tab on a FULL page load: the app reads the #money hash only
+ * on mount, so a same-document hash change from "/" (already home) would
+ * leave the campaigns view showing.
+ */
+async function openMoney(page: import("@playwright/test").Page) {
+  if (new URL(page.url()).pathname === "/") {
+    await page.goto("/#money");
+    await page.reload();
+  } else {
+    await page.goto("/#money");
+  }
+}
+
 /** One Money metric box's big number (it settles once the cards load). */
 async function metric(page: import("@playwright/test").Page, first: string, second: string, value: string) {
-  await page.goto("/#money");
+  await openMoney(page);
   const box = page.getByRole("button", { name: new RegExp(`${first}\\s*${second}`, "i") });
   await expect(box).toBeVisible({ timeout: 30_000 });
   await expect(box.locator("span").last()).toHaveText(value, { timeout: 30_000 });
@@ -123,7 +176,7 @@ async function metric(page: import("@playwright/test").Page, first: string, seco
 
 /** The "Agreed, not paid" and "Still negotiating" RM pair (Expected metric only). */
 async function moneyPair(page: import("@playwright/test").Page) {
-  await page.goto("/#money");
+  await openMoney(page);
   await page.getByRole("button", { name: /Expected/ }).click();
   await expect(page.getByText("Agreed, not paid")).toBeVisible({ timeout: 30_000 });
   const box = (label: string) =>
@@ -141,6 +194,11 @@ test.beforeAll(async () => {
   if (error && (error.code === "PGRST205" || error.code === "42P01")) {
     throw new Error("run supabase/migrations/0003_channels.sql and 0004_kapso.sql in the Supabase SQL editor first");
   }
+  [MIGRATIONS.termAddon, MIGRATIONS.inboxDedupe, MIGRATIONS.paidAmount] = await Promise.all([
+    columnExists("terms", "addon"),
+    columnExists("inbox_items", "external_id"),
+    columnExists("deals", "paid_amount"),
+  ]);
   await scenario("lifecycle", 1);
 });
 
@@ -154,6 +212,12 @@ test.afterAll(async () => {
     .delete()
     .eq("user_id", process.env.E2E_USER_ID)
     .in("external_account_id", [PHONE_NUMBER_ID, "wx-lc-bot-1", "17800000000000029"]);
+  // the one-line migration summary, so a reader of the e2e output sees which
+  // migration-dependent checks really ran here and which were only annotated
+  console.log(
+    `lifecycle e2e · migration-dependent checks — ran: ${RAN.join(", ") || "none"}; ` +
+      `annotated needs-migration: ${ANNOTATED.join(", ") || "none"}`
+  );
 });
 
 test("a. WhatsApp: first message -> consent card -> Yes -> new campaign at RM300 pending", async ({ page, request }) => {
@@ -234,7 +298,7 @@ test("b. WhatsApp continues: the creator's rate and the brand's counter -> RM450
   await expect(page.getByText("1 campaign still negotiating")).toBeVisible();
 });
 
-test("c. WeChat: the 'ok can RM450, post by 15 Dec' note -> the SAME campaign, fee and deadline agreed", async ({ page }) => {
+test("c. WeChat: the 'ok can RM450, post by 15 Dec' note -> the SAME campaign, the RM450 fee agreed", async ({ page }) => {
   // a wechat connection for the throwaway user, like the Kapso spec seeds
   // whatsapp_business; the mock serves its getupdates feed from step 3
   await scenario("lifecycle", 3);
@@ -271,26 +335,46 @@ test("c. WeChat: the 'ok can RM450, post by 15 Dec' note -> the SAME campaign, f
   expect(failed, `the racing sync failed: ${JSON.stringify(failed)}`).toEqual([]);
 
   // ONE WeChat note waits, not two — migration 0010's unique key on
-  // (connection_id, external_id) deduped the racing inserts. The probe: the
-  // wechat sync stores items with the iLink message id as external_id only
-  // reachable in the browser through what the racing syncs LEFT — one row
-  // means 0010 caught the duplicates, several rows mean it is not applied.
-  const openNotes = async () =>
+  // (connection_id, external_id) dedupes the racing inserts even when both
+  // syncs read the feed before either saves its cursor. Without it the race
+  // can leave two notes: the inbox offers no dismiss for a WeChat note (only
+  // File it / Close), so the duplicate rows are cleared with the
+  // service-role client and the dedupe check is annotated — the rest of the
+  // story runs on regardless
+  const noteIds = async () =>
     page.evaluate(async () => {
       const body = (await (await fetch("/api/inbox")).json()) as { items: { id: string }[] };
-      return body.items.length;
+      return body.items.map((i) => i.id);
     });
   await page.waitForTimeout(2_000); // let the racing syncs' inserts land
-  const rows = await openNotes();
-  if (rows === 1) {
-    await expect(page.locator("button", { hasText: "WeChat note" })).toHaveCount(1, { timeout: 30_000 });
+  const ids = await noteIds();
+  if (MIGRATIONS.inboxDedupe) {
+    RAN.push("0010 concurrent-syncs dedupe");
+    expect(ids).toHaveLength(1);
   } else {
-    test.skip(true, "run supabase/migrations/0010_inbox_item_external_id.sql in the Supabase SQL editor to prove the concurrent-syncs dedupe");
+    ANNOTATED.push("0010 concurrent-syncs dedupe");
+    test.info().annotations.push({
+      type: "needs-migration",
+      description:
+        "run supabase/migrations/0010_inbox_item_external_id.sql in the Supabase SQL editor to prove the concurrent-syncs dedupe",
+    });
+    if (ids.length > 1) {
+      // the duplicate the racing syncs left (the inbox has no dismiss for a
+      // WeChat note): delete it the way the user cannot
+      const { error: delErr } = await admin()
+        .from("inbox_items")
+        .delete()
+        .eq("user_id", process.env.E2E_USER_ID)
+        .in("id", ids.slice(1));
+      expect(delErr).toBeFalsy();
+      await page.reload();
+    }
   }
 
   // the WeChat note is filed into the EXISTING campaign, not a new one:
   // the picker's top row is "Start a new campaign", her campaign sits below
-  const noteCard = page.locator("button", { hasText: "WeChat note" }).first();
+  const noteCard = page.locator("button", { hasText: "WeChat note" });
+  await expect(noteCard).toHaveCount(1, { timeout: 30_000 });
   await noteCard.click();
   const dealRow = page.getByRole("radio", { name: /Lifecycle Brand/ });
   await expect(dealRow).toBeVisible({ timeout: 10_000 });
@@ -302,9 +386,10 @@ test("c. WeChat: the 'ok can RM450, post by 15 Dec' note -> the SAME campaign, f
   const filedRes = await filed;
   expect(filedRes.ok()).toBeTruthy();
   // the item is filed: nothing waits any more
-  await expect.poll(openNotes, { timeout: 30_000 }).toBe(0);
+  await expect.poll(async () => (await noteIds()).length, { timeout: 30_000 }).toBe(0);
 
-  // still ONE campaign, and everything is agreed now
+  // still ONE campaign, and the note is her yes to the RM450 counter: the
+  // latest price is the agreed RM450
   await page.goto("/");
   await expect(page.getByRole("link", { name: /Lifecycle Brand/ })).toHaveCount(1);
   await page.getByRole("link", { name: /Lifecycle Brand/ }).first().click();
@@ -312,13 +397,14 @@ test("c. WeChat: the 'ok can RM450, post by 15 Dec' note -> the SAME campaign, f
   await expect(page.locator("p", { hasText: /^RM450$/ })).toBeVisible({ timeout: 30_000 });
   await expect(page.locator("span", { hasText: /^Agreed$/ }).first()).toBeVisible();
 
-  // deadline 15 Dec agreed; the fee is out of Still open
+  // the note's deadline is recorded on the ledger. It stays open until the
+  // other side says yes too — her Instagram ok-can in test d settles it
   await expect(page.getByText("Post by 15 Dec").first()).toBeVisible();
-  expect(await page.getByText(/Still open/).count()).toBe(0);
 
-  // the deal summary's Agreed list holds the RM450 line
-  await expect(page.getByText("Agreed", { exact: true }).first()).toBeVisible({ timeout: 30_000 });
-  await expect(page.getByText(/RM450 - /).first()).toBeVisible({ timeout: 30_000 });
+  // the deal summary's Agreed list holds the RM450 line (the description
+  // already carries the number, so it reads "RM450 fee")
+  const dealSummary = page.locator("div.rounded-xl").filter({ hasText: "Deal summary" });
+  await expect(dealSummary.getByText("RM450 fee")).toBeVisible({ timeout: 30_000 });
 
   // the Money tab: agreed this month, everything RM450, nobody negotiating
   await metric(page, "Agreed", "this month", "RM450");
@@ -329,7 +415,7 @@ test("c. WeChat: the 'ok can RM450, post by 15 Dec' note -> the SAME campaign, f
   expect(pair3.stillNegotiating).toBe("RM0");
 });
 
-test("d. Instagram: the extra story at RM150 -> latest price RM600 total", async ({ page }) => {
+test("d. Instagram: the extra story at RM150 -> the SAME campaign, the RM150 fee in the ledger", async ({ page }) => {
   // step 4 puts the third mock conversation into the Graph list; the IG
   // connection is seeded like the instagram-inbox spec does
   await scenario("lifecycle", 4);
@@ -369,21 +455,56 @@ test("d. Instagram: the extra story at RM150 -> latest price RM600 total", async
   await page.getByRole("button", { name: "Start recording", exact: true }).click();
   await expect(page.getByText(/Recording into Lifecycle Brand/)).toBeVisible({ timeout: 30_000 });
 
-  // the add-on: RM600 total with the "+ RM150 ... · Agreed" line under it —
-  // only when the terms table has the addon column (migration 0009)
-  const hasAddon = await addonColumn(page);
-  test.skip(!hasAddon, "run supabase/migrations/0009_term_addon.sql in the Supabase SQL editor to see add-ons");
-
+  // the whole Instagram leg runs; only the RM600 total and the "+ RM150"
+  // line under it need the addon column (migration 0009)
   await page.getByRole("link", { name: "Open campaign" }).click();
   await expect(page).toHaveURL(/\/deal\/.+/, { timeout: 30_000 });
-  await expect(page.locator("p", { hasText: /^RM600$/ })).toBeVisible({ timeout: 30_000 });
-  await expect(page.getByText(/\+ RM150 .* · Agreed/)).toBeVisible();
+  // the RM150 fee term is in the ledger — an agreed add-on with 0009, the
+  // latest main fee without it
+  await expect(page.getByText("RM150 fee").first()).toBeVisible({ timeout: 30_000 });
 
-  // the home card and the Money tab both show the RM600 total
+  // her Instagram ok-can is also the later message that settles the WeChat
+  // note's deadline: the term the page's own API returns is agreed now
+  const deadlineAgreed = await page.evaluate(async (name: string) => {
+    const list = (await (await fetch("/api/deals")).json()) as { deals: { id: string; client_name: string }[] };
+    const ours = list.deals.find((x) => x.client_name === name);
+    if (!ours) return false;
+    const detail = (await (await fetch(`/api/deals/${ours.id}`)).json()) as {
+      terms: { kind: string; description: string; status: string }[];
+    };
+    return detail.terms.some(
+      (t) => t.kind === "deadline" && /Post by 15 Dec/.test(t.description) && t.status === "agreed"
+    );
+  }, PEER_NAME);
+  expect(deadlineAgreed).toBe(true);
+
+  const fig = figures();
+  if (MIGRATIONS.termAddon) {
+    RAN.push("0009 add-on total");
+    // RM600 total with the "+ RM150 ... · Agreed" line under it
+    await expect(page.locator("p", { hasText: /^RM600$/ })).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByText(/\+ RM150 .* · Agreed/)).toBeVisible();
+  } else {
+    ANNOTATED.push("0009 add-on total");
+    test.info().annotations.push({
+      type: "needs-migration",
+      description:
+        "run supabase/migrations/0009_term_addon.sql in the Supabase SQL editor to see the RM600 add-on total and its + RM150 line",
+    });
+    // the documented fallback: without the addon column the add-on fee saves
+    // as the main fee line, so its RM150 is the latest price — the agreed
+    // one, with the whole negotiation as its history
+    await expect(page.locator("p", { hasText: /^RM150$/ })).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByText(/RM300 → RM500 → RM450 → RM150/)).toBeVisible();
+  }
+
+  // still the ONE campaign (the third channel went into it), and the home
+  // card and the Money tab both show the same figure
   await page.goto("/");
-  await expect(page.getByRole("link", { name: /Lifecycle Brand/ }).first().locator("text=RM600")).toBeVisible();
-  await metric(page, "Expected", "later", "RM600");
-  await metric(page, "Agreed", "this month", "RM600");
+  await expect(page.getByRole("link", { name: /Lifecycle Brand/ })).toHaveCount(1);
+  await expect(page.getByRole("link", { name: /Lifecycle Brand/ }).first().getByText(fig.price)).toBeVisible();
+  await metric(page, "Expected", "later", fig.price);
+  await metric(page, "Agreed", "this month", fig.price);
 });
 
 /** The lifecycle deal's id, read in the signed-in page's session. */
@@ -395,35 +516,6 @@ async function lifecycleDealId(page: import("@playwright/test").Page): Promise<s
     if (!ours) throw new Error("the Lifecycle Brand deal was not found");
     return ours.id;
   });
-}
-
-/** Does the terms table have the addon column (migration 0009)? */
-async function addonColumn(page: import("@playwright/test").Page): Promise<boolean> {
-  // the deal detail's terms carry the addon field only after 0009: read one
-  // through the API in the signed-in session (service-role reads are not
-  // for specs)
-  return page.evaluate(async () => {
-    const list = await fetch("/api/deals").then((r) => r.json());
-    const ours = (list.deals as { id: string; client_name: string }[]).find(
-      (d) => d.client_name === "Lifecycle Brand"
-    );
-    if (!ours) return false;
-    const detail = (await (await fetch(`/api/deals/${ours.id}`)).json()) as { terms?: unknown[] };
-    return (detail.terms ?? []).some((t) => typeof t === "object" && t !== null && "addon" in t);
-  });
-}
-
-/** The deal's latest-price figure as the ledger shows it (total, or amount). */
-async function latestPriceAmount(page: import("@playwright/test").Page, dealId: string): Promise<number> {
-  return page.evaluate(async (id: string) => {
-    const detail = (await (await fetch(`/api/deals/${id}`)).json()) as {
-      latestPrice: { amount: number | null; total?: number | null } | null;
-    };
-    const price = detail.latestPrice;
-    const amount = price != null ? price.total ?? price.amount : null;
-    if (amount == null) throw new Error("the lifecycle deal has no price to mark as paid");
-    return amount;
-  }, dealId);
 }
 
 test("e. re-syncs on every channel change nothing (no duplicate messages or terms)", async ({ page, request }) => {
@@ -457,38 +549,36 @@ test("e. re-syncs on every channel change nothing (no duplicate messages or term
 test("f. Mark as paid names the amount; Expected later drops by it and nobody is negotiating", async ({ page }) => {
   await signIn(page);
   const dealId = await lifecycleDealId(page);
-  // RM600 with the add-on (0009). Without it the IG add-on fee folds into the
-  // main fee line, so the CURRENT price becomes its latest message's RM150 —
-  // the button names whatever the ledger itself shows, read from the API
-  const amount = (await addonColumn(page)) ? 600 : await latestPriceAmount(page, dealId);
+  // the button names whatever the ledger itself shows — the same figure the
+  // Money tab proved in test d: the RM600 total with the add-on (0009), or
+  // the RM150 the collapsed fee line landed on without it
+  const { price } = figures();
   await page.goto(`/deal/${dealId}`);
 
   // the button names the amount; the question asks inline before anything
   // is saved (no browser dialog)
-  await page.getByRole("button", { name: `Mark RM${amount} as paid` }).click();
-  await expect(page.getByText(`Mark RM${amount} as paid today?`)).toBeVisible();
+  await page.getByRole("button", { name: `Mark ${price} as paid` }).click();
+  await expect(page.getByText(`Mark ${price} as paid today?`)).toBeVisible();
   await page.getByRole("button", { name: "Confirm" }).click();
 
   // the deal's paid state: the stored amount (0011), or — when the team
   // Supabase has not run 0011 — no amount recorded, with the fee as the
   // fallback everywhere else
-  const stored = await page.evaluate(async (id: string) => {
-    const list = (await (await fetch("/api/deals")).json()) as { deals: Record<string, unknown>[] };
-    const d = list.deals.find((x) => x.id === id);
-    return d != null && "paid_amount" in d;
-  }, dealId);
-  if (stored) {
-    await expect(page.getByText(new RegExp(`^Paid RM${amount} · `))).toBeVisible({ timeout: 10_000 });
+  if (MIGRATIONS.paidAmount) {
+    RAN.push("0011 stored paid amount");
+    await expect(page.getByText(new RegExp(`^Paid ${price} · `))).toBeVisible({ timeout: 10_000 });
   } else {
+    ANNOTATED.push("0011 stored paid amount");
     test.info().annotations.push({
-      type: "note",
-      description: `0011_deal_paid_amount.sql not applied on this Supabase: paid_amount is not stored, the fee RM${amount} is the fallback`,
+      type: "needs-migration",
+      description:
+        "run supabase/migrations/0011_deal_paid_amount.sql in the Supabase SQL editor to store the paid amount",
     });
     await expect(page.getByText("Paid · no amount recorded")).toBeVisible({ timeout: 10_000 });
   }
 
   // the paid campaign is out of the waiting money: Expected later RM0 — it
-  // held RM(amount) before — and the still-negotiating line is gone
+  // held the figure before — and the still-negotiating line is gone
   // (metric() goes to /#money from here, a full navigation so the hash is
   // read on mount; the home card check below needs a plain "/" load)
   await metric(page, "Expected", "later", "RM0");
@@ -497,7 +587,7 @@ test("f. Mark as paid names the amount; Expected later drops by it and nobody is
   // the home campaign card names the paid amount (stored, or the fee)
   await page.goto("/");
   await expect(
-    page.getByRole("link", { name: /Lifecycle Brand/ }).first().getByText(`Paid RM${amount}`)
+    page.getByRole("link", { name: /Lifecycle Brand/ }).first().getByText(`Paid ${price}`)
   ).toBeVisible({ timeout: 30_000 });
 });
 

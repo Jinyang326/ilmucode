@@ -143,13 +143,20 @@ const KAPSO_HISTORY = [
  * - "agreed" when the thread holds a later message from the OTHER side whose
  *   first words are "ok can" AND it names the same amount — with that quote;
  * - a deadline for "post by <date>".
+ * A message whose first words are "ok can" is itself a DECISION, not a new
+ * price: its own RM mentions confirm an earlier offer and never emit a fee
+ * row of their own (otherwise a confirmation with a named price would look
+ * like a second offer — the real extraction would never do that).
  * The default scenario's old rules (Douyin/TikTok/XHS deliverables, "Post by
  * 5 Dec ya") keep working: every message gets the deliverable terms too.
  */
 function termsForMessage(index, body, thread) {
   const terms = [];
+  // a decision message names no offer of its own (see the doc above)
+  const isDecision = /^ok can/i.test(body);
   // every RM amount in the message, e.g. "RM300" or the k-form "RM1.5k"
   for (const m of body.matchAll(/RM(\d+(?:\.\d+)?k?)/g)) {
+    if (isDecision) continue;
     const amount = m[1].endsWith("k") ? Math.round(Number(m[1].slice(0, -1)) * 1000) : Number(m[1]);
     const addon = /\bextra\b/i.test(body);
     const later = (thread ?? []).find(
