@@ -38,13 +38,13 @@ test("b. edit a term, reload, the change is still there", async ({ page }) => {
   await page.goto(dealPath);
 
   // mark the fee agreed through the page's Edit control (terms are on the
-  // deal page since the mobile redesign; no Ledger tab to open first)
-  await page
-    .locator("div", { hasText: "RM500 fee" })
-    .filter({ has: page.getByRole("button", { name: "Edit" }) })
-    .first()
-    .getByRole("button", { name: "Edit" })
-    .click();
+  // deal page since the mobile redesign; no Ledger tab to open first).
+  // The fee term lives in one TermCard: scope to the card element so the
+  // Edit button is unambiguous (the deal summary also shows "RM500 fee")
+  const termCard = page
+    .locator("div.rounded-lg.border.border-l-\\[3px\\]", { hasText: "RM500 fee" })
+    .filter({ has: page.getByRole("button", { name: "Edit" }) });
+  await termCard.getByRole("button", { name: "Edit" }).click();
   // in edit mode the description is an input value, not text, so find the
   // editing card by its Save button; its second select is the status
   const editingCard = page.locator("div.rounded-lg.border").filter({

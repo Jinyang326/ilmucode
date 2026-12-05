@@ -98,8 +98,16 @@ test("a. signed event creates the consent card; a wrong signature gets 403 and c
 
   await signIn(page);
   await page.goto("/inbox");
-  await expect(page.getByText("Alert Brand messaged you")).toBeVisible({ timeout: 30_000 });
-  await expect(page.getByText(/not read this conversation/)).toBeVisible();
+  // a WhatsApp peer shows no brand signs, so the card may sit inside the
+  // collapsed "Other chats" section (open only when no likely brand waits);
+  // expand it (the page can re-render mid-click, so retry the whole open)
+  await expect(async () => {
+    if (!(await page.getByText("Alert Brand messaged you").isVisible())) {
+      await page.locator("details", { hasText: "Other chats" }).locator("summary").click();
+    }
+    await expect(page.getByText("Alert Brand messaged you")).toBeVisible({ timeout: 2_000 });
+  }).toPass({ timeout: 30_000 });
+  await expect(page.getByText(/not read this conversation/).first()).toBeVisible();
 });
 
 test("b. Yes records the deal built from the mock's history", async ({ page }) => {
@@ -138,8 +146,12 @@ test("c. a second signed event with a new ask shows the alert banner and the hom
   await request.post("/api/webhooks/kapso", { data: JSON.parse(ask2.raw), headers: ask2.headers });
   // the webhook answers 200 at once; its after() work (extraction + insert)
   // must land before the page reads the deals — poll for the badge
+  // the home card badge: post a fresh ask so one open alert exists again.
+  // Scoped to THIS deal's card — other specs' deals can carry their own
+  // open-ask badges on the same throwaway account's home page
+  const kapsoCard = page.getByRole("link", { name: /Kapso Test Brand/ });
   await expect(async () => {
     await page.goto("/");
-    await expect(page.getByText("1 open ask")).toBeVisible({ timeout: 5_000 });
+    await expect(kapsoCard.getByText("1 open ask")).toBeVisible({ timeout: 5_000 });
   }).toPass({ timeout: 60_000 });
 });

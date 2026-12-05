@@ -3,6 +3,7 @@
 import SummaryBox, { type SummaryMentions } from "../../components/SummaryBox";
 import TermHint, { TERM_MEANING } from "../../components/TermHint";
 import { LangToggle, useLang } from "@/lib/i18n";
+import { formatRM } from "@/lib/money";
 import { MAX_SCREENSHOTS, MAX_TOTAL_BASE64 } from "@/lib/screenshot";
 import { shrinkImage } from "@/lib/shrinkImage";
 import { useCallback, useEffect, useState } from "react";
@@ -31,7 +32,15 @@ type Message = {
 }
 
 type DealPayload = {
-  deal: { id: string; client_name: string; app_source: string; is_demo: boolean; paid_at?: string | null };
+  deal: {
+    id: string;
+    client_name: string;
+    app_source: string;
+    is_demo: boolean;
+    paid_at?: string | null;
+    /** how much was actually paid (migration 0011); null = none recorded */
+    paid_amount?: number | string | null;
+  };
   messages: Message[];
   terms: Term[];
   /** earlier rows of the same grouped kind, for the current row's history line */
@@ -146,6 +155,8 @@ export default function DealPage() {
 
   const [savingPaid, setSavingPaid] = useState(false);
   const [outcomeNote, setOutcomeNote] = useState<string | null>(null);
+  /** the Mark-as-paid question is asked inline before anything is saved */
+  const [confirming, setConfirming] = useState(false);
   async function setPaid(paid: boolean) {
     setSavingPaid(true);
     try {
@@ -155,7 +166,8 @@ export default function DealPage() {
         body: JSON.stringify({ paid }),
       });
       if (await reportError(res)) return;
-      load();
+      setConfirming(false);
+      await load();
     } finally {
       setSavingPaid(false);
     }
@@ -312,6 +324,13 @@ export default function DealPage() {
       : price?.status === "rejected"
         ? { label: "Declined", cls: "bg-red-100 text-red-800" }
         : { label: "Pending", cls: "bg-amber-100 text-amber-800" };
+  // the amount the paid button names: the total (fee + agreed add-ons) or the
+  // amount; null when no price row has a number (no button then)
+  const paidAmount = price ? price.total ?? price.amount : null;
+  // the amount stored when it was marked paid (0011); deals marked paid
+  // before it stay paid with no recorded amount
+  const recordedPaidAmount =
+    data.deal.paid_amount != null ? Number(data.deal.paid_amount) : null;
 
   // What the chat never covered. The gaps matter as much as what was agreed:
   // usage rights and payment date are the two that cost creators most often.
@@ -494,36 +513,76 @@ export default function DealPage() {
       )}
 
       {!data.deal.is_demo && (
-        <div className="mt-2.5 flex items-center gap-2 rounded-xl border border-neutral-200 bg-white px-3 py-2.5">
-          {data.deal.paid_at ? (
-            <>
-              <span className="rounded bg-green-100 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-green-800">
-                {t("Paid")}
-              </span>
-              <span className="flex-grow text-[12px] text-neutral-600">
-                {new Date(data.deal.paid_at).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" })}
-              </span>
-              <button
-                onClick={() => setPaid(false)}
-                disabled={savingPaid}
-                className="text-[11px] text-neutral-700 underline disabled:opacity-50"
-              >
-                {t("Undo")}
-              </button>
-            </>
-          ) : (
-            <>
-              <span className="flex-grow text-[12px] text-neutral-600">{t("Has the brand paid you?")}</span>
-              <button
-                onClick={() => setPaid(true)}
-                disabled={savingPaid}
-                className="rounded-lg bg-neutral-900 px-3 py-1.5 text-[12px] font-semibold text-white disabled:opacity-50"
-              >
-                {savingPaid ? t("Saving…") : t("Mark as paid")}
-              </button>
-            </>
-          )}
-        </div>
+        data.deal.paid_at ? (
+          <div className="mt-2.5 flex items-center gap-2 rounded-xl border border-neutral-200 bg-white px-3 py-2.5">
+            <span className="rounded bg-green-100 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-green-800">
+              {t("Paid")}
+            </span>
+            <span className="flex-grow text-[12px] text-neutral-600">
+              {recordedPaidAmount != null
+                ? t("Paid {amount} · {date}", {
+                    amount: formatRM(recordedPaidAmount),
+                    date: new Date(data.deal.paid_at).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" }),
+                  })
+                : t("Paid · no amount recorded")}
+            </span>
+            <button
+              onClick={() => setPaid(false)}
+              disabled={savingPaid}
+              className="text-[11px] text-neutral-700 underline disabled:opacity-50"
+            >
+              {t("Undo")}
+            </button>
+          </div>
+        ) : paidAmount == null ? (
+          <div className="mt-2.5 rounded-xl border border-neutral-200 bg-white px-3 py-2.5">
+            <p className="text-[12px] leading-snug text-neutral-600">
+              {t("No price yet — the campaign can be marked paid once its chat or you set a price.")}
+            </p>
+          </div>
+        ) : (
+          <div className="mt-2.5 rounded-xl border border-neutral-200 bg-white px-3 py-2.5">
+            {confirming ? (
+              <div>
+                {priceStatus.label === "Pending" && price?.amount != null && (
+                  <p className="mb-1.5 text-[12px] leading-snug text-amber-800">
+                    {t("The price {price} is still pending.", { price: formatRM(price.amount) })}
+                  </p>
+                )}
+                <div className="flex items-center gap-2">
+                  <span className="min-w-0 flex-grow text-[12px] font-medium text-neutral-900">
+                    {t("Mark {amount} as paid today?", { amount: formatRM(paidAmount) })}
+                  </span>
+                  <button
+                    onClick={() => setPaid(true)}
+                    disabled={savingPaid}
+                    className="rounded-lg bg-neutral-900 px-3 py-1.5 text-[12px] font-semibold text-white disabled:opacity-50"
+                  >
+                    {t("Confirm")}
+                  </button>
+                  <button
+                    onClick={() => setConfirming(false)}
+                    disabled={savingPaid}
+                    className="rounded-lg border border-neutral-300 px-3 py-1.5 text-[12px] font-medium text-neutral-700 disabled:opacity-50"
+                  >
+                    {t("Cancel")}
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div className="flex items-center gap-2">
+                <span className="flex-grow text-[12px] text-neutral-600">{t("Has the brand paid you?")}</span>
+                <button
+                  onClick={() => setConfirming(true)}
+                  disabled={savingPaid}
+                  className="rounded-lg bg-neutral-900 px-3 py-1.5 text-[12px] font-semibold text-white disabled:opacity-50"
+                >
+                  {savingPaid ? t("Saving…") : t("Mark {amount} as paid", { amount: formatRM(paidAmount) })}
+                </button>
+              </div>
+            )}
+          </div>
+        )
       )}
 
       {!data.deal.is_demo && (

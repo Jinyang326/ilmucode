@@ -1,8 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { coverageGaps } from "@/lib/chatImport";
 import { loadDeal } from "@/lib/dealAccess";
-import { currentTerms } from "@/lib/currentTerms";
-import { latestPrice } from "@/lib/latestPrice";
+import { priceOfTerms } from "@/lib/dealPrice";
 import { alertsForRows } from "@/lib/alerts";
 import { groupSources } from "@/lib/messageSources";
 
@@ -34,11 +33,9 @@ export async function GET(
 
     const rows = terms.data ?? [];
     // terms of one grouped kind form one negotiation line: current + history,
-    // ordered by the time of the message each row came from
-    const grouped = currentTerms(
-      rows.map((t) => ({ ...t, sentAt: t.messages ? Date.parse(t.messages.sent_at) : Date.parse(t.created_at) })),
-      (t) => t.sentAt
-    );
+    // ordered by the time of the message each row came from — the same shared
+    // computation the paid route stores (dealPrice.priceOfTerms)
+    const { grouped, price } = priceOfTerms(rows);
     const historyOf = new Map<string, unknown[]>();
     for (const t of grouped.current) {
       const history = grouped.historyOf(t);
@@ -53,21 +50,8 @@ export async function GET(
       (card.data ?? []).map((c) => ({ item: c.item as string, amount: Number(c.amount) }))
     );
 
-    // the last price talked about: the current main fee row (latest by the
-    // message it came from) with its status, the earlier amounts on the same
-    // line, and the add-on fees on top of it — total = main fee + agreed add-ons
-    const currentFees = grouped.current.filter((t) => t.kind === "fee");
-    const price = latestPrice(
-      currentFees.map((t) => ({
-        id: t.id as string,
-        kind: t.kind,
-        addon: t.addon === true,
-        amount: t.amount,
-        description: t.description as string,
-        status: t.status as string,
-      }))
-    );
     // feeRow is the full current main fee row, with the join fields the card shows
+    const currentFees = grouped.current.filter((t) => t.kind === "fee");
     const feeRow = currentFees.find((t) => t.addon !== true) ?? null;
     const feeHistory = feeRow ? grouped.historyOf(feeRow) : [];
     const latestPricePayload = feeRow
