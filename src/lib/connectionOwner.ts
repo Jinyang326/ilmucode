@@ -13,11 +13,14 @@ export async function ownedByAnotherUser(
   externalAccountId: string,
   userId: string
 ): Promise<boolean> {
-  const { data } = await db
+  const { data, error } = await db
     .from("connections")
     .select("user_id")
     .eq("provider", provider)
     .eq("external_account_id", externalAccountId)
     .maybeSingle();
+  // fail closed: a DB error must never read as "hers" (the caller would
+  // then take over a row that may belong to someone else)
+  if (error) throw new Error(error.message);
   return data != null && data.user_id !== userId;
 }

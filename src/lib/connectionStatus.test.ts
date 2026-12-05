@@ -151,3 +151,24 @@ describe("identityLine", () => {
     expect(identityLine(rows)).toEqual({ handles: "@brand_a · @brand_b", newestSyncedAt: null });
   });
 });
+
+describe("identityLine (empty handles)", () => {
+  type IdRow = { id: string; provider: string; status: string; display_name: string | null; last_synced_at: string | null };
+  const row = (id: string, name: string | null, synced: string | null = null): IdRow => ({
+    id,
+    provider: "instagram",
+    status: "active",
+    display_name: name,
+    last_synced_at: synced,
+  });
+
+  it("a row with no display_name is dropped from the join (no dangling separator)", () => {
+    const rows = [row("c1", "@brand_a", "2026-12-05T10:00:00Z"), row("c2", null, "2026-12-05T11:00:00Z")];
+    expect(identityLine(rows)).toEqual({ handles: "@brand_a", newestSyncedAt: "2026-12-05T10:00:00Z" });
+  });
+
+  it("no handle left at all: empty line, so the card falls back to the badge", () => {
+    const rows = [row("c1", null)];
+    expect(identityLine(rows)).toEqual({ handles: "", newestSyncedAt: null });
+  });
+});

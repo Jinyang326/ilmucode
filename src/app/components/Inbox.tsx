@@ -123,6 +123,10 @@ export default function Inbox({
   const [disconnectError, setDisconnectError] = useState<string | null>(null);
   // "<App> disconnected." after a successful disconnect
   const [disconnectedNote, setDisconnectedNote] = useState<string | null>(null);
+  // "Instagram connected. {n} account(s) skipped: …" — the template and the
+  // count live apart, so t() can fill {n} per language
+  const [skippedNote, setSkippedNote] = useState<string | null>(null);
+  const [skippedCount, setSkippedCount] = useState(0);
 
   const load = useCallback(async () => {
     const res = await fetch("/api/inbox");
@@ -148,11 +152,11 @@ export default function Inbox({
       setConnectError("This Instagram account is already linked to another BriefCheck account.");
     } else if (params.get("connected") === "instagram" && params.get("skipped")) {
       const n = Number(params.get("skipped"));
-      setConnectedNote(
-        Number.isFinite(n) && n > 0
-          ? `Instagram connected. ${n} account(s) skipped: already linked to another BriefCheck account.`
-          : null
+      // the template goes through t() so zh finds its key; {n} is a var
+      setSkippedNote(
+        Number.isFinite(n) && n > 0 ? "Instagram connected. {n} account(s) skipped: already linked to another BriefCheck account." : null
       );
+      setSkippedCount(n);
     } else if (params.get("connected") === "whatsapp") {
       setConnectedNote("WhatsApp Business connected. New chats show up in your Inbox.");
     } else if (params.get("connect_failed") === "whatsapp") {
@@ -563,6 +567,9 @@ export default function Inbox({
               )}
               {disconnectedNote === p.key && (
                 <p className="mt-1.5 text-[12px] text-green-700">{t("{app} disconnected.", { app: p.label })}</p>
+              )}
+              {skippedNote && p.key === "instagram" && (
+                <p className="mt-1.5 text-[12px] text-green-700">{t(skippedNote, { n: skippedCount })}</p>
               )}
               {disconnectError && confirmDisconnect === p.key && (
                 <p className="mt-1.5 text-[12px] text-red-600">{t(disconnectError)}</p>

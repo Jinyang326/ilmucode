@@ -30,6 +30,25 @@ function fakeDb(row: { user_id: string } | null) {
   return { db: db as unknown as SupabaseClient, seen };
 }
 
+/** The select answering with a storage error instead of a row. */
+function failingDb() {
+  const db = {
+    from: () => ({
+      select: () => ({
+        eq: () => ({
+          eq: () => ({
+            maybeSingle: () => ({
+              then: (onOk: (v: unknown) => void) =>
+                Promise.resolve({ data: null, error: { message: "made-up storage failure" } }).then(onOk),
+            }),
+          }),
+        }),
+      }),
+    }),
+  };
+  return db as unknown as SupabaseClient;
+}
+
 describe("ownedByAnotherUser", () => {
   it("true for another user's active row", async () => {
     const { db, seen } = fakeDb({ user_id: "user-b" });
@@ -53,5 +72,13 @@ describe("ownedByAnotherUser", () => {
   it("false when no row exists yet", async () => {
     const { db } = fakeDb(null);
     expect(await ownedByAnotherUser(db, "whatsapp_business", "pn-1", "user-a")).toBe(false);
+  });
+});
+
+describe("ownedByAnotherUser (fail closed)", () => {
+  it("throws on a DB error instead of answering false (false would re-own the row)", async () => {
+    await expect(ownedByAnotherUser(failingDb(), "instagram", "ig-1", "user-a")).rejects.toThrow(
+      "made-up storage failure"
+    );
   });
 });

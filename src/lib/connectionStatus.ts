@@ -54,13 +54,14 @@ export type IdentityRow = ConnectionLike & {
  * The Apps card's identity line for one provider with several accounts:
  * every ACTIVE row's handle joined with " · " (e.g. "@brand_a · @brand_b"),
  * with the newest last_synced_at of those rows so the sync clock reads the
- * freshest account. Revoked and error rows are never listed. A row with no
- * display_name contributes an empty string (the caller decides what to show
- * when the whole line is empty).
+ * freshest account. Revoked and error rows are never listed, and a row with
+ * no display_name is skipped too — never a " · " with an empty side. No
+ * handle left at all returns an empty line, and the caller falls back to
+ * the single-connection badge.
  */
 export function identityLine(connections: IdentityRow[]): { handles: string; newestSyncedAt: string | null } {
-  const active = connections.filter((c) => c.status === "active");
-  const handles = active.map((c) => c.display_name ?? "").join(" · ");
+  const active = connections.filter((c) => c.status === "active" && (c.display_name ?? "").trim() !== "");
+  const handles = active.map((c) => c.display_name as string).join(" · ");
   const times = active.map((c) => c.last_synced_at).filter((t): t is string => t != null);
   return { handles, newestSyncedAt: times.length ? times.reduce((a, b) => (a > b ? a : b)) : null };
 }
