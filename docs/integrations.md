@@ -9,7 +9,7 @@ Status below is `main` on 3 Dec 2026. Update this file in the same PR when a rou
 | App | Route in | Status | Notes |
 |---|---|---|---|
 | WhatsApp (paste / export) | Export chat (without media), then paste the text or upload the .txt file. | Built. | This is WhatsApp's own export feature. |
-| Instagram DMs | Sync her own professional account through the official Instagram API. | Built; not yet connected live (testers only until App Review). | Consent card first; the 20 newest messages of a chat are read only after she says Yes. |
+| Instagram DMs | Sync her own professional account through the official Instagram API. | Built; tested live (connected 4 Dec, first campaign 5 Dec); testers only until App Review. | Consent card first; the 20 newest messages of a chat are read only after she says Yes. |
 | Xiaohongshu | Screenshots, read by ILMU flash. Official connectors cover enterprise and KOS employee accounts only. | Built. | The screenshots are sent with X-ILMU-No-Capture; only the transcribed text is stored (masked). |
 | WhatsApp Business | Kapso Coexistence: a per-number webhook (`whatsapp.message.received` / `whatsapp.message.sent`) files new messages into the deal. | Built; tested live on 2 Dec (a team number: 2 chats, 2 deals). | History loads after she says Yes on the consent card; a 14-day keep-alive holds the connection; group chats are not supported. |
 | WeChat | ClawBot: what she sends to her own bot arrives as notes (text and screenshot OCR). | Built; not yet connected live. | She assigns each note to a deal in the inbox. |
@@ -66,6 +66,8 @@ Where this lives in the code:
 - WhatsApp chat export: https://whatsapp.com/faq/en/android/23756533
 - Instagram send window: https://developers.facebook.com/docs/instagram-platform/instagram-api-with-instagram-login/messaging-api
 - Instagram 20-message limit: https://developers.facebook.com/docs/graph-api/reference/message
+- Meta app roles (Testers, how to accept): https://developers.facebook.com/documentation/development/build-and-test/app-roles
+- Standard vs Advanced Access: https://developers.facebook.com/documentation/development/graph-api/overview/access-levels
 - Xiaohongshu connectors: https://b.163.com/docs/qiyu/integrations/xiaohongshu
 - Android share target: https://developer.chrome.com/docs/capabilities/web-apis/web-share-target
 - iOS share sheet: https://support.apple.com/en-az/guide/shortcuts/apd7644168e1/ios
