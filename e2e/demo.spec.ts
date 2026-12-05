@@ -1,7 +1,8 @@
 import { expect, test } from "@playwright/test";
 
 /**
- * Signed-out checks on the demo deal: it is listed on the home page, opens
+ * Signed-out checks on the demo deal: it is listed on the login page (a
+ * signed-out visit to / goes there), opens
  * without login, shows its ledger and the SAMPLE label, and the write API
  * refuses edits (401/403). The demo deal is only ever read here.
  */

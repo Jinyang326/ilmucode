@@ -15,6 +15,17 @@ import {
   type MoneyQuery,
 } from "@/lib/money";
 import { LangToggle, useLang } from "@/lib/i18n";
+import {
+  activeFilterCount,
+  filterCampaigns,
+  CAMPAIGN_STATUSES,
+  CAMPAIGN_TIMES,
+  DEFAULT_CAMPAIGN_FILTER,
+  type CampaignFilter,
+  type CampaignSort,
+  type CampaignStatus,
+  type CampaignTime,
+} from "@/lib/campaignFilter";
 
 type Deal = {
   id: string;
@@ -77,6 +88,32 @@ export default function Home() {
   // how many apps are connected — the Campaigns view's "connect in Apps" hint
   // shows while it is 0 (the Inbox block reports it as it loads)
   const [connectedCount, setConnectedCount] = useState<number | null>(null);
+  // the Campaigns list's search + filters; kept for this browser tab so
+  // opening a campaign and coming back keeps the same list
+  const [filter, setFilterState] = useState<CampaignFilter>(DEFAULT_CAMPAIGN_FILTER);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  useEffect(() => {
+    try {
+      const saved = sessionStorage.getItem("bc:campaignFilter");
+      if (saved) {
+        const f = { ...DEFAULT_CAMPAIGN_FILTER, ...(JSON.parse(saved) as Partial<CampaignFilter>) };
+        setFilterState(f);
+        if (f.q.trim() !== "") setSearchOpen(true);
+        if (activeFilterCount({ ...f, q: "" }) > 0) setFiltersOpen(true);
+      }
+    } catch {
+      /* private mode or bad JSON: start clean */
+    }
+  }, []);
+  const setFilter = useCallback((next: CampaignFilter) => {
+    setFilterState(next);
+    try {
+      sessionStorage.setItem("bc:campaignFilter", JSON.stringify(next));
+    } catch {
+      /* ignore */
+    }
+  }, []);
   const setMoneyQueryAndHash = useCallback((next: MoneyQuery) => {
     setMoneyQuery(next);
     const params = new URLSearchParams();
@@ -213,6 +250,27 @@ export default function Home() {
   }
 
   const now = new Date();
+
+  // the Campaigns list after search, filters and sort
+  const visibleCards = filterCampaigns(cards, filter, now);
+  const filtersOn = activeFilterCount(filter);
+  // filters only (not the search text), for the filter button's badge
+  const filterChipsOn = activeFilterCount({ ...filter, q: "" });
+  const searching = filter.q.trim() !== "";
+  const TIME_LABEL: Record<CampaignTime, string> = {
+    all_time: t("All time"),
+    this_month: t("This month"),
+    last_month: t("Last month"),
+    last3: t("Last 3 months"),
+    this_year: t("This year"),
+  };
+  const STATUS_LABEL: Record<CampaignStatus, string> = {
+    all: t("All"),
+    open: t("Open"),
+    agreed: t("Agreed"),
+    paid: t("Paid"),
+    attention: t("Needs attention"),
+  };
 
   // The Money tab's selection: the preset's local range (custom carries its
   // own days), then every RM figure, list and count from the one pure
@@ -523,8 +581,50 @@ export default function Home() {
 
       <div className="mt-5 flex items-center gap-2">
         <h2 className="flex-grow text-[11px] font-bold uppercase tracking-wide text-neutral-700">
-          {t("Campaigns")}{cards.length > 0 ? ` · ${cards.length}` : ""}
+          {t("Campaigns")}
+          {cards.length > 0 ? (filtersOn > 0 ? ` · ${visibleCards.length}/${cards.length}` : ` · ${cards.length}`) : ""}
         </h2>
+        {cards.length > 0 && (
+          <>
+            <button
+              type="button"
+              onClick={() => setSearchOpen((v) => !v)}
+              aria-label={t("Search")}
+              aria-expanded={searchOpen}
+              title={t("Search")}
+              className={`relative flex h-7 w-7 items-center justify-center rounded-lg border ${
+                searchOpen || searching ? "border-neutral-900 bg-neutral-900 text-white" : "border-neutral-300 bg-white text-neutral-800"
+              }`}
+            >
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" aria-hidden="true">
+                <circle cx="11" cy="11" r="7" />
+                <path d="m20 20-3.5-3.5" />
+              </svg>
+              {searching && !searchOpen && (
+                <span className="absolute -right-1 -top-1 h-2.5 w-2.5 rounded-full border-2 border-white bg-amber-500" />
+              )}
+            </button>
+            <button
+              type="button"
+              onClick={() => setFiltersOpen((v) => !v)}
+              aria-label={t("Filter campaigns")}
+              aria-expanded={filtersOpen}
+              title={t("Filter campaigns")}
+              className={`relative flex h-7 w-7 items-center justify-center rounded-lg border ${
+                filtersOpen || filterChipsOn > 0 ? "border-neutral-900 bg-neutral-900 text-white" : "border-neutral-300 bg-white text-neutral-800"
+              }`}
+            >
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M3 5h18l-7 8.5V19l-4 2v-7.5z" />
+              </svg>
+              {filterChipsOn > 0 && !filtersOpen && (
+                <span className="absolute -right-1.5 -top-1.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-amber-500 px-1 text-[9px] font-bold text-white">
+                  {filterChipsOn}
+                </span>
+              )}
+            </button>
+          </>
+        )}
         {signedIn === false ? (
           <Link href="/login" className="rounded-lg bg-neutral-900 px-2.5 py-1 text-[11px] font-semibold text-white">
             {t("+ Create campaign")}
@@ -569,8 +669,106 @@ export default function Home() {
       )}
       {createError && <p className="mt-1.5 text-[11px] text-red-700">{createError}</p>}
 
+      {searchOpen && cards.length > 0 && (
+        <div className="mt-2">
+          <div className="relative">
+            <svg
+              className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-neutral-500"
+              width="14"
+              height="14"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2.2"
+              strokeLinecap="round"
+              aria-hidden="true"
+            >
+              <circle cx="11" cy="11" r="7" />
+              <path d="m20 20-3.5-3.5" />
+            </svg>
+            <input
+              type="search"
+              autoFocus
+              value={filter.q}
+              onChange={(e) => setFilter({ ...filter, q: e.target.value })}
+              placeholder={t("Search by campaign name or app")}
+              aria-label={t("Search campaigns")}
+              className="w-full rounded-lg border border-neutral-300 bg-white py-2 pl-8 pr-2.5 text-[12px]"
+              onKeyDown={(e) => {
+                if (e.key === "Escape") setSearchOpen(false);
+              }}
+            />
+          </div>
+        </div>
+      )}
+
+      {filtersOpen && cards.length > 0 && (
+        <div className="mt-2 rounded-xl border border-neutral-200 bg-white p-2.5 pt-0.5">
+          <FilterRow label={t("Time")}>
+            {CAMPAIGN_TIMES.map((v) => (
+              <Chip key={v} on={filter.time === v} onClick={() => setFilter({ ...filter, time: v })}>
+                {TIME_LABEL[v]}
+              </Chip>
+            ))}
+          </FilterRow>
+          <FilterRow label={t("Status")}>
+            {CAMPAIGN_STATUSES.map((v) => (
+              <Chip key={v} on={filter.status === v} onClick={() => setFilter({ ...filter, status: v })}>
+                {STATUS_LABEL[v]}
+              </Chip>
+            ))}
+          </FilterRow>
+          <FilterRow label={t("App")}>
+            <Chip on={filter.app === "all"} onClick={() => setFilter({ ...filter, app: "all" })}>
+              {t("All")}
+            </Chip>
+            {FILTER_APPS.map((a) => (
+              <Chip key={a.value} on={filter.app === a.value} onClick={() => setFilter({ ...filter, app: a.value })}>
+                {a.label}
+              </Chip>
+            ))}
+          </FilterRow>
+
+          <div className="mt-2.5 flex items-center gap-2 border-t border-neutral-100 pt-2 text-[11px] text-neutral-700">
+            <label className="flex items-center gap-1.5">
+              {t("Sort")}
+              <select
+                value={filter.sort}
+                onChange={(e) => setFilter({ ...filter, sort: e.target.value as CampaignSort })}
+                className="rounded-md border border-neutral-300 bg-white px-1.5 py-1 text-[11px]"
+              >
+                <option value="recent">{t("Latest message")}</option>
+                <option value="newest">{t("Recently added")}</option>
+                <option value="fee">{t("Highest fee")}</option>
+              </select>
+            </label>
+            <span className="flex-grow text-right">
+              {t("{shown} of {total}", { shown: visibleCards.length, total: cards.length })}
+            </span>
+            {filterChipsOn > 0 && (
+              <button
+                type="button"
+                onClick={() => setFilter({ ...DEFAULT_CAMPAIGN_FILTER, q: filter.q, sort: filter.sort })}
+                className="font-semibold underline"
+              >
+                {t("Clear filters")}
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
+      {filtersOn > 0 && !filtersOpen && !searchOpen && (
+        <p className="mt-1.5 text-[11px] text-neutral-600">
+          {t("{shown} of {total}", { shown: visibleCards.length, total: cards.length })} ·{" "}
+          <button type="button" onClick={() => setFilter({ ...DEFAULT_CAMPAIGN_FILTER, sort: filter.sort })} className="font-semibold underline">
+            {t("Clear search and filters")}
+          </button>
+        </p>
+      )}
+
       <ul className="mt-2 space-y-2">
-        {cards.map((c) => (
+        {visibleCards.map((c) => (
           <li key={c.id}>
             <Link href={`/deal/${c.id}`} className="block rounded-xl border border-neutral-200 bg-white px-3 py-2.5">
               <div className="flex items-baseline gap-2">
@@ -612,6 +810,18 @@ export default function Home() {
             </Link>
           </li>
         ))}
+        {cards.length > 0 && visibleCards.length === 0 && (
+          <li className="rounded-xl border border-dashed border-neutral-300 px-4 py-6 text-center text-[12px] leading-snug text-neutral-600">
+            {t("No campaigns match.")}{" "}
+            <button
+              type="button"
+              onClick={() => setFilter({ ...DEFAULT_CAMPAIGN_FILTER, sort: filter.sort })}
+              className="font-semibold underline"
+            >
+              {t("Clear search and filters")}
+            </button>
+          </li>
+        )}
         {cards.length === 0 && !loadingCards && (
           <li className="rounded-xl border border-dashed border-neutral-300 px-4 py-6 text-center text-[12px] leading-snug text-neutral-600">
             {t("No campaigns yet. Tap “+ Create campaign”, or say yes to a chat in your Inbox.")}
@@ -648,5 +858,36 @@ export default function Home() {
         ))}
       </nav>
     </main>
+  );
+}
+
+/** The app filter's chips, always these three; value is the stored app_source. */
+const FILTER_APPS = [
+  { value: "instagram", label: "Instagram" },
+  { value: "whatsapp", label: "WhatsApp" },
+  { value: "wechat", label: "WeChat" },
+] as const;
+
+function FilterRow({ label, children }: { label: string; children: React.ReactNode }) {
+  return (
+    <div className="mt-2 flex items-start gap-2">
+      <span className="w-12 shrink-0 pt-1 text-[10px] font-semibold uppercase tracking-wide text-neutral-500">{label}</span>
+      <div className="flex flex-wrap gap-1">{children}</div>
+    </div>
+  );
+}
+
+function Chip({ on, onClick, children }: { on: boolean; onClick: () => void; children: React.ReactNode }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      aria-pressed={on}
+      className={`rounded-full px-2.5 py-1 text-[11px] font-semibold ${
+        on ? "bg-neutral-900 text-white" : "border border-neutral-200 bg-white text-neutral-700"
+      }`}
+    >
+      {children}
+    </button>
   );
 }

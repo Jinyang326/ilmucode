@@ -42,6 +42,12 @@ function GoogleIcon() {
   );
 }
 
+/** Where to go after sign-in: the page the middleware sent her from, same-site paths only. */
+function safeNext(raw: string | null): string {
+  if (!raw || !raw.startsWith("/") || raw.startsWith("//") || raw.startsWith("/login")) return "/";
+  return raw;
+}
+
 export default function LoginPage() {
   const { t } = useLang();
   const router = useRouter();
@@ -57,7 +63,10 @@ export default function LoginPage() {
   // the demo deal's id: /api/deals serves it without login (demo only), so
   // the link below can go straight to the ledger
   const [demoId, setDemoId] = useState<string | null>(null);
+  // where to go after sign-in: the page the middleware sent her from
+  const [next, setNext] = useState("/");
   useEffect(() => {
+    setNext(safeNext(new URLSearchParams(window.location.search).get("next")));
     fetch("/api/deals")
       .then((r) => (r.ok ? r.json() : { deals: [] }))
       .then((d: { deals?: { id: string; is_demo: boolean }[] }) => {
@@ -73,7 +82,7 @@ export default function LoginPage() {
     const supabase = supabaseBrowser();
     const { error } = await supabase.auth.signInWithOAuth({
       provider,
-      options: { redirectTo: `${window.location.origin}/auth/callback` },
+      options: { redirectTo: `${window.location.origin}/auth/callback?next=${encodeURIComponent(next)}` },
     });
     if (error) {
       setError(error.message);
@@ -108,7 +117,7 @@ export default function LoginPage() {
       setBusy(false);
       return;
     }
-    router.push("/");
+    router.replace(next);
     router.refresh();
   }
 
@@ -118,7 +127,7 @@ export default function LoginPage() {
   return (
     <main className="mx-auto min-h-dvh max-w-md px-4 pb-16 pt-10">
       <div className="flex items-center justify-between">
-        <Link href="/" className="text-sm text-neutral-600">{t("← Back")}</Link>
+        <span className="text-lg font-bold">BriefCheck</span>
         <LangToggle />
       </div>
       <h1 className="mt-2 text-2xl font-bold">{mode === "signin" ? t("Sign in") : t("Create an account")}</h1>
@@ -220,9 +229,12 @@ export default function LoginPage() {
       {demoId && (
         <Link
           href={`/deal/${demoId}`}
-          className="mt-6 flex items-center justify-center gap-2 rounded-xl border border-blue-200 bg-blue-50 px-3 py-2.5 text-[13px] font-semibold text-blue-900"
+          className="mt-8 flex items-center gap-2 rounded-xl border border-blue-200 bg-blue-50 px-3 py-2.5"
         >
-          {t("Try the demo deal")}
+          <span className="flex-grow text-[13px] font-semibold text-blue-900">{t("Try the demo deal")}</span>
+          <span className="rounded bg-blue-600 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wide text-white">
+            {t("Sample")}
+          </span>
         </Link>
       )}
     </main>

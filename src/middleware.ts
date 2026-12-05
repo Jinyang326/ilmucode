@@ -3,8 +3,15 @@ import { NextResponse, type NextRequest } from "next/server";
 
 /**
  * Keeps the Supabase session cookie fresh on every request (Next.js 15 uses
- * middleware.ts). It never redirects: the demo deal must open without login,
- * and each API route decides what a visitor who is not signed in may do.
+ * middleware.ts) and sends a visitor who is not signed in to /login.
+ *
+ * Stays open without login:
+ * - /login itself
+ * - /deal/[id], so the demo deal still opens logged-out (a real deal's API
+ *   calls still refuse a stranger)
+ * - /api/*, because each API route decides what a signed-out caller may do
+ *   (webhooks, cron and OAuth callbacks must not be redirected)
+ * - /auth/*, where Google / Instagram sign-in comes back with its code
  */
 export async function middleware(request: NextRequest) {
   let response = NextResponse.next({ request });
@@ -26,8 +33,36 @@ export async function middleware(request: NextRequest) {
   });
 
   // refreshes the token when it has expired; do not run code between createServerClient and this call
-  await supabase.auth.getClaims();
+  const { data } = await supabase.auth.getClaims();
+  const signedIn = Boolean(data?.claims?.sub);
+  const { pathname, search } = request.nextUrl;
+
+  // already signed in: the login page has nothing to do
+  if (signedIn && pathname === "/login") {
+    return redirectKeepingCookies(request, response, "/");
+  }
+
+  if (!signedIn && !isPublicPath(pathname)) {
+    const target = `/login?next=${encodeURIComponent(pathname + search)}`;
+    return redirectKeepingCookies(request, response, target);
+  }
   return response;
+}
+
+function isPublicPath(pathname: string): boolean {
+  return (
+    pathname === "/login" ||
+    pathname.startsWith("/api/") ||
+    pathname.startsWith("/auth/") ||
+    pathname.startsWith("/deal/")
+  );
+}
+
+/** Redirect while keeping any refreshed session cookies from `response`. */
+function redirectKeepingCookies(request: NextRequest, response: NextResponse, to: string) {
+  const redirect = NextResponse.redirect(new URL(to, request.url));
+  response.cookies.getAll().forEach((c) => redirect.cookies.set(c));
+  return redirect;
 }
 
 export const config = {
