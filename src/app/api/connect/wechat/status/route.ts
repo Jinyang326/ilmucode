@@ -2,15 +2,16 @@ import { NextRequest, NextResponse } from "next/server";
 import { currentUserId, supabaseAdmin } from "@/lib/supabase";
 import { checkQrStatus, isAllowedIlinkHost } from "@/lib/providers/wechat";
 
-/** The QR status long-poll can wait up to 20 s, so allow a longer run. */
+/** The QR status long-poll can wait up to 35 s, so allow a longer run. */
 export const maxDuration = 60;
 
 /**
  * GET /api/connect/wechat/status?qrcode=…&host=…&verify_code=… — signed-in
- * creators only. Long-polls the QR status (≤ 20 s); on confirmed the
- * connection is stored (bot token sealed, ilink_bot_id, baseurl). `host` is
- * the redirect host an earlier poll returned (only a Tencent host is
- * accepted); `verify_code` is the number WeChat shows on her phone.
+ * creators only. Long-polls the QR status (≤ 35 s); on confirmed the
+ * connection is stored (bot token sealed, ilink_bot_id, baseurl) and her
+ * older WeChat connections are marked revoked. `host` is the redirect host
+ * an earlier poll returned (only a Tencent host is accepted); `verify_code`
+ * is the number WeChat shows on her phone.
  */
 export async function GET(req: NextRequest) {
   const userId = await currentUserId();

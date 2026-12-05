@@ -4,6 +4,7 @@ import { Suspense, useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { bestCampaignMatch } from "@/lib/campaignMatch";
+import { needsReconnect as connectionNeedsReconnect } from "@/lib/connectionStatus";
 import { LangToggle, useLang } from "@/lib/i18n";
 
 /**
@@ -338,7 +339,10 @@ function InboxBody() {
   const items: Item[] = sample ? SAMPLE_ITEMS : data ? toItems(data) : [];
   const deals: Deal[] = data?.deals ?? [];
   const synced = (data?.connections ?? []).filter((c) => c.status === "active");
-  const needsReconnect = (data?.connections ?? []).find((c) => c.status === "error");
+  // "access expired" only for a provider with NO working connection: an
+  // error row next to a new active one (a re-scan) is stale, not broken —
+  // shared, unit-tested logic
+  const needsReconnect = connectionNeedsReconnect(data?.connections ?? []);
 
   const consentItems = items
     .filter((i): i is ConsentItem => i.kind === "consent")
