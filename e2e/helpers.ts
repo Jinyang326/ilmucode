@@ -37,6 +37,15 @@ export async function signIn(page: Page) {
   await page.context().addCookies([
     { name: cookieName, value: payload, url: "http://127.0.0.1:3100" },
   ]);
+  // the throwaway user is a new account, so the tour would open over every
+  // page; specs that test the tour clear this themselves
+  await page.addInitScript(() => {
+    try {
+      window.localStorage.setItem("bc:tutorialSeen", "all");
+    } catch {
+      /* ignore */
+    }
+  });
   await page.goto("/");
   await expect(page.getByRole("heading", { name: "BriefCheck" })).toBeVisible();
 }

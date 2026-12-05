@@ -1,7 +1,6 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import Link from "next/link";
 import { supabaseBrowser } from "@/lib/supabaseBrowser";
 import { LangToggle, useLang } from "@/lib/i18n";
 
@@ -49,20 +48,10 @@ export default function LoginPage() {
       ? "The sign-in did not complete. Try again."
       : null
   );
-  // the demo deal's id: /api/deals serves it without login (demo only), so
-  // the link below can go straight to the ledger
-  const [demoId, setDemoId] = useState<string | null>(null);
   // where to go after sign-in: the page the middleware sent her from
   const [next, setNext] = useState("/");
   useEffect(() => {
     setNext(safeNext(new URLSearchParams(window.location.search).get("next")));
-    fetch("/api/deals")
-      .then((r) => (r.ok ? r.json() : { deals: [] }))
-      .then((d: { deals?: { id: string; is_demo: boolean }[] }) => {
-        const demo = (d.deals ?? []).find((x) => x.is_demo);
-        if (demo) setDemoId(demo.id);
-      })
-      .catch(() => {});
   }, []);
 
   async function socialSignIn(provider: "facebook" | "google") {
@@ -112,18 +101,6 @@ export default function LoginPage() {
 
       {error && <p className="mt-4 rounded-lg bg-red-50 p-3 text-sm text-red-700">{t(error)}</p>}
 
-      {/* the demo needs no account — judges use it, so it stays reachable here */}
-      {demoId && (
-        <Link
-          href={`/deal/${demoId}`}
-          className="mt-8 flex items-center gap-2 rounded-xl border border-blue-200 bg-blue-50 px-3 py-2.5"
-        >
-          <span className="flex-grow text-[13px] font-semibold text-blue-900">{t("Try the demo deal")}</span>
-          <span className="rounded bg-blue-600 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wide text-white">
-            {t("Sample")}
-          </span>
-        </Link>
-      )}
     </main>
   );
 }

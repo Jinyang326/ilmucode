@@ -1,9 +1,10 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { supabaseBrowser } from "@/lib/supabaseBrowser";
 import Inbox from "./components/Inbox";
+import Tutorial, { markTourSeen, shouldAutoOpenTour } from "./components/Tutorial";
 import MoneyDonut, { type DonutSlice } from "./components/MoneyDonut";
 import {
   moneyTotals,
@@ -72,7 +73,11 @@ function shortDate(iso: string) {
 export default function Home() {
   const { t } = useLang();
   const [cards, setCards] = useState<Card[]>([]);
-  const [demoDeal, setDemoDeal] = useState<Deal | null>(null);
+  // the campaigns list has loaded (also when she has none) — the tour waits for it
+  const [dealsLoaded, setDealsLoaded] = useState(false);
+  // "How BriefCheck works": opens once for a new account, and from Get started
+  const [tourOpen, setTourOpen] = useState(false);
+  const [userId, setUserId] = useState<string | null>(null);
   const [signedIn, setSignedIn] = useState<boolean | null>(null);
   const [loadingCards, setLoadingCards] = useState(false);
   // three pages behind the bottom bar; the hash keeps the page on reload/back
@@ -161,9 +166,13 @@ export default function Home() {
       .then(async (d) => {
         const all: Deal[] = d.deals ?? [];
         setSignedIn(Boolean(d.signedIn));
-        setDemoDeal(all.find((x) => x.is_demo) ?? null);
+        // the demo deal is not shown any more: only her own campaigns
         const mine = all.filter((x) => !x.is_demo);
-        if (mine.length === 0) return;
+        if (mine.length === 0) {
+          setCards([]);
+          setDealsLoaded(true);
+          return;
+        }
         setLoadingCards(true);
         // GET /api/deals carries no money, dates or term counts yet, so each card
         // needs one detail call. Fine at this scale; move it into the list route
@@ -220,9 +229,32 @@ export default function Home() {
         );
         setCards(detailed);
         setLoadingCards(false);
+        setDealsLoaded(true);
       })
       .catch(() => {});
   }, [reloadKey]);
+
+  // her user id, for "has this account seen the tour" (kept in this browser)
+  useEffect(() => {
+    if (signedIn !== true) return;
+    supabaseBrowser()
+      .auth.getSession()
+      .then(({ data }) => setUserId(data.session?.user.id ?? null))
+      .catch(() => {});
+  }, [signedIn]);
+
+  // a new account (no campaigns, nothing connected) gets the tour once
+  const autoTourChecked = useRef(false);
+  useEffect(() => {
+    if (autoTourChecked.current || signedIn !== true || !dealsLoaded || connectedCount === null || userId === null) return;
+    autoTourChecked.current = true;
+    if (shouldAutoOpenTour(userId, cards.length, connectedCount)) setTourOpen(true);
+  }, [signedIn, dealsLoaded, connectedCount, userId, cards.length]);
+
+  function closeTour() {
+    markTourSeen(userId);
+    setTourOpen(false);
+  }
 
   async function createCampaign() {
     const name = newName.trim();
@@ -408,7 +440,24 @@ export default function Home() {
               </Link>
             </p>
           ) : (
-            <Inbox signedIn={signedIn === true} view="apps" />
+            <>
+              <button
+                onClick={() => setTourOpen(true)}
+                className="mt-4 flex w-full items-center gap-3 rounded-xl border border-neutral-200 bg-white px-3 py-3 text-left"
+              >
+                <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-neutral-900 text-white">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                    <path d="M8 5v14l11-7z" />
+                  </svg>
+                </span>
+                <span className="min-w-0 flex-grow">
+                  <span className="block text-[14px] font-semibold">{t("How BriefCheck works")}</span>
+                  <span className="block text-[12px] text-neutral-600">{t("5 quick steps: connect, say yes, check the terms, catch new asks, get paid")}</span>
+                </span>
+                <span className="shrink-0 text-[12px] font-semibold underline">{t("Start the tour")}</span>
+              </button>
+              <Inbox signedIn={signedIn === true} view="apps" onConnections={(n) => setConnectedCount(n)} />
+            </>
           )}
         </>
       )}
@@ -553,17 +602,6 @@ export default function Home() {
 
       {view === "campaigns" && (
         <>
-      {demoDeal && (
-        <Link
-          href={`/deal/${demoDeal.id}`}
-          className="mt-2.5 flex items-center gap-2 rounded-xl border border-blue-200 bg-blue-50 px-3 py-2.5"
-        >
-          <span className="flex-grow text-[13px] font-semibold text-blue-900">{t("Try the demo deal")}</span>
-          <span className="rounded bg-blue-600 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wide text-white">
-            {t("Sample")}
-          </span>
-        </Link>
-      )}
 
       <Inbox
         signedIn={signedIn === true}
@@ -572,9 +610,9 @@ export default function Home() {
 
       {signedIn === true && connectedCount === 0 && (
         <p className="mt-2 text-[11px] text-neutral-600">
-          {t("Connect Instagram, WhatsApp or WeChat in Apps.")}{" "}
+          {t("Connect Instagram, WhatsApp or WeChat to start.")}{" "}
           <button onClick={() => go("apps")} className="font-semibold underline">
-            {t("Open Apps")}
+            {t("Get started")}
           </button>
         </p>
       )}
@@ -831,6 +869,8 @@ export default function Home() {
         </>
       )}
 
+      <Tutorial open={tourOpen} onClose={closeTour} onConnect={() => go("apps")} />
+
       <nav
         aria-label={t("Pages")}
         className="fixed inset-x-0 bottom-0 z-20 mx-auto flex max-w-md border-t border-neutral-200 bg-white pb-[env(safe-area-inset-bottom)]"
@@ -838,7 +878,7 @@ export default function Home() {
         {(
           [
             { key: "campaigns", label: "Campaigns", icon: "M4 6h16M4 12h16M4 18h10" },
-            { key: "apps", label: "Apps", icon: "M12 3h8v6h-8M4 15h8v6H4M4 3h8v8H4M12 13h8v8h-8" },
+            { key: "apps", label: "Get started", icon: "M5 21V4h10l1 2h4v9h-7l-1-2H5" },
             { key: "money", label: "Money", icon: "M12 3a9 9 0 1 0 9 9h-9z M14 3.2A9 9 0 0 1 20.8 10H14z" },
           ] as const
         ).map((tab) => (

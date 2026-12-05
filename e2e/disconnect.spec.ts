@@ -100,7 +100,7 @@ test("a. disconnect: the card goes back to Connect, both rows revoked, notes sta
   // and the home page's connect hint is back (the count hit 0)
   await page.goto("/");
   await page.reload();
-  await expect(page.getByText("Connect Instagram, WhatsApp or WeChat in Apps.")).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByText("Connect Instagram, WhatsApp or WeChat to start.")).toBeVisible({ timeout: 30_000 });
 
   // in the database: both rows revoked, tokens cleared, the note still there
   const { data: after } = await admin()

@@ -1,23 +1,20 @@
 import { expect, test } from "@playwright/test";
 
 /**
- * Signed-out checks on the demo deal: it is listed on the login page (a
- * signed-out visit to / goes there), opens
- * without login, shows its ledger and the SAMPLE label, and the write API
- * refuses edits (401/403). The demo deal is only ever read here.
+ * Signed-out checks on the demo deal. It has no link in the app any more
+ * (the tour replaced it), but its page still opens by direct link without
+ * login, shows its ledger and the SAMPLE label, and the write API refuses
+ * edits (401/403). The demo deal is only ever read here.
  */
-test("demo deal: listed, readable signed out, and read-only through the API", async ({ page, request }) => {
-  await page.goto("/");
+test("demo deal: readable signed out by direct link, and read-only through the API", async ({ page, request }) => {
+  // GET /api/deals still serves the demo deal without login
+  const list = await request.get("/api/deals");
+  expect(list.ok()).toBeTruthy();
+  const demo = ((await list.json()) as { deals: { id: string; is_demo: boolean }[] }).deals.find((d) => d.is_demo);
+  expect(demo).toBeTruthy();
+  const demoId = (demo as { id: string }).id;
 
-  const demoLink = page.getByRole("link", { name: /Try the demo deal/ });
-  await expect(demoLink).toBeVisible();
-  await expect(demoLink.getByText("Sample", { exact: true })).toBeVisible();
-
-  const href = await demoLink.getAttribute("href");
-  expect(href).toMatch(/^\/deal\//);
-  const demoId = (href as string).split("/").pop() as string;
-
-  await demoLink.click();
+  await page.goto(`/deal/${demoId}`);
   await expect(page.getByText("GlowSkincare MY (SAMPLE)")).toBeVisible();
   await expect(page.getByText("Sample data — this demo deal is labelled as sample and needs no login.")).toBeVisible();
 

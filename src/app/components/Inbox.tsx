@@ -413,7 +413,7 @@ export default function Inbox({
   return (
     <section className="mt-5">
       <div className="flex items-center justify-between">
-        <h2 className="text-[11px] font-bold uppercase tracking-wide text-neutral-700">{t("Apps")}</h2>
+        <h2 className="text-[11px] font-bold uppercase tracking-wide text-neutral-700">{t("Your apps")}</h2>
         {/* Sync now only while something is connected (revoked rows do not count) */}
         {connectedCount(data.connections) > 0 && (
           <button
