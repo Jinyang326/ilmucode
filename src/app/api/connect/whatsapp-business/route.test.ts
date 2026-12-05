@@ -4,6 +4,7 @@ vi.mock("@/lib/supabase", () => ({
   currentUserId: vi.fn(async () => "user-1"),
   supabaseAdmin: vi.fn(),
 }));
+vi.mock("@/lib/connectionOwner", () => ({ ownedByAnotherUser: vi.fn() }));
 vi.mock("@/lib/providers/kapso", () => ({
   connectPhoneNumber: vi.fn(),
   createWhatsAppSetupLink: vi.fn(),
@@ -12,6 +13,7 @@ vi.mock("@/lib/providers/kapso", () => ({
 }));
 
 import { currentUserId, supabaseAdmin } from "@/lib/supabase";
+import { ownedByAnotherUser } from "@/lib/connectionOwner";
 import {
   connectPhoneNumber,
   createWhatsAppSetupLink,
@@ -24,6 +26,7 @@ const mockConnect = vi.mocked(connectPhoneNumber);
 const mockSetupLink = vi.mocked(createWhatsAppSetupLink);
 const mockFindNumber = vi.mocked(findCustomerPhoneNumber);
 const mockFindCustomer = vi.mocked(findKapsoCustomer);
+const mockOwned = vi.mocked(ownedByAnotherUser);
 
 /** The fake admin client: connectPhoneNumber's queries are mocked away, so
  *  only the route's own reactivation update runs against it — recorded. */
@@ -51,6 +54,8 @@ function fakeDb(updateError: { message: string } | null = null) {
 beforeEach(() => {
   vi.clearAllMocks();
   vi.mocked(currentUserId).mockResolvedValue("user-1");
+  // her number by default: no other owner anywhere
+  mockOwned.mockResolvedValue(false);
   // default: a db whose own update chain records and succeeds
   vi.mocked(supabaseAdmin).mockReturnValue(fakeDb().db);
 });
@@ -184,6 +189,26 @@ describe("POST /api/connect/whatsapp-business", () => {
     expect(body.connected).toBeUndefined();
     expect(body.error).toBe("made-up reactivation failure");
     // the shared repair step never ran on top of the failure
+    expect(mockConnect).not.toHaveBeenCalled();
+  });
+
+  it("a number owned by another user answers 409, never connected: true, and nothing is written", async () => {
+    const { db, updates } = fakeDb();
+    vi.mocked(supabaseAdmin).mockReturnValue(db);
+    mockFindCustomer.mockResolvedValue("kapso-cust-1");
+    mockFindNumber.mockResolvedValue("pn-taken");
+    mockOwned.mockResolvedValue(true);
+
+    const res = await POST();
+    const body = (await res.json()) as { connected?: boolean; error?: string };
+
+    expect(res.status).toBe(409);
+    expect(body.connected).toBeUndefined();
+    expect(body.error).toBe("This WhatsApp number is already linked to another BriefCheck account.");
+    // the ownership check ran with her id and the found number
+    expect(mockOwned).toHaveBeenCalledWith(expect.anything(), "whatsapp_business", "pn-taken", "user-1");
+    // no reactivation, no shared repair
+    expect(updates).toHaveLength(0);
     expect(mockConnect).not.toHaveBeenCalled();
   });
 });

@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { needsReconnect, connectionCardState, connectedCount, type ConnectionLike } from "./connectionStatus";
+import { needsReconnect, connectionCardState, connectedCount, identityLine, type ConnectionLike } from "./connectionStatus";
 
 /** Made-up rows: a provider with an error row and a fresh active one is the
  *  5 Dec case — connection A went "error" (session expired), a re-scan made
@@ -106,5 +106,48 @@ describe("connectedCount", () => {
 
   it("no rows at all: 0", () => {
     expect(connectedCount([])).toBe(0);
+  });
+});
+
+describe("identityLine", () => {
+  type IdRow = { id: string; provider: string; status: string; display_name: string | null; last_synced_at: string | null };
+  const row = (id: string, name: string | null, status = "active", synced: string | null = null): IdRow => ({
+    id,
+    provider: "instagram",
+    status,
+    display_name: name,
+    last_synced_at: synced,
+  });
+
+  it("one active row: its handle and its sync time", () => {
+    const rows = [row("c1", "@brand_a", "active", "2026-12-05T10:00:00Z")];
+    expect(identityLine(rows)).toEqual({ handles: "@brand_a", newestSyncedAt: "2026-12-05T10:00:00Z" });
+  });
+
+  it("two active rows: both handles joined, the newest sync time wins", () => {
+    const rows = [
+      row("c1", "@brand_a", "active", "2026-12-05T10:00:00Z"),
+      row("c2", "@brand_b", "active", "2026-12-05T11:30:00Z"),
+    ];
+    expect(identityLine(rows)).toEqual({ handles: "@brand_a · @brand_b", newestSyncedAt: "2026-12-05T11:30:00Z" });
+  });
+
+  it("revoked and error rows are never listed", () => {
+    const rows = [
+      row("c1", "@brand_a", "active", "2026-12-05T10:00:00Z"),
+      row("c2", "@brand_old", "revoked", "2026-12-01T09:00:00Z"),
+      row("c3", "@brand_err", "error", "2026-12-04T09:00:00Z"),
+    ];
+    expect(identityLine(rows)).toEqual({ handles: "@brand_a", newestSyncedAt: "2026-12-05T10:00:00Z" });
+  });
+
+  it("no active rows: empty handles, no sync time", () => {
+    const rows = [row("c1", "@brand_old", "revoked")];
+    expect(identityLine(rows)).toEqual({ handles: "", newestSyncedAt: null });
+  });
+
+  it("active rows without a sync clock yet: handles still listed, null time", () => {
+    const rows = [row("c1", "@brand_a"), row("c2", "@brand_b")];
+    expect(identityLine(rows)).toEqual({ handles: "@brand_a · @brand_b", newestSyncedAt: null });
   });
 });

@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { currentUserId, supabaseAdmin } from "@/lib/supabase";
 import { verifyOAuthState } from "@/lib/oauthState";
 import { seal } from "@/lib/secretBox";
+import { ownedByAnotherUser } from "@/lib/connectionOwner";
 import { INSTAGRAM_API_URL } from "@/lib/providers/instagram";
 
 /**
@@ -9,9 +10,13 @@ import { INSTAGRAM_API_URL } from "@/lib/providers/instagram";
  * Checks the state (HMAC of the signed-in user, 10-minute expiry), exchanges
  * the code with the Meta app id/secret for a Business Integration System User
  * token, then stores one connections row per shared Instagram account (token
- * sealed, never in the browser). Redirects to /?connected=instagram, or
- * /?connect_error=instagram on any failure (a JSON page after a login
- * redirect is a dead end). The real error is logged server-side only.
+ * sealed, never in the browser). An account another user already linked —
+ * whatever that row's status — is skipped, never taken over: a connection
+ * row must never change owner. Redirects to /?connected=instagram (with
+ * &skipped=<n> when some accounts were skipped, /?connect_error=instagram_taken
+ * when ALL were) or /?connect_error=instagram on any failure (a JSON page
+ * after a login redirect is a dead end). The real error is logged
+ * server-side only — never account ids or tokens.
  */
 export async function GET(req: NextRequest) {
   const fail = (log: string) => {
@@ -71,7 +76,14 @@ export async function GET(req: NextRequest) {
     }
 
     const db = supabaseAdmin();
+    let skipped = 0;
     for (const account of accounts.data) {
+      // an account another user already linked is never taken over — not
+      // even when that row is revoked (its owner's chats stay its owner's)
+      if (await ownedByAnotherUser(db, "instagram", account.id, userId)) {
+        skipped += 1;
+        continue;
+      }
       const { error } = await db.from("connections").upsert(
         {
           user_id: userId,
@@ -86,6 +98,14 @@ export async function GET(req: NextRequest) {
       if (error) throw new Error(error.message);
     }
 
+    // counts only in the log, never account ids
+    if (skipped > 0) console.error(`instagram connect: skipped ${skipped} account(s) already linked elsewhere`);
+    if (skipped === accounts.data.length) {
+      return NextResponse.redirect(`${baseUrl}/?connect_error=instagram_taken`);
+    }
+    if (skipped > 0) {
+      return NextResponse.redirect(`${baseUrl}/?connected=instagram&skipped=${skipped}`);
+    }
     return NextResponse.redirect(`${baseUrl}/?connected=instagram`);
   } catch (e) {
     return fail((e as Error).message);

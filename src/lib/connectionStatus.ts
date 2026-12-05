@@ -43,3 +43,24 @@ export function connectionCardState<T extends ConnectionLike>(
 export function connectedCount(connections: ConnectionLike[]): number {
   return connections.filter((c) => c.status !== "revoked").length;
 }
+
+/** A row the identity line can name: its handle and sync clock. */
+export type IdentityRow = ConnectionLike & {
+  display_name: string | null;
+  last_synced_at: string | null;
+};
+
+/**
+ * The Apps card's identity line for one provider with several accounts:
+ * every ACTIVE row's handle joined with " · " (e.g. "@brand_a · @brand_b"),
+ * with the newest last_synced_at of those rows so the sync clock reads the
+ * freshest account. Revoked and error rows are never listed. A row with no
+ * display_name contributes an empty string (the caller decides what to show
+ * when the whole line is empty).
+ */
+export function identityLine(connections: IdentityRow[]): { handles: string; newestSyncedAt: string | null } {
+  const active = connections.filter((c) => c.status === "active");
+  const handles = active.map((c) => c.display_name ?? "").join(" · ");
+  const times = active.map((c) => c.last_synced_at).filter((t): t is string => t != null);
+  return { handles, newestSyncedAt: times.length ? times.reduce((a, b) => (a > b ? a : b)) : null };
+}

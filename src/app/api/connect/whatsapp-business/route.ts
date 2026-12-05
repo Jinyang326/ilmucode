@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { currentUserId, supabaseAdmin } from "@/lib/supabase";
+import { ownedByAnotherUser } from "@/lib/connectionOwner";
 import {
   connectPhoneNumber,
   createWhatsAppSetupLink,
@@ -12,8 +13,9 @@ import {
  * First a repair: if the Kapso customer for this user already has a WhatsApp
  * number (connected before the webhook route was live), the connection and
  * the per-number message webhook are created right away — the same code the
- * webhook runs — and { connected: true } is answered. Otherwise a coexistence
- * setup link is returned.
+ * webhook runs — and { connected: true } is answered. A number another user
+ * already linked (whatever that row's status) answers 409: a connection row
+ * must never change owner. Otherwise a coexistence setup link is returned.
  */
 export async function POST() {
   const userId = await currentUserId();
@@ -29,6 +31,14 @@ export async function POST() {
     if (customerId) {
       const phoneNumberId = await findCustomerPhoneNumber(customerId);
       if (phoneNumberId) {
+        // the number's row must belong to her — a row owned by another user
+        // (whatever its status) is never taken over
+        if (await ownedByAnotherUser(db, "whatsapp_business", phoneNumberId, userId)) {
+          return NextResponse.json(
+            { error: "This WhatsApp number is already linked to another BriefCheck account." },
+            { status: 409 }
+          );
+        }
         // a reconnect after a disconnect: this user's revoked row for this
         // number goes back to active (scoped to her rows only — never
         // another user's). connectPhoneNumber then repairs the webhook.

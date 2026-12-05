@@ -3,7 +3,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import BrandLogo from "./BrandLogo";
-import { needsReconnect as connectionNeedsReconnect, connectionCardState, connectedCount } from "@/lib/connectionStatus";
+import {
+  needsReconnect as connectionNeedsReconnect,
+  connectionCardState,
+  connectedCount,
+  identityLine,
+} from "@/lib/connectionStatus";
 import { useLang } from "@/lib/i18n";
 
 /**
@@ -138,6 +143,16 @@ export default function Inbox({
     const params = new URLSearchParams(window.location.search);
     if (params.get("connect_error") === "instagram") {
       setConnectError("Instagram didn't connect. Try again, or check the account is a professional account in a business portfolio.");
+    } else if (params.get("connect_error") === "instagram_taken") {
+      // every shared account already belongs to another BriefCheck account
+      setConnectError("This Instagram account is already linked to another BriefCheck account.");
+    } else if (params.get("connected") === "instagram" && params.get("skipped")) {
+      const n = Number(params.get("skipped"));
+      setConnectedNote(
+        Number.isFinite(n) && n > 0
+          ? `Instagram connected. ${n} account(s) skipped: already linked to another BriefCheck account.`
+          : null
+      );
     } else if (params.get("connected") === "whatsapp") {
       setConnectedNote("WhatsApp Business connected. New chats show up in your Inbox.");
     } else if (params.get("connect_failed") === "whatsapp") {
@@ -325,6 +340,11 @@ export default function Inbox({
         setWechatQr(null);
         return;
       }
+      if (r?.status === "owned_by_another_user") {
+        setWechatStatus("This WeChat is already linked to another BriefCheck account.");
+        setWechatQr(null);
+        return;
+      }
       if (r?.status) setWechatStatus(r.status === "scaned" ? "Scanned — confirm on your phone." : "Waiting for the scan…");
     }
   }
@@ -448,11 +468,13 @@ export default function Inbox({
 
       <ul className="mt-2 divide-y divide-neutral-100 overflow-hidden rounded-xl border border-neutral-200 bg-white">
         {PROVIDERS.map((p) => {
+          const ofProvider = data.connections.filter((c) => c.provider === p.key);
           // the working row (active, else newest), and "broken" only when the
           // provider has no active connection — shared, unit-tested logic
-          const { connection: conn, broken } = connectionCardState(
-            data.connections.filter((c) => c.provider === p.key)
-          );
+          const { connection: conn, broken } = connectionCardState(ofProvider);
+          // several accounts of one app: every active row's handle, the
+          // newest sync clock among them (unit-tested helper)
+          const { handles, newestSyncedAt } = identityLine(ofProvider);
           const style = APP_STYLE[p.key];
           const connectButton = (label: string) =>
             p.key === "instagram" ? (
@@ -481,7 +503,9 @@ export default function Inbox({
                         ? t("Access expired — reconnect")
                         : conn.provider === "whatsapp_business"
                           ? `${badgeIdentity(conn)} · ${t("Realtime push")}${activityAgo(data.lastActivity?.[conn.id], t)}`
-                          : `${badgeIdentity(conn)} · ${syncedAgo(conn.last_synced_at, t)}`}
+                          : handles
+                            ? `${handles} · ${syncedAgo(newestSyncedAt, t)}`
+                            : `${badgeIdentity(conn)} · ${syncedAgo(conn.last_synced_at, t)}`}
                   </span>
                 </span>
                 {!conn ? (
