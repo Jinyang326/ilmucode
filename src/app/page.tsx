@@ -87,7 +87,7 @@ export default function Home() {
   const [newName, setNewName] = useState("");
   const [createError, setCreateError] = useState<string | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
-  // the Money tab's range + search, kept in the #money hash so a reload or a
+  // the Money tab's range, kept in the #money hash so a reload or a
   // shared link holds the same view (bad values fall back to This month)
   const [moneyQuery, setMoneyQuery] = useState<MoneyQuery>(() => parseMoneyHash("#"));
   // how many apps are connected — the Campaigns view's "connect in Apps" hint
@@ -127,7 +127,6 @@ export default function Home() {
       if (next.from != null) params.set("from", next.from);
       if (next.to != null) params.set("to", next.to);
     }
-    if (next.q !== "") params.set("q", next.q);
     const qs = params.toString();
     // also swap the hash when a non-money hash is showing, so leaving and
     // coming back keeps the selection
@@ -140,7 +139,8 @@ export default function Home() {
     const hash = window.location.hash;
     if (hash === "#money" || hash.startsWith("#money?")) {
       setView("money");
-      setMoneyQuery(parseMoneyHash(hash));
+      // an old link's ?q= search is ignored: Money has no search
+      setMoneyQuery({ ...parseMoneyHash(hash), q: "" });
       return;
     }
     const params = new URLSearchParams(window.location.search);
@@ -317,7 +317,6 @@ export default function Home() {
   const totals = moneyTotals(cards.map(asMoneyCard), {
     from: range.from,
     to: range.to,
-    query: moneyQuery.q,
   });
   const received = totals.received;
   const agreed = totals.agreed;
@@ -464,18 +463,7 @@ export default function Home() {
 
       {view === "money" && (
         <>
-          <div className="mt-3">
-            <input
-              type="search"
-              value={moneyQuery.q}
-              onChange={(e) => setMoneyQueryAndHash({ ...moneyQuery, q: e.target.value })}
-              placeholder={t("Search campaigns")}
-              aria-label={t("Search campaigns")}
-              className="w-full rounded-lg border border-neutral-300 bg-white px-2.5 py-2 text-[12px]"
-            />
-          </div>
-
-          <div className="mt-2 flex flex-wrap gap-1" role="group" aria-label={t("Date range")}>
+          <div className="mt-3 flex flex-wrap gap-1" role="group" aria-label={t("Date range")}>
             {MONEY_PRESETS.map((p) => (
               <button
                 key={p}

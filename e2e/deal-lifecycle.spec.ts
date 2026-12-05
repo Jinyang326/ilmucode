@@ -639,7 +639,7 @@ test("g. a second campaign with no chat and no fee shows no Mark-as-paid button"
   await expect(page.getByText(/still negotiating/)).toHaveCount(0);
 });
 
-test("h. the Money tab follows the range and the search", async ({ page }) => {
+test("h. the Money tab follows the range", async ({ page }) => {
   await signIn(page);
   const { price } = figures();
 
@@ -657,28 +657,17 @@ test("h. the Money tab follows the range and the search", async ({ page }) => {
   await expect(page.getByText(`Received · ${LAST_MONTH} · by campaign`)).toBeVisible();
   await expect(page.getByText("Nothing marked as paid in this range")).toBeVisible();
 
-  // searching Quiet narrows every number to Quiet Brand's: RM0 received, RM0
-  // agreed, RM0 expected (it has no chat and no fee)
-  await rangeChip(page, "This month").click();
-  await page.getByLabel("Search campaigns").fill("Quiet");
-  await expect(page.getByRole("button", { name: new RegExp(`Received\\s*${THIS_MONTH}`) }).locator("span").last()).toHaveText(
-    "RM0",
-    { timeout: 30_000 }
-  );
-  await expect(page.getByRole("button", { name: new RegExp(`Agreed\\s*${THIS_MONTH}`) }).locator("span").last()).toHaveText("RM0");
-  await expect(page.getByRole("button", { name: /Expected\s*later/ }).locator("span").last()).toHaveText("RM0");
-
-  // the selection lives in the URL: a reload keeps the search
+  // the range lives in the URL: a reload keeps Last month
   await page.reload();
-  await expect(page.getByLabel("Search campaigns")).toHaveValue("Quiet", { timeout: 30_000 });
-  await expect(page.getByRole("button", { name: new RegExp(`Received\\s*${THIS_MONTH}`) }).locator("span").last()).toHaveText("RM0", {
+  await expect(page.getByRole("button", { name: new RegExp(`Received\\s*${LAST_MONTH}`) }).locator("span").last()).toHaveText("RM0", {
     timeout: 30_000,
   });
 
-  // and Lifecycle Brand's money is one search away (the fee from test d/f)
-  await page.getByLabel("Search campaigns").fill("Lifecycle");
+  // back to This month, the payment is there again; Money has no search box
+  await rangeChip(page, "This month").click();
   await expect(page.getByRole("button", { name: new RegExp(`Received\\s*${THIS_MONTH}`) }).locator("span").last()).toHaveText(
     price,
     { timeout: 30_000 }
   );
+  await expect(page.getByLabel("Search campaigns")).toHaveCount(0);
 });
