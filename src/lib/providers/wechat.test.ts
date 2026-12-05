@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { createCipheriv } from "node:crypto";
-import { seal } from "../secretBox";
+import { open as openSecret, seal } from "../secretBox";
 import { checkQrStatus, isAllowedIlinkHost, syncWeChat, ILINK_API_URL } from "./wechat";
 
 /**
@@ -180,6 +180,16 @@ describe("isAllowedIlinkHost", () => {
     expect(isAllowedIlinkHost("https://weixin.qq.com.evil.example.test")).toBe(false); // not a subdomain
     expect(isAllowedIlinkHost("not a url")).toBe(false);
   });
+
+  it("accepts Tencent's overseas wechat.com hosts (the international IDC)", () => {
+    expect(isAllowedIlinkHost("https://ilinkai.wechat.com")).toBe(true);
+    expect(isAllowedIlinkHost("https://ilinkai.weixin.qq.com")).toBe(true);
+    expect(isAllowedIlinkHost("https://wechat.com")).toBe(true);
+    // look-alikes stay rejected
+    expect(isAllowedIlinkHost("https://wechat.com.evil.example.test")).toBe(false);
+    expect(isAllowedIlinkHost("https://evilwechat.com")).toBe(false);
+    expect(isAllowedIlinkHost("http://ilinkai.wechat.com")).toBe(false); // not https
+  });
 });
 
 describe("checkQrStatus", () => {
@@ -282,6 +292,51 @@ describe("checkQrStatus", () => {
     );
     const r = await checkQrStatus(db as never, "user-1", "qr-made-up");
     expect(r).toEqual({ status: "scaned_but_redirect", redirectHost: "https://szlong.weixin.qq.com" });
+  });
+
+  it("an international account: redirect to the overseas IDC, confirm there, sync on it", async () => {
+    // the exact live sequence: scaned_but_redirect with Tencent's overseas
+    // host, then a confirmed poll against that host
+    const { db, connectionsUpserts } = fakeDb();
+    const replies = [
+      new Response(JSON.stringify({ status: "scaned_but_redirect", redirect_host: "ilinkai.wechat.com" })),
+      new Response(
+        JSON.stringify({
+          status: "confirmed",
+          bot_token: "made-up-bot-token",
+          ilink_bot_id: "ilink-bot-idc",
+          baseurl: "https://ilinkai.wechat.com",
+        })
+      ),
+    ];
+    const { calls, mock } = seeingFetch((seen) =>
+      seen.url.pathname.includes("notifystart")
+        ? new Response(JSON.stringify({ ret: 0 }))
+        : replies.shift()!
+    );
+    vi.stubGlobal("fetch", mock);
+
+    const first = await checkQrStatus(db as never, "user-1", "qr-made-up");
+    expect(first).toEqual({ status: "scaned_but_redirect", redirectHost: "https://ilinkai.wechat.com" });
+
+    const second = await checkQrStatus(db as never, "user-1", "qr-made-up", {
+      host: first.redirectHost,
+    });
+    expect(second).toEqual({ status: "confirmed", connectionStored: true });
+    // the confirmed poll and the notifystart after it both went to the IDC host
+    expect(calls[1].url.host).toBe("ilinkai.wechat.com");
+    expect(callTo(calls, "notifystart").url.host).toBe("ilinkai.wechat.com");
+
+    // the stored baseurl is the IDC, so later syncs poll it too
+    const stored = connectionsUpserts[0].token_encrypted as string;
+    expect(JSON.parse(openSecret(stored))).toMatchObject({
+      baseurl: "https://ilinkai.wechat.com",
+    });
+    const conn = { ...connection(), token_encrypted: stored };
+    const sync = seeingFetch(() => getupdatesBody([]));
+    vi.stubGlobal("fetch", sync.mock);
+    await syncWeChat(db as never, conn);
+    expect(callTo(sync.calls, "getupdates").url.host).toBe("ilinkai.wechat.com");
   });
 
   it("polls the given host and sends the verify code when asked", async () => {
