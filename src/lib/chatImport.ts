@@ -139,6 +139,83 @@ export function parseWhatsApp(
   return { messages, systemLines, senders };
 }
 
+// a WeChat chat-record header's time line: 2026年06月05日 17:42 (year
+// optional), or 2026-06-05 17:42 / 2026/06/05 17:42
+const WECHAT_TIME =
+  /^\s*(?:(\d{4})\s*[年/.\-]\s*)?(\d{1,2})\s*[月/.\-]\s*(\d{1,2})\s*日?\s+(\d{1,2}):(\d{2})(?::(\d{2}))?\s*$/;
+
+/**
+ * A forwarded WeChat chat record ("聊天记录"), as the ClawBot or a paste
+ * gives it: every message starts with two lines, the sender's name and its
+ * time ("2026年06月05日 17:42"), then the message text. A record she
+ * forwarded on carries one more header pair in front of each message, her
+ * own name and the forward time; that outer name is hers, so her messages
+ * are the ones under the same name. Each message is one message, whatever
+ * lines it has; a message repeated right after itself (the forward copy of
+ * a file) is kept once. Fewer than two headers is not a record: empty.
+ */
+export function parseWeChatRecord(
+  raw: string,
+  creatorName: string,
+  yearHint = new Date().getFullYear()
+): { messages: ParsedMessage[]; senders: string[] } {
+  const lines = raw.replace(/\r/g, "").split("\n").map((l) => l.replace(LEADING_MARKS, ""));
+  const isTime = (i: number) => i < lines.length && WECHAT_TIME.test(lines[i]);
+  const isHeader = (i: number) =>
+    i + 1 < lines.length && lines[i].trim() !== "" && lines[i].trim().length <= 60 && !isTime(i) && isTime(i + 1);
+
+  const headers: number[] = [];
+  for (let i = 0; i < lines.length; i++) {
+    if (isHeader(i)) {
+      headers.push(i);
+      i += 1; // the time line belongs to this header
+    }
+  }
+  const firstText = lines.findIndex((l) => l.trim() !== "");
+  if (headers.length < 2 || headers[0] !== firstText) return { messages: [], senders: [] };
+
+  const timeOf = (line: string): Date => {
+    const m = line.match(WECHAT_TIME)!;
+    const year = m[1] ? parseInt(m[1], 10) : yearHint;
+    return new Date(year, parseInt(m[2], 10) - 1, parseInt(m[3], 10), parseInt(m[4], 10), parseInt(m[5], 10), m[6] ? parseInt(m[6], 10) : 0);
+  };
+
+  type Block = { name: string; at: Date; body: string; outer: string | null };
+  const blocks: Block[] = [];
+  const outerNames: string[] = [];
+  let outer: string | null = null;
+  headers.forEach((h, k) => {
+    const end = k + 1 < headers.length ? headers[k + 1] : lines.length;
+    const body = lines.slice(h + 2, end).join("\n").replace(/^\s*\n/, "").trimEnd();
+    const name = lines[h].trim();
+    if (body.trim() === "") {
+      // a header with nothing under it: the forward header of the next message
+      outer = name;
+      outerNames.push(name);
+      return;
+    }
+    blocks.push({ name, at: timeOf(lines[h + 1]), body, outer });
+    outer = null;
+  });
+
+  // her name: the forwarder's (the most common outer name), else the name given
+  const counts = new Map<string, number>();
+  for (const n of outerNames) counts.set(n, (counts.get(n) ?? 0) + 1);
+  const forwarder = [...counts.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null;
+  const me = (forwarder ?? creatorName).trim().toLowerCase();
+
+  const messages: ParsedMessage[] = [];
+  const senders: string[] = [];
+  for (const b of blocks) {
+    const prev = messages[messages.length - 1];
+    if (prev && prev.body.trim() === b.body.trim()) continue;
+    if (!senders.includes(b.name)) senders.push(b.name);
+    const isMe = b.name.toLowerCase() === me || b.name.toLowerCase() === creatorName.trim().toLowerCase();
+    messages.push({ sender: isMe ? "creator" : "client", sentAt: b.at, body: b.body });
+  }
+  return { messages, senders };
+}
+
 /**
  * Plain-text fallback for chats without WhatsApp date lines (any other app,
  * or a client who pasted fragments). Each non-empty line becomes one message.
@@ -228,6 +305,9 @@ export function parseChatLikeImport(
 ): { messages: ParsedMessage[]; senders: string[] } {
   const parsed = parseWhatsApp(raw, creatorName);
   if (parsed.messages.length === 0) {
+    // a forwarded WeChat chat record: one message per sender header
+    const record = parseWeChatRecord(raw, creatorName);
+    if (record.messages.length > 0) return record;
     return { messages: parsePlainText(raw, creatorName), senders: [] };
   }
   return { messages: parsed.messages, senders: parsed.senders };

@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { parseWhatsApp, parsePlainText, listSenders } from "@/lib/chatImport";
+import { parseWhatsApp, parsePlainText, parseWeChatRecord, listSenders } from "@/lib/chatImport";
 
 /**
  * POST /api/import/preview
@@ -14,10 +14,17 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "chatText is required" }, { status: 400 });
     }
 
-    const senders = listSenders(chatText);
+    let senders = listSenders(chatText);
     let parsed = parseWhatsApp(chatText, creatorName ?? "Me");
     if (parsed.messages.length === 0) {
-      parsed = { messages: parsePlainText(chatText, creatorName ?? "Me"), systemLines: [], senders: [] };
+      // a forwarded WeChat chat record: its header names are the speakers
+      const record = parseWeChatRecord(chatText, creatorName ?? "Me");
+      if (record.messages.length > 0) {
+        parsed = { messages: record.messages, systemLines: [], senders: record.senders };
+        senders = record.senders;
+      } else {
+        parsed = { messages: parsePlainText(chatText, creatorName ?? "Me"), systemLines: [], senders: [] };
+      }
     }
     const messages = parsed.messages;
     const creatorCount = messages.filter((m) => m.sender === "creator").length;
