@@ -413,6 +413,19 @@ async function addonColumn(page: import("@playwright/test").Page): Promise<boole
   });
 }
 
+/** The deal's latest-price figure as the ledger shows it (total, or amount). */
+async function latestPriceAmount(page: import("@playwright/test").Page, dealId: string): Promise<number> {
+  return page.evaluate(async (id: string) => {
+    const detail = (await (await fetch(`/api/deals/${id}`)).json()) as {
+      latestPrice: { amount: number | null; total?: number | null } | null;
+    };
+    const price = detail.latestPrice;
+    const amount = price != null ? price.total ?? price.amount : null;
+    if (amount == null) throw new Error("the lifecycle deal has no price to mark as paid");
+    return amount;
+  }, dealId);
+}
+
 test("e. re-syncs on every channel change nothing (no duplicate messages or terms)", async ({ page, request }) => {
   // read the deal's counts first
   const readCounts = async () => {
@@ -441,19 +454,54 @@ test("e. re-syncs on every channel change nothing (no duplicate messages or term
   expect(after).toEqual(before);
 });
 
-test("f. Mark as paid: Expected later RM0, the campaign leaves the waiting money", async ({ page }) => {
+test("f. Mark as paid names the amount; Expected later drops by it and nobody is negotiating", async ({ page }) => {
   await signIn(page);
   const dealId = await lifecycleDealId(page);
+  // RM600 with the add-on (0009). Without it the IG add-on fee folds into the
+  // main fee line, so the CURRENT price becomes its latest message's RM150 —
+  // the button names whatever the ledger itself shows, read from the API
+  const amount = (await addonColumn(page)) ? 600 : await latestPriceAmount(page, dealId);
   await page.goto(`/deal/${dealId}`);
-  await page.getByRole("button", { name: "Mark as paid" }).click();
-  await expect(page.getByText("Paid").first()).toBeVisible({ timeout: 10_000 });
 
-  // the paid campaign is out of the waiting money: Expected later RM0 (the
-  // home card has no paid badge; the donut and its boxes are the money UI)
+  // the button names the amount; the question asks inline before anything
+  // is saved (no browser dialog)
+  await page.getByRole("button", { name: `Mark RM${amount} as paid` }).click();
+  await expect(page.getByText(`Mark RM${amount} as paid today?`)).toBeVisible();
+  await page.getByRole("button", { name: "Confirm" }).click();
+
+  // the deal's paid state: the stored amount (0011), or — when the team
+  // Supabase has not run 0011 — no amount recorded, with the fee as the
+  // fallback everywhere else
+  const stored = await page.evaluate(async (id: string) => {
+    const list = (await (await fetch("/api/deals")).json()) as { deals: Record<string, unknown>[] };
+    const d = list.deals.find((x) => x.id === id);
+    return d != null && "paid_amount" in d;
+  }, dealId);
+  if (stored) {
+    await expect(page.getByText(new RegExp(`^Paid RM${amount} · `))).toBeVisible({ timeout: 10_000 });
+  } else {
+    test.info().annotations.push({
+      type: "note",
+      description: `0011_deal_paid_amount.sql not applied on this Supabase: paid_amount is not stored, the fee RM${amount} is the fallback`,
+    });
+    await expect(page.getByText("Paid · no amount recorded")).toBeVisible({ timeout: 10_000 });
+  }
+
+  // the paid campaign is out of the waiting money: Expected later RM0 — it
+  // held RM(amount) before — and the still-negotiating line is gone
+  // (metric() goes to /#money from here, a full navigation so the hash is
+  // read on mount; the home card check below needs a plain "/" load)
   await metric(page, "Expected", "later", "RM0");
+  await expect(page.getByText(/still negotiating/)).toHaveCount(0);
+
+  // the home campaign card names the paid amount (stored, or the fee)
+  await page.goto("/");
+  await expect(
+    page.getByRole("link", { name: /Lifecycle Brand/ }).first().getByText(`Paid RM${amount}`)
+  ).toBeVisible({ timeout: 30_000 });
 });
 
-test("g. a second campaign with no chat and no fee is not still negotiating", async ({ page }) => {
+test("g. a second campaign with no chat and no fee shows no Mark-as-paid button", async ({ page }) => {
   await signIn(page);
   await page.goto("/");
   await page.getByRole("button", { name: "+ Create campaign" }).click();
@@ -461,12 +509,21 @@ test("g. a second campaign with no chat and no fee is not still negotiating", as
   await page.getByRole("button", { name: "Create", exact: true }).click();
   await expect(page.getByRole("link", { name: /Quiet Brand/ })).toBeVisible({ timeout: 30_000 });
 
+  // no chat, no price: the no-price line instead of a button that would mark
+  // an empty RM0 as paid (the screenshot the team reported)
+  await page.getByRole("link", { name: /Quiet Brand/ }).click();
+  await expect(page).toHaveURL(/\/deal\/.+/, { timeout: 30_000 });
+  await expect(
+    page.getByText("No price yet — the campaign can be marked paid once its chat or you set a price.")
+  ).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByRole("button", { name: /Mark RM.* as paid/ })).toHaveCount(0);
+  await expect(page.getByText("Has the brand paid you?")).toHaveCount(0);
+
   // no fee, no chat: the campaign exists but the negotiating line is silent
   // about it (after f it would otherwise read "2 campaigns still
-  // negotiating"). The page is already on '/', so the #money hash needs a
-  // reload to switch the view (the hash is read on mount)
+  // negotiating"). The page is on the deal page now, so the #money hash
+  // works directly (the hash is read on mount)
   await page.goto("/#money");
-  await page.reload();
   await page.getByRole("button", { name: /Agreed\s*this month/ }).click();
   await expect(page.getByText(/still negotiating/)).toHaveCount(0);
 });

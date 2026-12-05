@@ -15,6 +15,8 @@ type Deal = {
   created_at: string;
   is_demo: boolean;
   paid_at?: string | null;
+  /** how much was actually paid (migration 0011); null = none recorded */
+  paid_amount?: number | string | null;
   openAlerts?: number;
 };
 
@@ -28,6 +30,8 @@ type Card = Deal & {
   missing: number;
   /** When the brand paid ("Mark as paid" on the ledger); null = not paid yet. */
   paidAt: string | null;
+  /** the amount recorded when it was marked paid; null = none recorded */
+  paidAmount: number | null;
 };
 
 /** The term kinds a complete deal covers; what is absent is what costs creators. */
@@ -64,6 +68,9 @@ export default function Home() {
   }
 
   useEffect(() => {
+    if (window.location.hash === "#money") setView("money");
+  }, []);
+  useEffect(() => {
     fetch("/api/deals")
       .then((r) => r.json())
       .then(async (d) => {
@@ -78,7 +85,17 @@ export default function Home() {
         // if a creator ever has many deals.
         const detailed = await Promise.all(
           mine.map(async (deal): Promise<Card> => {
-            const blank = { ...deal, fee: null, feeAgreed: false, messages: 0, from: null, to: null, missing: 0, paidAt: deal.paid_at ?? null };
+            const blank = {
+              ...deal,
+              fee: null,
+              feeAgreed: false,
+              messages: 0,
+              from: null,
+              to: null,
+              missing: 0,
+              paidAt: deal.paid_at ?? null,
+              paidAmount: deal.paid_amount != null ? Number(deal.paid_amount) : null,
+            };
             try {
               const res = await fetch(`/api/deals/${deal.id}`);
               if (!res.ok) return blank;
@@ -99,6 +116,7 @@ export default function Home() {
                 to: dates.length ? dates[dates.length - 1] : null,
                 missing: EXPECTED_KINDS.filter((k) => !terms.some((t) => t.kind === k)).length,
                 paidAt: deal.paid_at ?? null,
+                paidAmount: deal.paid_amount != null ? Number(deal.paid_amount) : null,
               };
             } catch {
               return blank;
@@ -153,15 +171,14 @@ export default function Home() {
   const expectedLater = totals.expectedLater;
   const stillOpen = totals.stillNegotiating;
 
-  // Paid last month. No payment record exists yet, so paidAt is always null and
-  // this stays unknown instead of showing a number that would be a guess.
+  // Received: the stored paid amount (0011), falling back to the fee for
+  // campaigns marked paid before it existed. The box says the full received
+  // total; the donut still splits LAST month's payments by campaign.
   const paidCards = cards.filter((c) => c.paidAt != null);
   const lastMonthRef = new Date(now.getFullYear(), now.getMonth() - 1, 1);
-  const receivedLastMonth = paidCards
-    .filter((c) => sameMonth(c.paidAt as string, lastMonthRef) && c.fee != null)
-    .reduce((s, acc) => s + (acc.fee ?? 0), 0);
+  const received = totals.received;
   const canShowReceived = paidCards.length > 0;
-  const receivedLastMonthCards = paidCards.filter((c) => sameMonth(c.paidAt as string, lastMonthRef) && c.fee != null);
+  const receivedLastMonthCards = paidCards.filter((c) => sameMonth(c.paidAt as string, lastMonthRef));
 
   // Money that may still come in: agreed but not paid (sure), plus fees
   // still being negotiated (maybe). Paid campaigns are out.
@@ -239,7 +256,7 @@ export default function Home() {
           <section className="mt-3 grid grid-cols-3 gap-1.5">
             {(
               [
-                { key: "received", label: [t("Received"), t("last month")], value: canShowReceived ? rm(receivedLastMonth) : "—" },
+                { key: "received", label: [t("Received"), t("last month")], value: canShowReceived ? rm(received) : "—" },
                 { key: "agreed", label: [t("Agreed"), t("this month")], value: rm(agreedThisMonth) },
                 { key: "expected", label: [t("Expected"), t("later")], value: rm(expectedLater) },
               ] as const
@@ -369,13 +386,19 @@ export default function Home() {
                 {c.fee != null && (
                   <span className="shrink-0 text-[14px] font-bold tabular-nums">{rm(c.fee)}</span>
                 )}
-                <span
-                  className={`shrink-0 rounded px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wide ${
-                    c.feeAgreed ? "bg-green-100 text-green-800" : "bg-amber-100 text-amber-800"
-                  }`}
-                >
-                  {c.feeAgreed ? t("Agreed") : t("Open")}
-                </span>
+                {c.paidAt != null ? (
+                  <span className="shrink-0 rounded bg-green-100 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wide text-green-800">
+                    {t("Paid {amount}", { amount: rm(c.paidAmount ?? c.fee ?? 0) })}
+                  </span>
+                ) : (
+                  <span
+                    className={`shrink-0 rounded px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wide ${
+                      c.feeAgreed ? "bg-green-100 text-green-800" : "bg-amber-100 text-amber-800"
+                    }`}
+                  >
+                    {c.feeAgreed ? t("Agreed") : t("Open")}
+                  </span>
+                )}
               </div>
               <div className="mt-1.5 flex items-center gap-1.5 text-[11px] text-neutral-700">
                 <span className="rounded bg-neutral-800 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wide text-white">

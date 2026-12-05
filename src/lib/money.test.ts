@@ -70,6 +70,7 @@ describe("moneyTotals", () => {
       expectedSure: 450,
       expectedMaybe: 300,
       stillNegotiating: 1,
+      received: 0,
     });
   });
 
@@ -90,6 +91,34 @@ describe("moneyTotals", () => {
     );
     expect(r.stillNegotiating).toBe(1); // only b
     expect(r.expectedLater).toBe(300); // b's fee; a is paid
+  });
+
+  it("Received uses paid_amount, falling back to the fee when there is none", () => {
+    const r = moneyTotals(
+      [
+        // paid after 0011: the stored amount wins, even if the fee moved since
+        { id: "a", fee: 700, feeAgreed: true, created_at: dec(1), paidAt: dec(3), paidAmount: 600 },
+        // paid before 0011: no stored amount, the fee is the best figure
+        { id: "b", fee: 300, feeAgreed: true, created_at: dec(2), paidAt: dec(4) },
+        // not paid: nothing received
+        { id: "c", fee: 200, feeAgreed: true, created_at: dec(5), paidAt: null },
+      ],
+      now
+    );
+    expect(r.received).toBe(900);
+  });
+
+  it("a paid card with neither paid_amount nor fee counts as 0 and is never still negotiating", () => {
+    const r = moneyTotals(
+      [
+        { id: "a", fee: null, feeAgreed: false, created_at: dec(1), paidAt: dec(2), paidAmount: null },
+        { id: "b", fee: 300, feeAgreed: false, created_at: dec(3), paidAt: null },
+      ],
+      now
+    );
+    expect(r.received).toBe(0); // a's 0, not NaN
+    expect(r.stillNegotiating).toBe(1); // only b
+    expect(r.expectedLater).toBe(300);
   });
 
   it("agreed-this-month only counts this month's campaigns; a pending one adds nothing", () => {

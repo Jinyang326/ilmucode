@@ -81,6 +81,8 @@ export type MoneyCard = {
   created_at: string;
   /** when the brand paid; null = not paid yet */
   paidAt: string | null;
+  /** the amount recorded when it was marked paid (migration 0011); null = none */
+  paidAmount?: number | null;
 };
 
 export type MoneyTotals = {
@@ -94,13 +96,16 @@ export type MoneyTotals = {
   expectedMaybe: number;
   /** the campaigns behind expectedMaybe — the "still negotiating" count */
   stillNegotiating: number;
+  /** what the brand has actually paid (paid_amount, falling back to the fee) */
+  received: number;
 };
 
 /**
  * The Money tab's maths, in one pure function so the numbers can never
  * disagree: "Still negotiating" and its RM figure come from the exact same
  * cards, and a campaign with no fee, or a paid one, is never counted as
- * still negotiating.
+ * still negotiating. A paid card with neither paid_amount nor fee counts as
+ * 0 toward Received, never as negotiating.
  */
 export function moneyTotals(
   cards: MoneyCard[],
@@ -121,11 +126,17 @@ export function moneyTotals(
     .reduce((s, c) => s + (c.fee ?? 0), 0);
   const negotiatingCards = expectedLaterCards.filter((c) => !c.feeAgreed);
   const expectedMaybe = negotiatingCards.reduce((s, c) => s + (c.fee ?? 0), 0);
+  // what actually came in: the stored paid amount when there is one (0011),
+  // the fee for campaigns marked paid before it stored amounts
+  const received = cards
+    .filter((c) => c.paidAt != null)
+    .reduce((s, c) => s + (c.paidAmount ?? c.fee ?? 0), 0);
   return {
     agreedThisMonth,
     expectedLater: expectedSure + expectedMaybe,
     expectedSure,
     expectedMaybe,
     stillNegotiating: negotiatingCards.length,
+    received,
   };
 }
