@@ -69,3 +69,63 @@ export function formatRM(n: number): string {
   const grouped = int.replace(/\B(?=(\d{3})+(?!\d))/g, ",");
   return `RM${grouped}${dec ? `.${dec}` : ""}`;
 }
+
+/** The few figures the Money tab shows, computed from the home page's cards. */
+export type MoneyCard = {
+  id: string;
+  /** the latest price total (main fee + agreed add-ons); null when no fee yet */
+  fee: number | null;
+  /** the latest price row's status is "agreed" */
+  feeAgreed: boolean;
+  /** the campaign's creation date, for the month bucket */
+  created_at: string;
+  /** when the brand paid; null = not paid yet */
+  paidAt: string | null;
+};
+
+export type MoneyTotals = {
+  /** agreed fee of this month's campaigns that have one */
+  agreedThisMonth: number;
+  /** fees waiting to come in: agreed not paid (sure) + still negotiating (maybe) */
+  expectedLater: number;
+  /** the "sure" part of Expected later */
+  expectedSure: number;
+  /** the "maybe" part of Expected later: fee set, not agreed, not paid */
+  expectedMaybe: number;
+  /** the campaigns behind expectedMaybe — the "still negotiating" count */
+  stillNegotiating: number;
+};
+
+/**
+ * The Money tab's maths, in one pure function so the numbers can never
+ * disagree: "Still negotiating" and its RM figure come from the exact same
+ * cards, and a campaign with no fee, or a paid one, is never counted as
+ * still negotiating.
+ */
+export function moneyTotals(
+  cards: MoneyCard[],
+  now: Date = new Date()
+): MoneyTotals {
+  const sameMonth = (iso: string, ref: Date) => {
+    const d = new Date(iso);
+    return d.getMonth() === ref.getMonth() && d.getFullYear() === ref.getFullYear();
+  };
+  const thisMonth = cards.filter((c) => sameMonth(c.created_at, now));
+  const agreedThisMonth = thisMonth
+    .filter((c) => c.feeAgreed && c.fee != null)
+    .reduce((s, c) => s + (c.fee ?? 0), 0);
+
+  const expectedLaterCards = cards.filter((c) => c.fee != null && c.paidAt == null);
+  const expectedSure = expectedLaterCards
+    .filter((c) => c.feeAgreed)
+    .reduce((s, c) => s + (c.fee ?? 0), 0);
+  const negotiatingCards = expectedLaterCards.filter((c) => !c.feeAgreed);
+  const expectedMaybe = negotiatingCards.reduce((s, c) => s + (c.fee ?? 0), 0);
+  return {
+    agreedThisMonth,
+    expectedLater: expectedSure + expectedMaybe,
+    expectedSure,
+    expectedMaybe,
+    stillNegotiating: negotiatingCards.length,
+  };
+}

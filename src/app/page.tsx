@@ -5,6 +5,7 @@ import Link from "next/link";
 import { supabaseBrowser } from "@/lib/supabaseBrowser";
 import Inbox from "./components/Inbox";
 import MoneyDonut, { type DonutSlice } from "./components/MoneyDonut";
+import { moneyTotals } from "@/lib/money";
 import { LangToggle, useLang } from "@/lib/i18n";
 
 type Deal = {
@@ -138,32 +139,33 @@ export default function Home() {
     const d = new Date(iso);
     return d.getMonth() === ref.getMonth() && d.getFullYear() === ref.getFullYear();
   };
-  const lastMonthRef = new Date(now.getFullYear(), now.getMonth() - 1, 1);
 
   const thisMonth = cards.filter((c) => sameMonth(c.created_at, now));
-  // Agreed, not banked: her deals pay weeks after posting, so this never claims
-  // to be money received.
-  const agreedThisMonth = thisMonth
-    .filter((c) => c.feeAgreed && c.fee != null)
-    .reduce((s, acc) => s + (acc.fee ?? 0), 0);
+  const agreedThisMonthCards = thisMonth.filter((c) => c.feeAgreed && c.fee != null);
+
+  // all the Money tab's RM figures and the still-negotiating count come from
+  // one pure function, so the count can never include a card Expected later
+  // does not (no fee, or paid)
+  const totals = moneyTotals(cards, now);
+  const agreedThisMonth = totals.agreedThisMonth;
+  const expectedSure = totals.expectedSure;
+  const expectedMaybe = totals.expectedMaybe;
+  const expectedLater = totals.expectedLater;
+  const stillOpen = totals.stillNegotiating;
 
   // Paid last month. No payment record exists yet, so paidAt is always null and
   // this stays unknown instead of showing a number that would be a guess.
   const paidCards = cards.filter((c) => c.paidAt != null);
+  const lastMonthRef = new Date(now.getFullYear(), now.getMonth() - 1, 1);
   const receivedLastMonth = paidCards
     .filter((c) => sameMonth(c.paidAt as string, lastMonthRef) && c.fee != null)
     .reduce((s, acc) => s + (acc.fee ?? 0), 0);
   const canShowReceived = paidCards.length > 0;
+  const receivedLastMonthCards = paidCards.filter((c) => sameMonth(c.paidAt as string, lastMonthRef) && c.fee != null);
 
   // Money that may still come in: agreed but not paid (sure), plus fees
   // still being negotiated (maybe). Paid campaigns are out.
   const expectedLaterCards = cards.filter((c) => c.fee != null && c.paidAt == null);
-  const expectedSure = expectedLaterCards.filter((c) => c.feeAgreed).reduce((s, acc) => s + (acc.fee ?? 0), 0);
-  const expectedMaybe = expectedLaterCards.filter((c) => !c.feeAgreed).reduce((s, acc) => s + (acc.fee ?? 0), 0);
-  const expectedLater = expectedSure + expectedMaybe;
-
-  const stillOpen = cards.filter((c) => !c.feeAgreed).length;
-  const agreedThisMonthCards = thisMonth.filter((c) => c.feeAgreed && c.fee != null);
 
   // one colour per campaign, by creation order, the same on every chart;
   // past seven, campaigns fold into a grey "Other"
@@ -194,7 +196,6 @@ export default function Home() {
     }
     return slices;
   };
-  const receivedLastMonthCards = paidCards.filter((c) => sameMonth(c.paidAt as string, lastMonthRef) && c.fee != null);
   const chart =
     metric === "received"
       ? {

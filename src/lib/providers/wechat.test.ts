@@ -21,7 +21,9 @@ function encryptAesEcb(plaintext: Buffer, key: Buffer): Buffer {
   return Buffer.concat([cipher.update(plaintext), cipher.final()]);
 }
 
-/** A fake db that enforces inbox_items.user_id NOT NULL (as 0003 does). */
+/** A fake db that enforces inbox_items.user_id NOT NULL (as 0003 does) and,
+ * when external_id is present, the unique key of migration 0010 on
+ * (connection_id, external_id) — a duplicate insert answers 23505. */
 function fakeDb() {
   const insertedItems: Record<string, unknown>[] = [];
   const connectionsUpserts: Record<string, unknown>[] = [];
@@ -52,15 +54,54 @@ function fakeDb() {
                     }).then(onOk),
                 };
               }
+              if (
+                row.external_id &&
+                insertedItems.some((r) => r.connection_id === row.connection_id && r.external_id === row.external_id)
+              ) {
+                return {
+                  then: (onOk: (v: unknown) => void) =>
+                    Promise.resolve({
+                      data: null,
+                      error: { message: "duplicate key inbox_items_connection_external", code: "23505" },
+                    }).then(onOk),
+                };
+              }
             }
             insertedItems.push(...list);
           }
           pending = { data: list };
           return obj;
         }),
-        upsert: vi.fn((row: Record<string, unknown>) => {
-          if (table === "connections") connectionsUpserts.push(row);
-          pending = { data: [row] };
+        upsert: vi.fn((rows: Record<string, unknown> | Record<string, unknown>[]) => {
+          if (table === "connections") {
+            connectionsUpserts.push(...(Array.isArray(rows) ? rows : [rows]));
+            pending = { data: rows };
+            return obj;
+          }
+          if (table === "inbox_items") {
+            // ignoreDuplicates: skip rows the unique key already covers
+            const list = Array.isArray(rows) ? rows : [rows];
+            for (const row of list) {
+              if (!row.user_id) {
+                return {
+                  then: (onOk: (v: unknown) => void) =>
+                    Promise.resolve({
+                      data: null,
+                      error: { message: "null value in column user_id", code: "23502" },
+                    }).then(onOk),
+                };
+              }
+            }
+            const fresh = list.filter(
+              (row) =>
+                !row.external_id ||
+                !insertedItems.some((r) => r.connection_id === row.connection_id && r.external_id === row.external_id)
+            );
+            insertedItems.push(...fresh);
+            pending = { data: fresh };
+            return obj;
+          }
+          pending = { data: rows };
           return obj;
         }),
         update: vi.fn((patch: Record<string, unknown>) => {
@@ -529,7 +570,9 @@ describe("syncWeChat", () => {
       )
     );
     const err = await syncWeChat(db as never, conn).catch((e) => e);
-    expect((err as Error).message).toContain("user_id");
+    // insertInboxItems falls back to insert() before 0010; that retry is the
+    // one whose NOT NULL failure surfaces
+    expect(String((err as Error)?.message)).toContain("user_id");
     expect(connectionUpdates).toHaveLength(0);
   });
 
@@ -620,5 +663,166 @@ describe("syncWeChat", () => {
     const r = await syncWeChat(db as never, connection());
     expect(r).toEqual({ newItems: 0 });
     expect(insertedItems).toHaveLength(0);
+  });
+
+  it("a getupdates item id is stored as external_id (the dedupe key of 0010)", async () => {
+    const { db, insertedItems } = fakeDb();
+    vi.stubGlobal(
+      "fetch",
+      seeingFetch(() =>
+        getupdatesBody([
+          { message_id: "wx-mid-d1", item_list: [{ type: 1, msg_id: "i-d1", text_item: { text: "hi twice" } }] },
+        ])
+      ).mock
+    );
+    await syncWeChat(db as never, connection());
+    expect(insertedItems[0]).toMatchObject({ external_id: "i-d1" });
+  });
+
+  it("with no item id, the message id plus the item index is the external_id", async () => {
+    const { db, insertedItems } = fakeDb();
+    vi.stubGlobal(
+      "fetch",
+      seeingFetch(() =>
+        getupdatesBody([
+          {
+            message_id: "wx-mid-d6",
+            item_list: [{ type: 1, text_item: { text: "first" } }, { type: 1, text_item: { text: "second" } }],
+          },
+        ])
+      ).mock
+    );
+    await syncWeChat(db as never, connection());
+    expect(insertedItems.map((r) => r.external_id)).toEqual(["wx-mid-d6#0", "wx-mid-d6#1"]);
+  });
+
+  it("with no item id and no message id, the hash fallback is stable", async () => {
+    const { db, insertedItems } = fakeDb();
+    vi.stubGlobal(
+      "fetch",
+      seeingFetch(() =>
+        getupdatesBody([
+          {
+            create_time_ms: 1766000000000,
+            from_user_id: "wx-user-77",
+            item_list: [{ type: 1, text_item: { text: "no ids at all" } }],
+          },
+        ])
+      ).mock
+    );
+    await syncWeChat(db as never, connection());
+    expect(String(insertedItems[0].external_id)).toMatch(/^wx-[0-9a-f]{32}$/);
+    const first = String(insertedItems[0].external_id);
+    await syncWeChat(db as never, connection());
+    expect(insertedItems).toHaveLength(1);
+    expect(String(insertedItems[0].external_id)).toBe(first);
+  });
+
+  it("the same getupdates batch synced twice leaves ONE inbox item", async () => {
+    const { db, insertedItems } = fakeDb();
+    const batch = () =>
+      getupdatesBody([
+        { message_id: "wx-mid-d2", item_list: [{ type: 1, msg_id: "i-d2", text_item: { text: "hello again" } }] },
+      ]);
+    vi.stubGlobal(
+      "fetch",
+      seeingFetch((seen) =>
+        seen.url.pathname.includes("notifystart") ? new Response(JSON.stringify({ ret: 0 })) : batch()
+      ).mock
+    );
+    // two syncs back to back: the second re-reads the feed before the first
+    // saved its cursor (exactly what two concurrent syncs do)
+    await syncWeChat(db as never, connection());
+    await syncWeChat(db as never, connection());
+    expect(insertedItems).toHaveLength(1);
+  });
+
+  it("two syncs started together (Promise.all) leave ONE inbox item", async () => {
+    const { db, insertedItems } = fakeDb();
+    const batch = () =>
+      getupdatesBody([
+        { message_id: "wx-mid-d3", item_list: [{ type: 1, msg_id: "i-d3", text_item: { text: "racing syncs" } }] },
+      ]);
+    vi.stubGlobal(
+      "fetch",
+      seeingFetch((seen) =>
+        seen.url.pathname.includes("notifystart") ? new Response(JSON.stringify({ ret: 0 })) : batch()
+      ).mock
+    );
+    await Promise.all([syncWeChat(db as never, connection()), syncWeChat(db as never, connection())]);
+    expect(insertedItems).toHaveLength(1);
+  });
+
+  it("a half-applied 0010 (column but no unique constraint) degrades to the plain insert", async () => {
+    // PostgREST's upsert would fail with Postgres's "no unique or exclusion
+    // constraint matching the ON CONFLICT specification" — the app must fall
+    // back, not break the WeChat sync for everyone
+    const { db, insertedItems } = fakeDb();
+    const from = db.from;
+    db.from = (table: string) => {
+      const obj = from(table) as Record<string, unknown>;
+      if (table === "inbox_items") {
+        obj.upsert = vi.fn(() => ({
+          then: (onOk: (v: unknown) => void) =>
+            Promise.resolve({
+              data: null,
+              error: {
+                message: 'there is no unique or exclusion constraint matching the ON CONFLICT specification',
+                code: "42P10",
+              },
+            }).then(onOk),
+        }));
+      }
+      return obj;
+    };
+    vi.stubGlobal(
+      "fetch",
+      seeingFetch(() =>
+        getupdatesBody([
+          { message_id: "wx-mid-d7", item_list: [{ type: 1, msg_id: "i-d7", text_item: { text: "half applied" } }] },
+        ])
+      ).mock
+    );
+    const r = await syncWeChat(db as never, connection());
+    expect(r).toEqual({ newItems: 1 });
+    expect(insertedItems).toHaveLength(1);
+  });
+
+  it("before 0010 (no external_id column) the insert falls back and still stores", async () => {
+    // a db whose inbox_items has no external_id column: every insert naming
+    // it fails with a column error, the retry without it lands
+    const { db, insertedItems } = fakeDb();
+    const from = db.from;
+    const insertOf = (table: string) => from(table).insert as (rows: unknown) => unknown;
+    db.from = (table: string) => {
+      const obj = from(table) as Record<string, unknown>;
+      if (table === "inbox_items") {
+        obj.upsert = vi.fn((rows: Record<string, unknown>[]) => {
+          if (rows.some((r) => "external_id" in r)) {
+            return {
+              then: (onOk: (v: unknown) => void) =>
+                Promise.resolve({
+                  data: null,
+                  error: { message: 'column "external_id" of relation "inbox_items" does not exist', code: "42703" },
+                }).then(onOk),
+            };
+          }
+          return insertOf(table)(rows);
+        });
+      }
+      return obj;
+    };
+    vi.stubGlobal(
+      "fetch",
+      seeingFetch(() =>
+        getupdatesBody([
+          { message_id: "wx-mid-d5", item_list: [{ type: 1, msg_id: "i-d5", text_item: { text: "old schema" } }] },
+        ])
+      ).mock
+    );
+    const r = await syncWeChat(db as never, connection());
+    expect(r).toEqual({ newItems: 1 });
+    expect(insertedItems).toHaveLength(1);
+    expect(insertedItems[0]).not.toHaveProperty("external_id");
   });
 });
