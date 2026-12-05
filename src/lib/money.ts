@@ -73,11 +73,20 @@ export function formatRM(n: number): string {
 /** The few figures the Money tab shows, computed from the home page's cards. */
 export type MoneyCard = {
   id: string;
+  /** the campaign (client) name, for the search and the donut labels */
+  client_name: string;
   /** the latest price total (main fee + agreed add-ons); null when no fee yet */
   fee: number | null;
   /** the latest price row's status is "agreed" */
   feeAgreed: boolean;
-  /** the campaign's creation date, for the month bucket */
+  /**
+   * When the current price was agreed: the latest price's sentAt (the message
+   * that named the price), as GET /api/deals/:id reports it. Null when there
+   * is no price message — moneyTotals then falls back to the campaign's
+   * created_at.
+   */
+  agreedAt?: string | null;
+  /** the campaign's creation date */
   created_at: string;
   /** when the brand paid; null = not paid yet */
   paidAt: string | null;
@@ -85,9 +94,108 @@ export type MoneyCard = {
   paidAmount?: number | null;
 };
 
+/** The Money tab's date-range presets, in the order the chips show them. */
+export const MONEY_PRESETS = ["this_month", "last_month", "last3", "this_year", "all_time", "custom"] as const;
+export type MoneyPreset = (typeof MONEY_PRESETS)[number];
+
+export type MoneyRange = {
+  /** inclusive first day, local midnight; null = All time (no start) */
+  from: Date | null;
+  /** inclusive last day, local end-of-day; null = All time (no end) */
+  to: Date | null;
+  preset: MoneyPreset;
+};
+
+/**
+ * The date range behind a preset, as local days. Month and year arithmetic
+ * goes through Date's own rollover (new Date(y, m + 1, 0) is the last day of
+ * month m), so 31 Dec → Jan and leap-year February come out right.
+ */
+export function rangeOf(preset: MoneyPreset, now: Date = new Date()): MoneyRange {
+  const y = now.getFullYear();
+  const m = now.getMonth();
+  const startOf = (year: number, month: number) => new Date(year, month, 1, 0, 0, 0, 0);
+  const endOf = (year: number, month: number) => {
+    const d = new Date(year, month + 1, 0, 23, 59, 59, 999);
+    return d;
+  };
+  switch (preset) {
+    case "this_month":
+      return { from: startOf(y, m), to: endOf(y, m), preset };
+    case "last_month":
+      return { from: startOf(y, m - 1), to: endOf(y, m - 1), preset };
+    case "last3":
+      return { from: startOf(y, m - 2), to: endOf(y, m), preset };
+    case "this_year":
+      return { from: startOf(y, 0), to: endOf(y, 11), preset };
+    case "all_time":
+    case "custom":
+      return { from: null, to: null, preset };
+  }
+}
+
+/** The state the Money tab keeps in the URL hash, #money?range=last3&q=bloom. */
+export type MoneyQuery = {
+  preset: MoneyPreset;
+  /** custom range days, "YYYY-MM-DD"; null unless preset === "custom" */
+  from: string | null;
+  to: string | null;
+  /** campaign-name search; "" = no filter */
+  q: string;
+};
+
+export const DEFAULT_MONEY_QUERY: MoneyQuery = { preset: "this_month", from: null, to: null, q: "" };
+
+const DAY = /^\d{4}-\d{2}-\d{2}$/;
+
+/**
+ * Read the Money tab's selection out of a URL hash. Any bad value falls back
+ * to This month with no search — a shared link with a typo can never break
+ * the page, and a custom range whose To is before its From falls back too.
+ */
+export function parseMoneyHash(hash: string): MoneyQuery {
+  const hashPart = hash.startsWith("#") ? hash.slice(1) : hash;
+  // the tab marker ("money") may be followed by query params, "#money?…"
+  const queryPart = hashPart.split("?")[1] ?? "";
+  if (queryPart === "") return { ...DEFAULT_MONEY_QUERY };
+  let params: URLSearchParams;
+  try {
+    params = new URLSearchParams(queryPart);
+  } catch {
+    return { ...DEFAULT_MONEY_QUERY };
+  }
+  const preset = params.get("range") as MoneyPreset | null;
+  const out: MoneyQuery = { ...DEFAULT_MONEY_QUERY, q: params.get("q") ?? "" };
+  if (preset && (MONEY_PRESETS as readonly string[]).includes(preset)) {
+    out.preset = preset;
+  }
+  if (preset === "custom") {
+    const from = params.get("from");
+    const to = params.get("to");
+    const fromDay = from != null && DAY.test(from) ? new Date(`${from}T00:00:00`) : null;
+    const toDay = to != null && DAY.test(to) ? new Date(`${to}T23:59:59.999`) : null;
+    const validFrom = fromDay != null && !Number.isNaN(fromDay.getTime());
+    const validTo = toDay != null && !Number.isNaN(toDay.getTime());
+    // at least one usable day, and From never after To — anything else is not a
+    // range worth sharing, so it lands on This month like any other bad value
+    if (validFrom || validTo) {
+      if (validFrom && validTo && (fromDay as Date).getTime() > (toDay as Date).getTime()) {
+        out.preset = "this_month";
+      } else {
+        out.preset = "custom";
+        out.from = validFrom ? from : null;
+        out.to = validTo ? to : null;
+      }
+    } else {
+      out.preset = "this_month";
+    }
+  }
+  return out;
+}
+
 export type MoneyTotals = {
-  /** agreed fee of this month's campaigns that have one */
-  agreedThisMonth: number;
+  /** agreed fee of the campaigns agreed in the selected range */
+  agreed: number;
   /** fees waiting to come in: agreed not paid (sure) + still negotiating (maybe) */
   expectedLater: number;
   /** the "sure" part of Expected later */
@@ -96,8 +204,24 @@ export type MoneyTotals = {
   expectedMaybe: number;
   /** the campaigns behind expectedMaybe — the "still negotiating" count */
   stillNegotiating: number;
-  /** what the brand has actually paid (paid_amount, falling back to the fee) */
+  /** what the brand actually paid inside the selected range (paid_amount ?? fee) */
   received: number;
+  /** the cards behind the Received donut (paid in the range) */
+  receivedCards: MoneyCard[];
+  /** the cards behind the Agreed donut (agreed in the range) */
+  agreedCards: MoneyCard[];
+  /** the cards behind the Expected-later donut (not paid, fee set) */
+  expectedLaterCards: MoneyCard[];
+};
+
+export type MoneyScope = {
+  /** the range's inclusive local bounds; null = unbounded (All time) */
+  from: Date | null;
+  to: Date | null;
+  /** campaign-name filter, case-insensitive substring; "" = all */
+  query?: string;
+  /** the "today" the range was resolved against; reserved for callers that pass it */
+  now?: Date;
 };
 
 /**
@@ -106,37 +230,48 @@ export type MoneyTotals = {
  * cards, and a campaign with no fee, or a paid one, is never counted as
  * still negotiating. A paid card with neither paid_amount nor fee counts as
  * 0 toward Received, never as negotiating.
+ *
+ * Received counts payments made inside the range; Agreed counts campaigns
+ * whose current price is agreed and whose agreed date (the latest price's
+ * sentAt, falling back to the campaign's creation) falls inside it. Expected
+ * later is money still to come — it ignores the dates entirely and follows
+ * only the search. Every list and figure here is narrowed by the search.
  */
-export function moneyTotals(
-  cards: MoneyCard[],
-  now: Date = new Date()
-): MoneyTotals {
-  const sameMonth = (iso: string, ref: Date) => {
-    const d = new Date(iso);
-    return d.getMonth() === ref.getMonth() && d.getFullYear() === ref.getFullYear();
+export function moneyTotals(cards: MoneyCard[], scope: MoneyScope): MoneyTotals {
+  const { from, to, query } = scope;
+  const inRange = (iso: string) => {
+    const t = new Date(iso).getTime();
+    return (from == null || t >= from.getTime()) && (to == null || t <= to.getTime());
   };
-  const thisMonth = cards.filter((c) => sameMonth(c.created_at, now));
-  const agreedThisMonth = thisMonth
-    .filter((c) => c.feeAgreed && c.fee != null)
-    .reduce((s, c) => s + (c.fee ?? 0), 0);
+  const search = (query ?? "").trim().toLowerCase();
+  const scoped = search === "" ? cards : cards.filter((c) => c.client_name.toLowerCase().includes(search));
 
-  const expectedLaterCards = cards.filter((c) => c.fee != null && c.paidAt == null);
+  // what actually came in inside the range: the stored paid amount when there
+  // is one (0011), the fee for campaigns marked paid before it stored amounts
+  const receivedCards = scoped.filter((c) => c.paidAt != null && inRange(c.paidAt));
+  const received = receivedCards.reduce((s, c) => s + (c.paidAmount ?? c.fee ?? 0), 0);
+
+  const agreedCards = scoped.filter(
+    (c) => c.feeAgreed && c.fee != null && inRange(c.agreedAt ?? c.created_at)
+  );
+  const agreed = agreedCards.reduce((s, c) => s + (c.fee ?? 0), 0);
+
+  // money still to come does NOT depend on the range — only the search narrows it
+  const expectedLaterCards = scoped.filter((c) => c.fee != null && c.paidAt == null);
   const expectedSure = expectedLaterCards
     .filter((c) => c.feeAgreed)
     .reduce((s, c) => s + (c.fee ?? 0), 0);
   const negotiatingCards = expectedLaterCards.filter((c) => !c.feeAgreed);
   const expectedMaybe = negotiatingCards.reduce((s, c) => s + (c.fee ?? 0), 0);
-  // what actually came in: the stored paid amount when there is one (0011),
-  // the fee for campaigns marked paid before it stored amounts
-  const received = cards
-    .filter((c) => c.paidAt != null)
-    .reduce((s, c) => s + (c.paidAmount ?? c.fee ?? 0), 0);
   return {
-    agreedThisMonth,
+    agreed,
+    received,
     expectedLater: expectedSure + expectedMaybe,
     expectedSure,
     expectedMaybe,
     stillNegotiating: negotiatingCards.length,
-    received,
+    receivedCards,
+    agreedCards,
+    expectedLaterCards,
   };
 }

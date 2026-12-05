@@ -81,12 +81,18 @@ const RUN_B = `${Date.now().toString(36)}${Math.random().toString(36).slice(2)}`
 // The phone_number_id the signed events carry (pn-lc-1) lives in the spec;
 // only the conversation id is the mock's ----
 const LC_CONV_ID = "kc-lc-1";
+// The Money tab buckets Agreed by the date of the message that named the
+// price, so the whole story has to sit in the current month whatever day the
+// suite runs: the timestamps are minutes ago (not days, which could cross a
+// month edge), keeping the first/rate/counter order
+const LC_WA_T0 = Math.floor(Date.now() / 1000) - 600;
+const lcWaTs = (offsetSec) => String(LC_WA_T0 + offsetSec);
 // what a Yes import reads: the first message only at step 1, then the
 // creator's rate and the brand's counter join at step 2 (the live events
 // deliver those two; the history mirrors what Kapso would serve)
-const LC_WA_FIRST = { id: "lc-wa-0", timestamp: "1795574400", text: "Hi Mei, 1 IG reel for RM300 can?", direction: "inbound" };
-const LC_WA_RATE = { id: "lc-wa-1", timestamp: "1795574500", text: "my rate is RM500 for a reel", direction: "outbound" };
-const LC_WA_COUNTER = { id: "lc-wa-2", timestamp: "1795574560", text: "budget tight, RM450 final?", direction: "inbound" };
+const LC_WA_FIRST = { id: "lc-wa-0", timestamp: lcWaTs(0), text: "Hi Mei, 1 IG reel for RM300 can?", direction: "inbound" };
+const LC_WA_RATE = { id: "lc-wa-1", timestamp: lcWaTs(100), text: "my rate is RM500 for a reel", direction: "outbound" };
+const LC_WA_COUNTER = { id: "lc-wa-2", timestamp: lcWaTs(160), text: "budget tight, RM450 final?", direction: "inbound" };
 function lcWaHistory() {
   return scenario.step >= 2 ? [LC_WA_FIRST, LC_WA_RATE, LC_WA_COUNTER] : [LC_WA_FIRST];
 }
@@ -110,15 +116,18 @@ function lcWechatFeed() {
 const LC_IG_ACCOUNT = "17800000000000029";
 const LC_IG_PEER = "17800000000000013";
 const LC_IG_CONV = "t-17900000000000003";
+// today, so the agreed price's own date sits inside This month whatever day
+// the suite runs (see the WhatsApp timestamps above)
+const LC_IG_TODAY = new Date().toISOString().slice(0, 10);
 const LC_IG_MESSAGES = [
-  { id: "lc-ig-1", from: LC_IG_PEER, to: LC_IG_ACCOUNT, created_time: "2026-12-04T09:00:00+0000", message: "can add 1 IG story? extra story RM150" },
-  { id: "lc-ig-2", from: LC_IG_ACCOUNT, to: LC_IG_PEER, created_time: "2026-12-04T09:10:00+0000", message: "ok can RM150 for the story" },
+  { id: "lc-ig-1", from: LC_IG_PEER, to: LC_IG_ACCOUNT, created_time: `${LC_IG_TODAY}T09:00:00+0000`, message: "can add 1 IG story? extra story RM150" },
+  { id: "lc-ig-2", from: LC_IG_ACCOUNT, to: LC_IG_PEER, created_time: `${LC_IG_TODAY}T09:10:00+0000`, message: "ok can RM150 for the story" },
 ];
 const LC_IG_PROFILE = { username: "lifecycle_brand", name: "Lifecycle Brand", is_user_follow_business: false, is_business_follow_user: false };
 // the lifecycle conversation enters the conversation list from step 4
 function conversations() {
   if (scenario.name !== "lifecycle" || scenario.step < 4) return GRAPH.conversations;
-  return [{ id: LC_IG_CONV, updated_time: "2026-12-04T09:00:00+0000" }, ...GRAPH.conversations];
+  return [{ id: LC_IG_CONV, updated_time: `${LC_IG_TODAY}T09:00:00+0000` }, ...GRAPH.conversations];
 }
 function graphMessages(convId) {
   if (scenario.name === "lifecycle" && convId === LC_IG_CONV) return LC_IG_MESSAGES;
