@@ -9,7 +9,7 @@ BriefCheck turns a messy client chat into a live record of what was actually agr
 Status on 5 Dec: **Built** = in the code on `main`. **Tested live** = used on the live deploy.
 
 1. **Getting chats in** — Built:
-   - Synced chats from the Inbox (Instagram, WhatsApp Business, WeChat ClawBot), see [Channels](#channels). The connections themselves (Instagram, WhatsApp, WeChat) live in their own **Apps** tab on the home page, addressable as `#apps`; each connected app has a Disconnect button (inline confirm; campaigns and notes stay); an account already linked to another BriefCheck user is refused with a clear message. Signing out lands on the sign-in page.
+   - Synced chats from the Inbox (Instagram, WhatsApp Business, WeChat ClawBot), see [Channels](#channels). The connections themselves (Instagram, WhatsApp, WeChat) live in their own **Apps** tab on the home page, addressable as `#apps`; each app can hold several accounts (+ Add another account / number), each with its own Disconnect (inline confirm; campaigns and notes stay); an account already linked to another BriefCheck user is refused with a clear message. Signing out lands on the sign-in page.
    - **Chat screenshots on a campaign** (Xiaohongshu or any app): up to 8 at a time, read by ILMU; only the messages not already saved in that campaign are added.
    - Pasted text or a WhatsApp .txt export (`/import`, no longer linked from the home page).
 2. **Deal ledger** — Built: every term tagged Proposed / Agreed / Rejected / Unclear, linked to its source message. A term whose quote is not found in its message is dropped (quote check). Terms can be edited by hand; fee and date rows show their earlier values as history. Tap or hover a term name (Fee, Usage rights, Payment terms…) to see what it means.
@@ -44,12 +44,12 @@ BriefCheck only reads chats the creator gives it and never sends anything; she a
 ## Known limits
 
 - **One account, one BriefCheck user.** A social account linked to one BriefCheck user cannot be connected by another, even after the first user disconnects it (freeing it would need a schema change).
-- **Instagram, several accounts.** Every account shared at the Instagram login is connected and its handle listed on the Apps card. There is no "Add another account" button and no per-account Disconnect: to add an account, Disconnect and connect again, sharing all accounts. Disconnect removes all of them.
+- **Several accounts per app.** Instagram and WeChat have "+ Add another account", WhatsApp Business has "+ Add another number". Each account gets its own line and Disconnect; "Disconnect all" appears with two or more. For a second Instagram account, Meta's login may reuse the account already signed in, so log out of Instagram in that browser first (the card says so).
 - **Instagram testers.** See the notice above: only people with a role on the Meta app until App Review.
 - **Sign-in.** Google or Instagram only (no email or password). Instagram sign-in is untested for people without a role on the Meta app; pilot users should use Google.
-- **WhatsApp Business.** One number per user in practice (Connect picks up the first number in Kapso). No groups. 14-day keep-alive.
-- **WeChat.** One ClawBot at a time: every new QR scan ends the previous scan's session (seen live on 5 Dec), so do not re-scan once connected. Only one-on-one messages she sends or forwards to her own ClawBot are read (no groups); WeChat has no official way to read her other chats. Disconnect stops reading; there is no logout call, and connecting again means a new scan and a new ClawBot chat.
-- **Disconnect** keeps campaigns, chats and notes. Chat cards still waiting for Yes/No from a disconnected app are hidden until she connects it again.
+- **WhatsApp Business.** No groups. 14-day keep-alive. A second number goes through a new Kapso setup link.
+- **WeChat.** Scanning the same WeChat account again ends its earlier session (seen live on 5 Dec), so do not re-scan an account that is connected. "+ Add another account" is for a different WeChat account and keeps the others; a plain Connect or Reconnect scan replaces them. Only one-on-one messages she sends or forwards to her own ClawBot are read (no groups); WeChat has no official way to read her other chats. Notes show one card per sender once migration 0012 is run (before it, one card per connection). Disconnect stops reading; there is no logout call, and connecting again means a new scan and a new ClawBot chat.
+- **Disconnect** (one account, or all of an app's accounts) keeps campaigns, chats and notes. Chat cards still waiting for Yes/No from a disconnected app are hidden until she connects it again.
 - **Sync timing.** Instagram is synced when the Inbox opens, on Sync now (at most once a minute per account) and by a daily cron at 03:00 UTC. WeChat is checked on every Sync now and when the Inbox opens. WhatsApp arrives in real time through Kapso webhooks.
 
 ## Design guarantees
@@ -82,6 +82,7 @@ Next.js (App Router) on Vercel (region Singapore) · Supabase auth and Postgres 
    - `0009_term_addon.sql` (add-on fee rows)
    - `0010_inbox_item_external_id.sql` (no duplicate WeChat notes when two syncs overlap)
    - `0011_deal_paid_amount.sql` (amount paid, for the Money tab)
+   - `0012_inbox_item_sender.sql` (who sent each WeChat note; one inbox card per sender; the app works without it)
 4. `node scripts/seed-demo.mjs` to add the labelled demo deal.
 5. `npm test` for the unit tests (redaction, quote check, money maths, parsers, brand signals, campaign matching, summaries). `npm run typecheck` and `npm run lint` before every commit. `npm run e2e` (Playwright; ILMU and Kapso mocked; uses the Supabase keys in `.env.local` and a throwaway `@briefcheck.test` user that it deletes afterwards). `npm run model-test` (real chats in `.realchats/`, never committed; scored against `.realchats/expected.json`).
 
