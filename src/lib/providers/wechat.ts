@@ -378,6 +378,13 @@ export async function syncWeChat(db: SupabaseClient, connection: ConnectionRow):
   } catch (e) {
     // the server holds the poll open when nothing is new: not an error
     if (e instanceof Error && (e.name === "TimeoutError" || e.name === "AbortError")) {
+      // the poll DID run: stamp the connection so a working one with nothing
+      // new reads as synced (syncedAgo), not "Not synced yet" — the cursor
+      // stays unchanged, so nothing replays on the next poll
+      await db
+        .from("connections")
+        .update({ last_synced_at: new Date().toISOString() })
+        .eq("id", connection.id);
       return { newItems: 0 };
     }
     throw e;

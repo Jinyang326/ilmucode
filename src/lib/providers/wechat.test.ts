@@ -535,7 +535,7 @@ describe("syncWeChat", () => {
     expect(callTo(calls, "getupdates").url.host).toBe(new URL(ILINK_API_URL).host);
   });
 
-  it("treats a getupdates timeout as no new messages, cursor unchanged", async () => {
+  it("treats a getupdates timeout as no new messages, and stamps last_synced_at without touching the cursor", async () => {
     const { db, connectionUpdates } = fakeDb();
     vi.stubGlobal(
       "fetch",
@@ -545,7 +545,15 @@ describe("syncWeChat", () => {
     );
     const r = await syncWeChat(db as never, connection({ sync_cursor: "cursor-made-up" }));
     expect(r).toEqual({ newItems: 0 });
-    expect(connectionUpdates).toHaveLength(0);
+    // the poll ran, so the connection reads as synced, not "Not synced yet"
+    // (live 5 Dec: an active connection never recorded a sync and the page
+    // read that as failing); the cursor stays unchanged so nothing replays
+    expect(connectionUpdates).toHaveLength(1);
+    expect(connectionUpdates[0]).toMatchObject({
+      patch: { last_synced_at: expect.any(String) },
+      filters: [["id", "conn-1"]],
+    });
+    expect("sync_cursor" in connectionUpdates[0].patch).toBe(false);
   });
 
   it("downloads, decrypts and OCRs image items into masked inbox items", async () => {
