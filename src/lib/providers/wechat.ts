@@ -9,7 +9,7 @@
  * fast.
  */
 
-import { createDecipheriv, randomBytes } from "node:crypto";
+import { createDecipheriv, createHash, randomBytes } from "node:crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { open as openSecret, seal } from "../secretBox";
 import { redact } from "../redact";
@@ -209,6 +209,8 @@ type MessageItem = {
 type WeixinMessage = {
   message_id?: string;
   create_time_ms?: number;
+  /** the sender's id, when iLink names one (message-level, not per item) */
+  from_user_id?: string;
   item_list?: MessageItem[];
 };
 type GetUpdatesResp = {
@@ -263,6 +265,68 @@ async function downloadCdn(url: string): Promise<Buffer | null> {
 }
 
 /**
+ * The stable external id of one inbox item: the item's own id, else the
+ * message's id with the item's position ("mid#0"), else a hash of the
+ * message's identity (who sent it, when, what it holds). Two syncs reading
+ * the same message compute the same id, so the unique key dedupes them.
+ */
+function itemId(msg: WeixinMessage, item: MessageItem, itemIndex: number): string {
+  if (item.msg_id) return item.msg_id;
+  if (msg.message_id) return `${msg.message_id}#${itemIndex}`;
+  return stableItemId(msg, item);
+}
+
+/**
+ * A stable id for an item iLink gave no id at all: a hash of the message's
+ * own identity. from_user_id is a message-level field, so it is read here
+ * from the message, not the item.
+ */
+function stableItemId(msg: WeixinMessage, item: MessageItem): string {
+  const who = msg.from_user_id ?? "";
+  const when = String(msg.create_time_ms ?? "");
+  const what = item.text_item?.text ?? item.file_item?.file_name ?? item.image_item?.media?.full_url ?? "";
+  return `wx-${createHash("sha256").update(`${who}|${when}|${what}`).digest("hex").slice(0, 32)}`;
+}
+
+/**
+ * Insert inbox items with their external id, deduped by the unique key
+ * (migration 0010): two syncs running at the same time both read the feed
+ * before either saves its cursor, and only one of the inserts lands.
+ * Before 0010 the column does not exist: the insert is retried without
+ * external_id (same pattern as insertTerms / insertMessages).
+ */
+async function insertInboxItems(
+  db: SupabaseClient,
+  connection: ConnectionRow,
+  items: { kind: "text" | "image" | "file"; maskedText: string; externalId: string }[]
+): Promise<void> {
+  const rows = items.map((i) => ({
+    user_id: connection.user_id,
+    connection_id: connection.id,
+    kind: i.kind,
+    masked_text: i.maskedText,
+    external_id: i.externalId,
+  }));
+  const { error } = await db
+    .from("inbox_items")
+    .upsert(rows, { onConflict: "connection_id,external_id", ignoreDuplicates: true });
+  if (!error) return;
+  // before 0010 (no external_id column), or a half-applied 0010 (the column
+  // exists but the unique constraint does not, so Postgres cannot infer the
+  // ON CONFLICT target): fall back to the plain insert
+  if (!/external_id|inbox_items_connection_external|unique or exclusion constraint/i.test(error.message)) {
+    // a real storage error: the cursor stays unchanged, the next sync retries
+    throw new Error(error.message);
+  }
+  // before 0010: no external_id column, no unique key — nothing to dedupe on
+  const { error: retryErr } = await db.from("inbox_items").insert(rows.map(({ external_id, ...rest }) => {
+    void external_id;
+    return rest;
+  }));
+  if (retryErr) throw new Error(retryErr.message);
+}
+
+/**
  * One sync step for a wechat connection: a single getupdates poll with the
  * stored cursor (8 s; a timeout means "no new messages", like the package),
  * then each item she sent to her own bot becomes a masked inbox item. A
@@ -312,13 +376,17 @@ export async function syncWeChat(db: SupabaseClient, connection: ConnectionRow):
     throw new Error(`ilink getupdates failed: ${resp.errmsg ?? code}`);
   }
 
-  const items: { kind: "text" | "image" | "file"; maskedText: string }[] = [];
+  const items: { kind: "text" | "image" | "file"; maskedText: string; externalId: string }[] = [];
   for (const msg of (resp.msgs ?? []).slice(0, MAX_ITEMS_PER_SYNC)) {
-    for (const item of msg.item_list ?? []) {
+    for (const [itemIndex, item] of (msg.item_list ?? []).entries()) {
       try {
+        // the item's stable id for dedupe: the item's own id, else the
+        // message's id with the item's position, else a hash of what makes
+        // the item itself (who, when, what)
+        const externalId = itemId(msg, item, itemIndex);
         // text: mask in code before anything is stored
         if (item.type === 1 && item.text_item?.text) {
-          items.push({ kind: "text", maskedText: redact(item.text_item.text).text });
+          items.push({ kind: "text", maskedText: redact(item.text_item.text).text, externalId });
           continue;
         }
         // image: download, decrypt, OCR with the Xiaohongshu screenshot path
@@ -336,7 +404,7 @@ export async function syncWeChat(db: SupabaseClient, connection: ConnectionRow):
               : null;
           const image = key ? decryptAesEcb(bytes, key) : bytes;
           const transcript = await readScreenshot(getIlmuConfig(), image.toString("base64"), imageMime(image));
-          items.push({ kind: "image", maskedText: redact(transcript).text });
+          items.push({ kind: "image", maskedText: redact(transcript).text, externalId });
           continue;
         }
         // file: .txt becomes text, anything else is skipped
@@ -347,7 +415,7 @@ export async function syncWeChat(db: SupabaseClient, connection: ConnectionRow):
           if (!bytes) continue;
           const key = item.file_item.media.aes_key ? parseAesKey(item.file_item.media.aes_key) : null;
           const text = (key ? decryptAesEcb(bytes, key) : bytes).toString("utf8");
-          items.push({ kind: "file", maskedText: redact(text).text });
+          items.push({ kind: "file", maskedText: redact(text).text, externalId });
         }
       } catch (e) {
         // one broken item must not block the queue; log without content
@@ -357,15 +425,7 @@ export async function syncWeChat(db: SupabaseClient, connection: ConnectionRow):
   }
 
   if (items.length > 0) {
-    const { error } = await db.from("inbox_items").insert(
-      items.map((i) => ({
-        user_id: connection.user_id,
-        connection_id: connection.id,
-        kind: i.kind,
-        masked_text: i.maskedText,
-      }))
-    );
-    if (error) throw new Error(error.message); // cursor stays unchanged: retry
+    await insertInboxItems(db, connection, items);
   }
 
   // save the new cursor after a good insert, so nothing replays

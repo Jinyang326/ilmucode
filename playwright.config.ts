@@ -63,6 +63,9 @@ export default defineConfig({
         META_APP_SECRET: "e2e-secret",
         INSTAGRAM_LOGIN_URL: "http://127.0.0.1:4010/insta-login",
         CONNECTION_SECRET: "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=",
+        // the mock serves the WeChat iLink bot API too (getupdates /
+        // notifystart), so the WeChat sync never leaves the machine
+        ILINK_API_URL: "http://127.0.0.1:4010",
         // the mock serves the Kapso message history too; a fixed made-up
         // webhook secret signs the e2e events (hex HMAC-SHA256 of the body)
         KAPSO_API_URL: "http://127.0.0.1:4010",
