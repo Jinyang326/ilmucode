@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { coverageGaps } from "@/lib/chatImport";
 import { loadDeal } from "@/lib/dealAccess";
 import { currentTerms } from "@/lib/currentTerms";
+import { latestPrice } from "@/lib/latestPrice";
 import { alertsForRows } from "@/lib/alerts";
 import { groupSources } from "@/lib/messageSources";
 
@@ -52,10 +53,24 @@ export async function GET(
       (card.data ?? []).map((c) => ({ item: c.item as string, amount: Number(c.amount) }))
     );
 
-    // the last price talked about: the current fee row (latest by the message
-    // it came from) with its status, and the earlier amounts on the same line
-    const feeRow = grouped.current.find((t) => t.kind === "fee");
-    const latestPrice = feeRow
+    // the last price talked about: the current main fee row (latest by the
+    // message it came from) with its status, the earlier amounts on the same
+    // line, and the add-on fees on top of it — total = main fee + agreed add-ons
+    const currentFees = grouped.current.filter((t) => t.kind === "fee");
+    const price = latestPrice(
+      currentFees.map((t) => ({
+        id: t.id as string,
+        kind: t.kind,
+        addon: t.addon === true,
+        amount: t.amount,
+        description: t.description as string,
+        status: t.status as string,
+      }))
+    );
+    // feeRow is the full current main fee row, with the join fields the card shows
+    const feeRow = currentFees.find((t) => t.addon !== true) ?? null;
+    const feeHistory = feeRow ? grouped.historyOf(feeRow) : [];
+    const latestPricePayload = feeRow
       ? {
           termId: feeRow.id as string,
           amount: feeRow.amount != null ? Number(feeRow.amount) : null,
@@ -63,12 +78,26 @@ export async function GET(
           status: feeRow.status as string,
           quote: feeRow.quote as string,
           sentAt: feeRow.messages ? (feeRow.messages.sent_at as string) : (feeRow.created_at as string),
-          earlier: grouped.historyOf(feeRow).map((h) => ({
+          earlier: feeHistory.map((h) => ({
             amount: h.amount != null ? Number(h.amount) : null,
             description: h.description as string,
           })),
+          addons: price.addons,
+          total: price.total,
         }
-      : null;
+      : price.addons.length > 0 || price.total != null
+        ? {
+            termId: price.addons[0]?.termId ?? "",
+            amount: null,
+            description: "",
+            status: "",
+            quote: "",
+            sentAt: "",
+            earlier: [],
+            addons: price.addons,
+            total: price.total,
+          }
+        : null;
 
     // what was added to this campaign, as items she can delete; a synced
     // chat is named after the person and the app it came from
@@ -110,7 +139,7 @@ export async function GET(
       terms: rows,
       termHistory: Object.fromEntries(historyOf),
       alerts,
-      latestPrice,
+      latestPrice: latestPricePayload,
       sources,
       coverage: {
         app: deal.app_source,

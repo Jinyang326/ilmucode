@@ -98,6 +98,49 @@ describe("ledgerLists", () => {
     expect(open).toEqual(["a video", "No amount given yet", "Usage rights not discussed", "Payment date not discussed"]);
   });
 
+  it("an agreed add-on is listed under Agreed after the main fee as '+ RM150 - extra story'", () => {
+    const terms = [
+      t({ kind: "fee", description: "package for 1 reel + 2 stories", status: "agreed", amount: 800, created_at: "2026-12-01T10:00:00Z" }),
+      t({ kind: "fee", description: "extra story", status: "agreed", amount: 150, addon: true, created_at: "2026-12-02T10:00:00Z" }),
+    ];
+    const { agreed, open } = ledgerLists(terms, { ...none, fee: true });
+    expect(agreed).toEqual([
+      "RM800 - package for 1 reel + 2 stories",
+      "+ RM150 - extra story",
+    ]);
+    expect(open).toEqual(["Usage rights not discussed", "Payment date not discussed"]);
+  });
+
+  it("a pending add-on is listed under Still open, not Agreed", () => {
+    const terms = [
+      t({ kind: "fee", description: "package for 1 reel + 2 stories", status: "agreed", amount: 800, created_at: "2026-12-01T10:00:00Z" }),
+      t({ kind: "fee", description: "raw files", status: "proposed", amount: 200, addon: true, created_at: "2026-12-02T10:00:00Z" }),
+    ];
+    const { agreed, open } = ledgerLists(terms, { ...none, fee: true });
+    expect(agreed).toEqual(["RM800 - package for 1 reel + 2 stories"]);
+    expect(open).toEqual(["raw files", "Usage rights not discussed", "Payment date not discussed"]);
+  });
+
+  it("an add-on whose description already holds the amount gets only the '+' prefix", () => {
+    const terms = [
+      t({ kind: "fee", description: "RM150 for the extra story", status: "agreed", amount: 150, addon: true, created_at: "2026-12-02T10:00:00Z" }),
+    ];
+    const { agreed } = ledgerLists(terms, { ...none, fee: true });
+    expect(agreed).toEqual(["+ RM150 for the extra story"]);
+  });
+
+  it("lists the fee under Agreed even when the rows have no addon field (before migration 0009)", () => {
+    // the select is "*" so it works before the addon column exists; the rows
+    // then come back without the field at all
+    const { agreed } = ledgerLists(
+      [
+        { id: "t-1", kind: "fee", description: "fee for the video", status: "agreed", amount: 400, created_at: "2026-12-01T10:00:00Z" },
+      ],
+      { ...none, fee: true }
+    );
+    expect(agreed).toEqual(["RM400 - fee for the video"]);
+  });
+
   it("stops the open list at 5 items", () => {
     const terms = Array.from({ length: 7 }, (_, i) =>
       t({ kind: "deliverable", description: `open item ${i}`, status: "proposed", created_at: `2026-12-01T10:00:0${i}Z` })

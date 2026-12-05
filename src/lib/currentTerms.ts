@@ -2,14 +2,18 @@
  * Current value plus history (display and comparison, no schema change):
  * a deal usually has ONE fee, so the fee rows of a deal form a single
  * negotiation line — the latest row by its source message time is the
- * current value, the earlier rows are its history. Deadline and payment_date
- * instead usually come as SEVERAL different things (draft due, posting date,
- * onsite date): their rows join a line only when they describe the same
- * thing — directly, or by sharing one purpose (posting, onsite, draft) — so
- * different deadlines each stay current. Every other kind passes through
- * unchanged. The deal page shows one row per current term with the history
- * collapsed into a small line, and every ledger comparison (confirm,
- * outcome, before-you-reply) judges against the current rows only.
+ * current value, the earlier rows are its history. A fee marked as an
+ * add-on (something EXTRA on top of the main fee) is NOT part of that line:
+ * each add-on groups with the rows of the same add-on thing on its own
+ * ("RM150 for the extra story" then "RM180 for the extra story"). Deadline
+ * and payment_date instead usually come as SEVERAL different things (draft
+ * due, posting date, onsite date): their rows join a line only when they
+ * describe the same thing — directly, or by sharing one purpose (posting,
+ * onsite, draft) — so different deadlines each stay current. Every other
+ * kind passes through unchanged. The deal page shows one row per current
+ * term with the history collapsed into a small line, and every ledger
+ * comparison (confirm, outcome, before-you-reply) judges against the
+ * current rows only.
  */
 
 import { normalizeForQuoteCheck } from "./quoteCheck";
@@ -62,7 +66,7 @@ export type CurrentTerms<T> = {
   historyOf: (t: T) => T[];
 };
 
-export function currentTerms<T extends { kind: string; description: string }>(
+export function currentTerms<T extends { kind: string; description: string; addon?: boolean | null }>(
   terms: T[],
   timeOf: (t: T) => number
 ): CurrentTerms<T> {
@@ -72,7 +76,20 @@ export function currentTerms<T extends { kind: string; description: string }>(
     const ofKind = terms.filter((t) => t.kind === kind);
     if (ofKind.length === 0) continue;
     if (kind === "fee") {
-      for (const t of ofKind) lineOf.set(t, ofKind);
+      // an add-on fee (something EXTRA on top of the main fee) is not part of
+      // the main fee line: each add-on forms its own line with the rows of
+      // the same add-on thing ("RM150 for the extra story" -> "RM180 for the
+      // extra story"), so a re-priced add-on replaces its own earlier price
+      // and never the campaign price
+      const mainLine = ofKind.filter((t) => t.addon !== true);
+      for (const t of mainLine) lineOf.set(t, mainLine);
+      const addonLines: T[][] = [];
+      for (const t of ofKind.filter((t) => t.addon === true)) {
+        const line = addonLines.find((l) => l.some((m) => sameThing(m.description, t.description)));
+        if (line) line.push(t);
+        else addonLines.push([t]);
+      }
+      for (const l of addonLines) for (const t of l) lineOf.set(t, l);
       continue;
     }
     // deadline and payment_date: rows join a line only when they describe the

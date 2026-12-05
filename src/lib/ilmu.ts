@@ -12,7 +12,7 @@
 import { z } from "zod";
 import { checkQuote } from "./quoteCheck";
 import { dedupeTerms, sameThing } from "./termDedupe";
-import { settleStatus, settleWithDictionary, amountFromQuote, messageHoldsPrice } from "./termStatus";
+import { settleStatus, settleWithDictionary, amountFromQuote, messageHoldsPrice, decisionNamesOtherPrice } from "./termStatus";
 
 export const MODEL_PRIMARY = process.env.ILMU_MODEL_PRIMARY ?? "ilmu-glm-5.3-flash";
 export const MODEL_FALLBACK = process.env.ILMU_MODEL_FALLBACK ?? "ilmu-v3.1";
@@ -42,6 +42,7 @@ const ExtractionSchema = z.object({
       quote: z.string().min(1),
       status: z.enum(["proposed", "agreed", "rejected", "unclear"]),
       amount: z.number().nullable().optional(),
+      addon: z.boolean().optional(),
       sourceMessageIndex: z.number().int().nonnegative(),
       decidedInMessageIndex: z.number().int().nonnegative().nullable().optional(),
       decisionQuote: z.string().nullable().optional(),
@@ -65,8 +66,12 @@ IMPORTANT: a casual client ask like "can add one Douyin video? Thursday can?" or
 Use status "agreed" or "rejected" only when a LATER message from the OTHER side says yes or no to that term. Put that message's number in "decidedInMessageIndex" and copy its exact words into "decisionQuote".
 "sourceMessageIndex" is the message where the term was first proposed, not where it was accepted.
 Otherwise use "proposed" or "unclear", with decidedInMessageIndex and decisionQuote set to null.
-Do not invent terms. Do not merge separate asks into one term. Reply with JSON only, no code fences, matching:
-{"terms":[{"kind":"deliverable|fee|deadline|revisions|usage_rights|payment_date|other","description":"...","quote":"...","status":"proposed|agreed|rejected|unclear","amount":number|null,"sourceMessageIndex":0,"decidedInMessageIndex":number|null,"decisionQuote":"..."}]}`;
+Do not invent terms. Do not merge separate asks into one term.
+Every price is its own term of kind "fee", even inside a package or deliverable line: "1 reel + 2 stories for RM800" gives a deliverable term AND a fee term with amount 800. Put the number in "amount" even when it is written without RM ("1,500", "1.3k", "400", "500块").
+A price for something EXTRA on top of the main fee (an extra story, raw files, more photos, rush delivery) is a fee with "addon": true. A new offer for the same work that replaces an earlier price (a counter-offer, a cut budget, a final price) has "addon": false.
+A commission percentage ("10% commission") is a fee with amount null. What a product is worth ("worth RM199") is not a fee and not the amount of any term.
+Reply with JSON only, no code fences, matching:
+{"terms":[{"kind":"deliverable|fee|deadline|revisions|usage_rights|payment_date|other","description":"...","quote":"...","status":"proposed|agreed|rejected|unclear","amount":number|null,"addon":false,"sourceMessageIndex":0,"decidedInMessageIndex":number|null,"decisionQuote":"..."}]}`;
 
 export type IlmuConfig = { apiKey: string; baseUrl: string; onUsage?: OnUsage };
 
@@ -211,15 +216,23 @@ function digitRuns(s: string): Set<string> {
 }
 
 /**
- * Does the description name a number the quote does not? Measured drift: a
+ * A real number conflict between description and quote (measured drift: a
  * "Post by 12 Dec" description for the quote "can push posting to 15 Dec
- * instead?" — the 12 is the model's own, not the chat's. Only runs of 2+
- * digits count, so the RM amount check and descriptions whose small numbers
- * ("1 video") are all in the quote stay untouched.
+ * instead?" — the 12 is the model's own, and the 15 contradicts it, so the
+ * quote replaces the description). Both sides must name a 2+ digit run the
+ * other does not: a quote whose numbers are all in the description ("ok 2
+ * videos") contradicts nothing, and a description whose numbers are all in
+ * the quote is at worst redundant — either way the description stays, so the
+ * word "transport" survives a "没有，这是overall payment" quote. Only runs of
+ * 2+ digits count, so descriptions whose small numbers ("1 video") are all
+ * in the quote stay untouched.
  */
 function descriptionNamesUnknownNumber(description: string, quote: string): boolean {
-  const quoteRuns = digitRuns(quote);
-  return [...digitRuns(description)].some((d) => d.length >= 2 && !quoteRuns.has(d));
+  const descRuns = [...digitRuns(description)].filter((d) => d.length >= 2);
+  const quoteRuns = [...digitRuns(quote)].filter((d) => d.length >= 2);
+  return (
+    descRuns.some((d) => !quoteRuns.includes(d)) && quoteRuns.some((q) => !descRuns.includes(q))
+  );
 }
 
 /** Split a thread into windows of at most MAX_MESSAGES_PER_CALL messages. */
@@ -368,10 +381,25 @@ export async function extractTerms(
     const corrected = settled.map((t) =>
       t.kind === "fee" ? { ...t, amount: amountFromQuote(t.amount, t.quote) } : t
     );
+    // a fee agreed by a reply that names a different price was not agreed:
+    // the yes was for the other price (measured case10 run 2: RM1,500 "agreed"
+    // by "ok can 1.3k"), so the fee goes back to proposed with no decision
+    const correctedPrice = corrected.map((t) =>
+      t.kind === "fee" &&
+      t.status === "agreed" &&
+      t.decisionQuote != null &&
+      decisionNamesOtherPrice(t.amount, t.decisionQuote)
+        ? { ...t, status: "proposed" as const, decidedInMessageIndex: null, decisionQuote: null }
+        : t
+    );
     // a description naming a number the quote does not ("Post by 12 Dec" for
     // the quote "can push posting to 15 Dec instead?") is drift: the quote is
-    // what the chat really says, so the description becomes the quote
-    const corrected2 = corrected.map((t) =>
+    // what the chat really says, so the description becomes the quote — but
+    // only when the quote names that number as its own 2+ digit run; a quote
+    // with no such number never contradicts the description (measured: the
+    // description "Creator asked whether RM350 covers transport" was replaced
+    // by "没有，这是overall payment", losing the word "transport")
+    const corrected2 = correctedPrice.map((t) =>
       descriptionNamesUnknownNumber(t.description, t.quote)
         ? { ...t, description: t.quote.trim().slice(0, 200) }
         : t

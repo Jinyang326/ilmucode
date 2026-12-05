@@ -1,13 +1,22 @@
 import { describe, it, expect } from "vitest";
 import { currentTerms, GROUPED_KINDS } from "./currentTerms";
 
-type Row = { id: string; kind: string; description: string; amount: number | null; at: number };
+type Row = { id: string; kind: string; description: string; amount: number | null; addon?: boolean; at: number };
 
 const row = (id: string, kind: string, description: string, at: number, amount: number | null = null): Row => ({
   id,
   kind,
   description,
   amount,
+  at,
+});
+
+const feeRow = (id: string, description: string, at: number, amount: number | null, addon = false): Row => ({
+  id,
+  kind: "fee",
+  description,
+  amount,
+  addon,
   at,
 });
 
@@ -101,6 +110,71 @@ describe("currentTerms", () => {
 
   it("the grouped kinds are exactly fee, deadline and payment_date", () => {
     expect(GROUPED_KINDS).toEqual(["fee", "deadline", "payment_date"]);
+  });
+
+  it("base RM800 agreed + add-on RM150 agreed: base line current RM800, add-on line current RM150", () => {
+    const rows = [
+      feeRow("base", "package for 1 reel + 2 stories", 1, 800),
+      feeRow("add", "extra story", 2, 150, true),
+    ];
+    const { current, historyOf } = currentTerms(rows, (r) => r.at);
+    expect(current.map((r) => r.id)).toEqual(["base", "add"]);
+    expect(current.find((r) => r.id === "base")?.amount).toBe(800);
+    expect(current.find((r) => r.id === "add")?.amount).toBe(150);
+    expect(historyOf(current[0])).toEqual([]);
+    expect(historyOf(current[1])).toEqual([]);
+  });
+
+  it("counter-offers RM300 -> RM450 (not add-ons) still form one line", () => {
+    const rows = [
+      feeRow("c1", "counter-offer RM300 for the collab", 1, 300),
+      feeRow("c2", "counter-offer RM450 for the collab", 2, 450),
+    ];
+    const { current, historyOf } = currentTerms(rows, (r) => r.at);
+    expect(current.map((r) => r.id)).toEqual(["c2"]);
+    expect(historyOf(current[0]).map((r) => r.id)).toEqual(["c1"]);
+  });
+
+  it("a later RM180 replaces the RM150 of the same add-on, not the main fee", () => {
+    const rows = [
+      feeRow("base", "package for 1 reel + 2 stories", 1, 800),
+      feeRow("add-150", "extra story", 2, 150, true),
+      feeRow("add-180", "extra story", 3, 180, true),
+    ];
+    const { current, historyOf } = currentTerms(rows, (r) => r.at);
+    expect(current.map((r) => r.id)).toEqual(["base", "add-180"]);
+    expect(historyOf(current[1]).map((r) => r.id)).toEqual(["add-150"]);
+  });
+
+  it("two different add-ons each keep their own current row", () => {
+    const rows = [
+      feeRow("base", "package for 1 reel + 2 stories", 1, 800),
+      feeRow("add-story", "extra story", 2, 150, true),
+      feeRow("add-raw", "raw files", 3, 200, true),
+    ];
+    const { current } = currentTerms(rows, (r) => r.at);
+    expect(current.map((r) => r.id)).toEqual(["base", "add-story", "add-raw"]);
+  });
+
+  it("an add-on with no base fee still groups its own line", () => {
+    const rows = [
+      feeRow("add-150", "extra story", 1, 150, true),
+      feeRow("add-180", "extra story", 2, 180, true),
+    ];
+    const { current, historyOf } = currentTerms(rows, (r) => r.at);
+    expect(current.map((r) => r.id)).toEqual(["add-180"]);
+    expect(historyOf(current[0]).map((r) => r.id)).toEqual(["add-150"]);
+  });
+
+  it("an add-on is never grouped with a same-thing non-add-on fee", () => {
+    // "extra story" as the add-on and a fee line about the same words must
+    // stay two lines: the add-on is priced on top, not a renegotiation
+    const rows = [
+      feeRow("base", "extra story", 1, 150),
+      feeRow("add", "extra story", 2, 180, true),
+    ];
+    const { current } = currentTerms(rows, (r) => r.at);
+    expect(current.map((r) => r.id)).toEqual(["base", "add"]);
   });
 
   it("posting dates join one line: a moved posting date is the current one", () => {

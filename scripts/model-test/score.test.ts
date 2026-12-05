@@ -86,7 +86,7 @@ describe("scoreRun check types", () => {
     expect(scoreRun(terms, { maxTerms: 1, maxAgreed: 0 })).toEqual({ score: "0/2", failed: ["maxTerms", "maxAgreed"] });
   });
 
-  it("latestPrice is the first current fee row, as GET /api/deals/[id] picks it", () => {
+  it("latestPrice is the current main fee plus its agreed add-ons, as the card shows", () => {
     // one fee line: the current row is the latest, RM950
     const addOn = [
       term({ amount: 800, status: "agreed", sourceMessageIndex: 0 }),
@@ -104,6 +104,42 @@ describe("scoreRun check types", () => {
       score: "0/1",
       failed: ["latestPrice"],
     });
+  });
+
+  it("a main fee of 800 agreed plus an agreed add-on of 150 scores a latest price of 950", () => {
+    // case02: the card shows total = main fee + agreed add-ons, so the
+    // harness must score 950, not the first current fee row's 800
+    const withAddon = [
+      term({ amount: 800, status: "agreed", sourceMessageIndex: 1 }),
+      term({ amount: 150, status: "agreed", addon: true, sourceMessageIndex: 3 }),
+    ];
+    expect(scoreRun(withAddon, { latestPrice: { amount: 950 } })).toEqual({ score: "1/1", failed: [] });
+    expect(scoreRun(withAddon, { latestPrice: { amount: 800 } })).toEqual({
+      score: "0/1",
+      failed: ["latestPrice"],
+    });
+  });
+
+  it("without the addon flag the same rows score 800, never 950", () => {
+    // the harness dropped addon when copying terms (modelTest.test.ts mapped
+    // fields one by one): both rows landed on the main fee line and 950 was
+    // unreachable — this is the shape that used to fail case02
+    const noAddon = [
+      term({ amount: 800, status: "agreed", sourceMessageIndex: 1 }),
+      term({ amount: 150, status: "agreed", sourceMessageIndex: 3 }),
+    ];
+    expect(scoreRun(noAddon, { latestPrice: { amount: 950 } })).toEqual({
+      score: "0/1",
+      failed: ["latestPrice"],
+    });
+  });
+
+  it("a pending add-on is not added to the latest price", () => {
+    const pending = [
+      term({ amount: 800, status: "agreed", sourceMessageIndex: 1 }),
+      term({ amount: 150, status: "proposed", addon: true, sourceMessageIndex: 3 }),
+    ];
+    expect(scoreRun(pending, { latestPrice: { amount: 800 } })).toEqual({ score: "1/1", failed: [] });
   });
 
   it("failed checks carry the row's gap label, never message text", () => {

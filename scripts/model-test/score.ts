@@ -5,12 +5,15 @@
  * and the row's gap label only — never chat text or quotes.
  */
 import { currentTerms } from "@/lib/currentTerms";
+import { latestPrice as latestPriceOf } from "@/lib/latestPrice";
 
 export type ScoreTerm = {
   kind: string;
   description: string;
   status: string;
   amount: number | null;
+  /** a fee that prices something EXTRA on top of the main fee (extraction addon) */
+  addon?: boolean;
   quote: string;
   sourceMessageIndex: number;
   decidedInMessageIndex: number | null;
@@ -68,7 +71,8 @@ function label(type: string, kind: string | undefined, gap: string | undefined):
  * Score one run's terms: every "current" / "currentNot" / "has" / "mustNot" /
  * "maxTerms" / "maxAgreed" / "latestPrice" check in the entry. The current-row
  * checks apply currentTerms first (latest row of each grouped line), and
- * latestPrice is the FIRST current fee row — the row GET /api/deals/[id] picks.
+ * latestPrice is the card's total — the current main fee plus its agreed
+ * add-ons, the same latestPrice() GET /api/deals/[id] computes.
  */
 export function scoreRun(
   terms: ScoreTerm[],
@@ -105,10 +109,24 @@ export function scoreRun(
   }
   if (expected.latestPrice != null) {
     checks += 1;
-    const feeRow = current.find((t) => t.kind === "fee");
+    // the card's total = main fee + agreed add-ons, the same latestPrice()
+    // GET /api/deals/[id] uses over the current fee rows
+    const currentFees = current.filter((t) => t.kind === "fee");
+    const price = latestPriceOf(
+      currentFees.map((t) => ({
+        id: String(t.sourceMessageIndex),
+        kind: t.kind,
+        addon: t.addon === true,
+        amount: t.amount,
+        description: t.description,
+        status: t.status,
+      }))
+    );
     const want = expected.latestPrice.amount;
-    const amountOk = want === undefined || (feeRow != null && feeRow.amount === want);
-    if (feeRow == null || !amountOk) failed.push(label("latestPrice", undefined, expected.latestPrice.gap));
+    const got = price.total ?? price.main?.amount ?? null;
+    const amountOk = want === undefined || (price.main != null || price.total != null) && got === want;
+    if (price.main == null && price.total == null) failed.push(label("latestPrice", undefined, expected.latestPrice.gap));
+    else if (!amountOk) failed.push(label("latestPrice", undefined, expected.latestPrice.gap));
   }
   return { score: checks === 0 ? "n/a" : `${checks - failed.length}/${checks}`, failed };
 }

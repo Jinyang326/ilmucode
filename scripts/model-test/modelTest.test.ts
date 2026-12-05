@@ -102,6 +102,7 @@ type RunResult = {
     description: string;
     status: string;
     amount: number | null;
+    addon?: boolean;
     quote: string;
     sourceMessageIndex: number;
     decidedInMessageIndex: number | null;
@@ -154,6 +155,7 @@ describe.skipIf(!hasApiKey || chatCases.length === 0)("model test harness", () =
               description: t.description,
               status: t.status,
               amount: t.amount ?? null,
+              addon: t.addon,
               quote: t.quote,
               sourceMessageIndex: t.sourceMessageIndex,
               decidedInMessageIndex: t.decidedInMessageIndex ?? null,
