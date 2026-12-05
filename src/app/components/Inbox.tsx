@@ -10,6 +10,7 @@ import {
   identityLine,
 } from "@/lib/connectionStatus";
 import { useLang } from "@/lib/i18n";
+import { shortSender } from "@/lib/wechatGroups";
 
 /**
  * The home page's social media block, in two shapes: the Apps tab view holds
@@ -114,6 +115,8 @@ export default function Inbox({
   const [wechatQr, setWechatQr] = useState<{ img: string; url: string; qrcode: string } | null>(null);
   // the status poll belongs to one QR: a new connect (or unmount) bumps the id and the old loop stops
   const wechatPollRun = useRef(0);
+  // "Add another account": the WeChat scan keeps her other WeChat connections
+  const wechatAdd = useRef(false);
   const [wechatStatus, setWechatStatus] = useState<string | null>(null);
   const [wechatVerifyCode, setWechatVerifyCode] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -193,15 +196,16 @@ export default function Inbox({
     }
   }
 
-  /** Disconnect an app: revoke this user's rows; campaigns and notes stay. */
-  async function disconnect(provider: string) {
+  /** Disconnect an app (every account of it), or one account with its
+   *  connection id: its rows are revoked; campaigns and notes stay. */
+  async function disconnect(provider: string, connectionId?: string) {
     setBusy(true);
     setDisconnectError(null);
     try {
       const res = await fetch("/api/connect/disconnect", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ provider }),
+        body: JSON.stringify(connectionId ? { provider, connectionId } : { provider }),
       });
       if (!res.ok) {
         setDisconnectError(
@@ -217,15 +221,18 @@ export default function Inbox({
     }
   }
 
-  /** WhatsApp: ask once (kept in this browser), then go to the setup link. */
-  function startWhatsApp() {
+  /** WhatsApp: ask once (kept in this browser), then go to the setup link.
+   *  add = "Add another number": always a fresh setup link. */
+  const whatsappAdd = useRef(false);
+  function startWhatsApp(add = false) {
+    whatsappAdd.current = add;
     let allowed = false;
     try {
       allowed = window.localStorage.getItem(WHATSAPP_CONSENT_KEY) === "yes";
     } catch {
       // storage unavailable: ask every time rather than assume consent
     }
-    if (allowed) connectWhatsApp();
+    if (allowed) connectWhatsApp(add);
     else setAskWhatsApp(true);
   }
 
@@ -236,14 +243,19 @@ export default function Inbox({
       // the answer still holds for this connect
     }
     setAskWhatsApp(false);
-    connectWhatsApp();
+    connectWhatsApp(whatsappAdd.current);
   }
 
-  async function connectWhatsApp() {
+  async function connectWhatsApp(add = false) {
     setError(null);
     setBusy(true);
     try {
-      const res = await fetch("/api/connect/whatsapp-business", { method: "POST" });
+      const res = await fetch(
+        "/api/connect/whatsapp-business",
+        add
+          ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ add: true }) }
+          : { method: "POST" }
+      );
       if (!res.ok) {
         setError(((await res.json().catch(() => ({}))) as { error?: string }).error ?? "could not start the WhatsApp setup");
         return;
@@ -265,7 +277,8 @@ export default function Inbox({
     }
   }
 
-  async function connectWeChat() {
+  async function connectWeChat(add = false) {
+    wechatAdd.current = add;
     setError(null);
     setWechatStatus(null);
     setWechatVerifyCode(null);
@@ -299,6 +312,7 @@ export default function Inbox({
         const params = new URLSearchParams({ qrcode });
         if (host) params.set("host", host);
         if (wechatVerifyCode) params.set("verify_code", wechatVerifyCode);
+        if (wechatAdd.current) params.set("add", "1");
         const res = await fetch(`/api/connect/wechat/status?${params.toString()}`);
         if (res.ok) r = await res.json();
         else if (res.status >= 400 && res.status < 500) {
@@ -480,76 +494,145 @@ export default function Inbox({
           // newest sync clock among them (unit-tested helper)
           const { handles, newestSyncedAt } = identityLine(ofProvider);
           const style = APP_STYLE[p.key];
+          // every account she has on this app that still works or needs a
+          // reconnect (revoked rows are her disconnects: not listed)
+          const accounts = ofProvider.filter((c) => c.status === "active");
+          const many = accounts.length > 1;
+          const startConnect = (add: boolean) => {
+            if (p.key === "whatsapp_business") startWhatsApp(add);
+            else connectWeChat(add);
+          };
           const connectButton = (label: string) =>
             p.key === "instagram" ? (
               <a href={p.connect ?? "#"} className={CONNECT_BUTTON}>
                 {label}
               </a>
             ) : (
+              <button onClick={() => startConnect(false)} disabled={busy} className={CONNECT_BUTTON}>
+                {label}
+              </button>
+            );
+          // one account's label: IG handle, WA phone number, WeChat bot tag
+          const accountLabel = (c: (typeof accounts)[number]) =>
+            c.provider === "wechat"
+              ? `${c.display_name ?? "WeChat"} ${shortSender(c.external_account_id)}`.trim()
+              : badgeIdentity(c) || p.label;
+          const accountClock = (c: (typeof accounts)[number]) =>
+            c.provider === "whatsapp_business"
+              ? `${t("Realtime push")}${activityAgo(data.lastActivity?.[c.id], t)}`
+              : syncedAgo(c.last_synced_at, t);
+          const confirmKey = (connectionId?: string) => (connectionId ? `${p.key}:${connectionId}` : p.key);
+          const disconnectLink = (label: string, connectionId?: string) =>
+            confirmDisconnect !== confirmKey(connectionId) && (
               <button
-                onClick={() => (p.key === "whatsapp_business" ? startWhatsApp() : connectWeChat())}
+                onClick={() => {
+                  setConfirmDisconnect(confirmKey(connectionId));
+                  setDisconnectError(null);
+                }}
                 disabled={busy}
-                className={CONNECT_BUTTON}
+                className="text-[11px] text-neutral-500 underline disabled:opacity-50"
               >
                 {label}
               </button>
             );
+          // the confirm for the whole app or for one account, inline in the card
+          const pendingConfirm =
+            confirmDisconnect === p.key
+              ? { connectionId: undefined as string | undefined, name: p.label }
+              : confirmDisconnect?.startsWith(`${p.key}:`)
+                ? (() => {
+                    const id = confirmDisconnect.slice(p.key.length + 1);
+                    const c = accounts.find((a) => a.id === id);
+                    return { connectionId: id, name: c ? `${p.label} (${accountLabel(c)})` : p.label };
+                  })()
+                : null;
           return (
             <li key={p.key} className="px-3 py-2.5">
-              <div className="flex items-center gap-2.5">
-                <BrandLogo provider={p.key} />
-                <span className="min-w-0 flex-grow">
+              <div className="flex items-start gap-2.5">
+                <span className="pt-0.5">
+                  <BrandLogo provider={p.key} />
+                </span>
+                <span className="min-w-0 flex-grow pt-0.5">
                   <span className="block text-[14px] font-semibold text-neutral-900">{p.label}</span>
                   <span className={`block truncate text-[12px] ${broken ? "text-amber-800" : "text-neutral-700"}`}>
                     {!conn
                       ? t(style.hint)
                       : broken
                         ? t("Access expired — reconnect")
-                        : conn.provider === "whatsapp_business"
-                          ? `${badgeIdentity(conn)} · ${t("Realtime push")}${activityAgo(data.lastActivity?.[conn.id], t)}`
-                          : handles
-                            ? `${handles} · ${syncedAgo(newestSyncedAt, t)}`
-                            : `${badgeIdentity(conn)} · ${syncedAgo(conn.last_synced_at, t)}`}
+                        : many
+                          ? t("{n} accounts", { n: accounts.length })
+                          : conn.provider === "whatsapp_business"
+                            ? `${badgeIdentity(conn)} · ${t("Realtime push")}${activityAgo(data.lastActivity?.[conn.id], t)}`
+                            : handles
+                              ? `${handles} · ${syncedAgo(newestSyncedAt, t)}`
+                              : `${accountLabel(conn)} · ${syncedAgo(conn.last_synced_at, t)}`}
                   </span>
                 </span>
-                {!conn ? (
-                  connectButton(t("Connect"))
-                ) : broken ? (
-                  connectButton(t("Reconnect"))
-                ) : (
-                  <span className="flex shrink-0 items-center gap-1 rounded-full bg-green-100 px-2.5 py-1 text-[12px] font-semibold text-green-800">
-                    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" aria-hidden="true">
-                      <path d="M5 12l5 5L20 7" />
-                    </svg>
-                    {t("Connected")}
-                  </span>
-                )}
+                {/* the app's button, and Disconnect right under it */}
+                <span className="flex shrink-0 flex-col items-end gap-1">
+                  {!conn ? (
+                    connectButton(t("Connect"))
+                  ) : broken ? (
+                    connectButton(t("Reconnect"))
+                  ) : (
+                    <span className="flex items-center gap-1 rounded-full bg-green-100 px-2.5 py-1 text-[12px] font-semibold text-green-800">
+                      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" aria-hidden="true">
+                        <path d="M5 12l5 5L20 7" />
+                      </svg>
+                      {t("Connected")}
+                    </span>
+                  )}
+                  {conn && disconnectLink(many ? t("Disconnect all") : t("Disconnect"))}
+                </span>
               </div>
 
-              {/* connected (or access-expired): a small Disconnect text button,
-                  its confirm inline in this card — no window.confirm */}
-              {conn && confirmDisconnect !== p.key && (
-                <button
-                  onClick={() => {
-                    setConfirmDisconnect(p.key);
-                    setDisconnectError(null);
-                  }}
-                  disabled={busy}
-                  className="mt-1 text-[11px] text-neutral-500 underline disabled:opacity-50"
-                >
-                  {t("Disconnect")}
-                </button>
+              {/* several accounts: one line each, with its own Disconnect */}
+              {many && (
+                <ul className="mt-2 space-y-1 border-l-2 border-neutral-100 pl-3 ml-1">
+                  {accounts.map((c) => (
+                    <li key={c.id} className="flex items-center gap-2 text-[12px]">
+                      <span className="min-w-0 flex-grow truncate text-neutral-800">
+                        <span className="font-semibold">{accountLabel(c)}</span>
+                        <span className="text-neutral-600"> · {accountClock(c)}</span>
+                      </span>
+                      {disconnectLink(t("Disconnect"), c.id)}
+                    </li>
+                  ))}
+                </ul>
               )}
-              {conn && confirmDisconnect === p.key && (
+
+              {/* another account of the same app, e.g. a second Instagram */}
+              {conn && !broken && !pendingConfirm && (
+                p.key === "instagram" ? (
+                  <a href={p.connect ?? "#"} className="mt-1.5 inline-block text-[12px] font-semibold text-neutral-800 underline">
+                    {t("+ Add another account")}
+                  </a>
+                ) : (
+                  <button
+                    onClick={() => startConnect(true)}
+                    disabled={busy}
+                    className="mt-1.5 text-[12px] font-semibold text-neutral-800 underline disabled:opacity-50"
+                  >
+                    {p.key === "whatsapp_business" ? t("+ Add another number") : t("+ Add another account")}
+                  </button>
+                )
+              )}
+              {conn && !broken && p.key === "instagram" && !pendingConfirm && (
+                <p className="mt-0.5 text-[11px] text-neutral-500">
+                  {t("Pick the other account on the Instagram page. If it signs you in to the same one, log out of Instagram in this browser first.")}
+                </p>
+              )}
+
+              {pendingConfirm && (
                 <div className="mt-2.5 rounded-lg border border-neutral-300 bg-[#FBFAF8] px-3 py-2.5">
                   <p className="text-[13px] leading-snug text-neutral-900">
                     {t("Disconnect {app}? BriefCheck stops reading it. Campaigns and notes you already have stay.", {
-                      app: p.label,
+                      app: pendingConfirm.name,
                     })}
                   </p>
                   <div className="mt-2.5 flex gap-2">
                     <button
-                      onClick={() => disconnect(p.key)}
+                      onClick={() => disconnect(p.key, pendingConfirm.connectionId)}
                       disabled={busy}
                       className="rounded-lg border border-red-200 bg-white px-3 py-1.5 text-[13px] font-semibold text-red-600 disabled:opacity-50"
                     >
@@ -571,7 +654,7 @@ export default function Inbox({
               {skippedNote && p.key === "instagram" && (
                 <p className="mt-1.5 text-[12px] text-green-700">{t(skippedNote, { n: skippedCount })}</p>
               )}
-              {disconnectError && confirmDisconnect === p.key && (
+              {disconnectError && pendingConfirm && (
                 <p className="mt-1.5 text-[12px] text-red-600">{t(disconnectError)}</p>
               )}
 

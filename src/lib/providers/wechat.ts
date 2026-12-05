@@ -166,7 +166,8 @@ export type WechatConnectionInfo = {
  * Check a QR login's status (long-poll, ≤ 35 s). `host` is the redirect host
  * a previous poll returned. On confirmed, store the connection with the bot's
  * own baseurl and revoke the user's older WeChat connections (a re-scan
- * replaces them; their notes stay). Defence in depth: a bot id another user
+ * replaces them; their notes stay) — unless `keepOthers` is set: "Add
+ * another account" keeps her other WeChat connections working. Defence in depth: a bot id another user
  * already owns (whatever that row's status) stores nothing and revokes
  * nothing — the status "owned_by_another_user" tells the UI why.
  */
@@ -174,7 +175,7 @@ export async function checkQrStatus(
   db: SupabaseClient,
   userId: string,
   qrcode: string,
-  opts: { host?: string; verifyCode?: string } = {}
+  opts: { host?: string; verifyCode?: string; keepOthers?: boolean } = {}
 ): Promise<WechatConnectionInfo> {
   const base = opts.host ? (opts.host.endsWith("/") ? opts.host : `${opts.host}/`) : botBaseUrl();
   let endpoint = `ilink/bot/get_qrcode_status?qrcode=${encodeURIComponent(qrcode)}`;
@@ -212,13 +213,15 @@ export async function checkQrStatus(
   // re-scan after "session expired"): they are marked revoked, never
   // deleted — their inbox_items cascade on delete, and her unassigned
   // notes must stay. "revoked" is in the 0003 status check constraint.
-  const { error: revokeError } = await db
-    .from("connections")
-    .update({ status: "revoked" })
-    .eq("user_id", userId)
-    .eq("provider", "wechat")
-    .neq("external_account_id", r.ilink_bot_id);
-  if (revokeError) throw new Error(revokeError.message);
+  if (!opts.keepOthers) {
+    const { error: revokeError } = await db
+      .from("connections")
+      .update({ status: "revoked" })
+      .eq("user_id", userId)
+      .eq("provider", "wechat")
+      .neq("external_account_id", r.ilink_bot_id);
+    if (revokeError) throw new Error(revokeError.message);
+  }
   // as in the package: the channel tells the bot it started; best-effort
   await notifyStart(botBaseUrl(r.baseurl), r.bot_token);
   return { status: r.status, connectionStored: true };
@@ -321,24 +324,44 @@ function stableItemId(msg: WeixinMessage, item: MessageItem): string {
  * (migration 0010): two syncs running at the same time both read the feed
  * before either saves its cursor, and only one of the inserts lands.
  * Before 0010 the column does not exist: the insert is retried without
- * external_id (same pattern as insertTerms / insertMessages).
+ * external_id (same pattern as insertTerms / insertMessages). Each item also
+ * keeps its sender (migration 0012); before 0012 it is inserted without.
  */
 async function insertInboxItems(
   db: SupabaseClient,
   connection: ConnectionRow,
-  items: { kind: "text" | "image" | "file"; maskedText: string; externalId: string }[]
+  items: { kind: "text" | "image" | "file"; maskedText: string; externalId: string; sender?: string | null }[]
 ): Promise<void> {
-  const rows = items.map((i) => ({
+  type Row = Record<string, unknown>;
+  const without = (rows: Row[], column: string): Row[] =>
+    rows.map((r) => {
+      const copy = { ...r };
+      delete copy[column];
+      return copy;
+    });
+  const upsert = (rows: Row[]) =>
+    db.from("inbox_items").upsert(rows, { onConflict: "connection_id,external_id", ignoreDuplicates: true });
+
+  let rows: Row[] = items.map((i) => ({
     user_id: connection.user_id,
     connection_id: connection.id,
     kind: i.kind,
     masked_text: i.maskedText,
     external_id: i.externalId,
+    sender: i.sender ?? null,
   }));
-  const { error } = await db
-    .from("inbox_items")
-    .upsert(rows, { onConflict: "connection_id,external_id", ignoreDuplicates: true });
+
+  let { error } = await upsert(rows);
   if (!error) return;
+
+  // before 0012 (no sender column): the same insert without it — the inbox
+  // then groups those items per connection
+  if (/sender/i.test(error.message)) {
+    rows = without(rows, "sender");
+    ({ error } = await upsert(rows));
+    if (!error) return;
+  }
+
   // before 0010 (no external_id column), or a half-applied 0010 (the column
   // exists but the unique constraint does not, so Postgres cannot infer the
   // ON CONFLICT target): fall back to the plain insert
@@ -347,11 +370,13 @@ async function insertInboxItems(
     throw new Error(error.message);
   }
   // before 0010: no external_id column, no unique key — nothing to dedupe on
-  const { error: retryErr } = await db.from("inbox_items").insert(rows.map(({ external_id, ...rest }) => {
-    void external_id;
-    return rest;
-  }));
-  if (retryErr) throw new Error(retryErr.message);
+  let plain = without(rows, "external_id");
+  let retry = await db.from("inbox_items").insert(plain);
+  if (retry.error && /sender/i.test(retry.error.message)) {
+    plain = without(plain, "sender");
+    retry = await db.from("inbox_items").insert(plain);
+  }
+  if (retry.error) throw new Error(retry.error.message);
 }
 
 /**
@@ -411,7 +436,7 @@ export async function syncWeChat(db: SupabaseClient, connection: ConnectionRow):
     throw new Error(`ilink getupdates failed: ${resp.errmsg ?? code}`);
   }
 
-  const items: { kind: "text" | "image" | "file"; maskedText: string; externalId: string }[] = [];
+  const items: { kind: "text" | "image" | "file"; maskedText: string; externalId: string; sender: string | null }[] = [];
   for (const msg of (resp.msgs ?? []).slice(0, MAX_ITEMS_PER_SYNC)) {
     for (const [itemIndex, item] of (msg.item_list ?? []).entries()) {
       try {
@@ -419,9 +444,11 @@ export async function syncWeChat(db: SupabaseClient, connection: ConnectionRow):
         // message's id with the item's position, else a hash of what makes
         // the item itself (who, when, what)
         const externalId = itemId(msg, item, itemIndex);
+        // who sent it to the ClawBot: the inbox shows one card per sender
+        const sender = msg.from_user_id ?? null;
         // text: mask in code before anything is stored
         if (item.type === 1 && item.text_item?.text) {
-          items.push({ kind: "text", maskedText: redact(item.text_item.text).text, externalId });
+          items.push({ kind: "text", maskedText: redact(item.text_item.text).text, externalId, sender });
           continue;
         }
         // image: download, decrypt, OCR with the Xiaohongshu screenshot path
@@ -439,7 +466,7 @@ export async function syncWeChat(db: SupabaseClient, connection: ConnectionRow):
               : null;
           const image = key ? decryptAesEcb(bytes, key) : bytes;
           const transcript = await readScreenshot(getIlmuConfig(), image.toString("base64"), imageMime(image));
-          items.push({ kind: "image", maskedText: redact(transcript).text, externalId });
+          items.push({ kind: "image", maskedText: redact(transcript).text, externalId, sender });
           continue;
         }
         // file: .txt becomes text, anything else is skipped
@@ -450,7 +477,7 @@ export async function syncWeChat(db: SupabaseClient, connection: ConnectionRow):
           if (!bytes) continue;
           const key = item.file_item.media.aes_key ? parseAesKey(item.file_item.media.aes_key) : null;
           const text = (key ? decryptAesEcb(bytes, key) : bytes).toString("utf8");
-          items.push({ kind: "file", maskedText: redact(text).text, externalId });
+          items.push({ kind: "file", maskedText: redact(text).text, externalId, sender });
         }
       } catch (e) {
         // one broken item must not block the queue; log without content

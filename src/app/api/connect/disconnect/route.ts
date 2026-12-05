@@ -3,9 +3,12 @@ import { currentUserId, supabaseAdmin } from "@/lib/supabase";
 
 /**
  * POST /api/connect/disconnect — signed-in creators only.
- * Body JSON: { "provider": "instagram" | "whatsapp_business" | "wechat" }.
+ * Body JSON: { "provider": "instagram" | "whatsapp_business" | "wechat",
+ *              "connectionId"?: "<uuid>" }.
  *
- * Revokes this user's rows for that provider (status = 'revoked',
+ * With connectionId, revokes only that one account (it must be hers and of
+ * that provider — someone else's id changes nothing). Without, revokes this
+ * user's rows for that provider (status = 'revoked',
  * token_encrypted = null) — never deletes them: conversations and
  * inbox_items cascade on delete, and her notes must stay. Rows already
  * revoked are left alone, so the answer is the number of rows changed
@@ -25,7 +28,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "Content-Type must be application/json" }, { status: 415 });
   }
 
-  let body: { provider?: string };
+  let body: { provider?: string; connectionId?: string };
   try {
     body = await req.json();
   } catch {
@@ -38,15 +41,20 @@ export async function POST(req: NextRequest) {
     );
   }
 
+  if (body.connectionId !== undefined && (typeof body.connectionId !== "string" || body.connectionId === "")) {
+    return NextResponse.json({ error: "connectionId must be a string" }, { status: 400 });
+  }
+
   try {
     const db = supabaseAdmin();
-    const { data, error } = await db
+    let query = db
       .from("connections")
       .update({ status: "revoked", token_encrypted: null })
       .eq("user_id", userId)
       .eq("provider", body.provider)
-      .neq("status", "revoked")
-      .select("id");
+      .neq("status", "revoked");
+    if (body.connectionId) query = query.eq("id", body.connectionId);
+    const { data, error } = await query.select("id");
     if (error) throw new Error(error.message);
     return NextResponse.json({ disconnected: (data ?? []).length });
   } catch (e) {

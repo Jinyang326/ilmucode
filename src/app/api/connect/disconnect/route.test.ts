@@ -113,4 +113,25 @@ describe("POST /api/connect/disconnect", () => {
     expect(res.status).toBe(500);
     expect(await res.json()).toEqual({ error: "made-up storage failure" });
   });
+  it("with a connectionId, revokes only that account of hers", async () => {
+    const { db, seen } = fakeDb({ data: [{ id: "conn-2" }], error: null });
+    mockSupabaseAdmin.mockReturnValue(db);
+    const res = await POST(req({ provider: "instagram", connectionId: "conn-2" }));
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ disconnected: 1 });
+    // still scoped to this user and provider: another user's id matches nothing
+    expect(seen[0].filters).toEqual([
+      ["user_id", "user-1"],
+      ["provider", "instagram"],
+      ["status!=", "revoked"],
+      ["id", "conn-2"],
+    ]);
+  });
+
+  it("a connectionId that is not a string is a 400", async () => {
+    const { db } = fakeDb({ data: [], error: null });
+    mockSupabaseAdmin.mockReturnValue(db);
+    const res = await POST(req({ provider: "instagram", connectionId: 42 }));
+    expect(res.status).toBe(400);
+  });
 });

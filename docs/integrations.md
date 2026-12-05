@@ -24,6 +24,16 @@ Where this lives in the code:
 - `src/lib/providers/instagram.ts` / `src/app/api/sync/route.ts`: the Instagram sync; `src/lib/ingest/consent.ts`: the consent cards and the Yes decision.
 - `src/lib/providers/wechat.ts`: the ClawBot connection and item sync.
 
+## Several accounts per app
+
+- The Apps tab lists every active account of an app on its own line (handle and sync clock), each with its own Disconnect; "Disconnect all" sits under the Connected badge when there are two or more. `POST /api/connect/disconnect` takes an optional `connectionId` to revoke one account (scoped to her rows of that provider).
+- "+ Add another account" (Instagram, WeChat) and "+ Add another number" (WhatsApp Business) start the same connect flow without touching the accounts she already has: Instagram's callback already adds one row per account; WeChat's status poll takes `add=1` and keeps her other WeChat rows active (a plain re-scan still revokes them); WhatsApp's connect route takes `{ "add": true }` and always answers a fresh Kapso setup link for her customer.
+
+## WeChat notes, one card per sender
+
+- Each inbox item keeps the WeChat account that sent it to the ClawBot (`inbox_items.sender`, migration 0012, from the message's `from_user_id`). `/api/inbox` groups unassigned items per connection and sender (`src/lib/wechatGroups.ts`); the card shows the count and the newest previews.
+- `POST /api/inbox/assign` takes `itemIds` and files the whole card to one campaign in one extraction, in arrival order. Items saved before 0012 group per connection.
+
 ## Consent cards and open-ask alerts
 
 - A new conversation from any channel shows up as a card with who/when only — no message text is read or stored before she says Yes.

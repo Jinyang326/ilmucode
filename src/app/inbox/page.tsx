@@ -6,6 +6,7 @@ import { useSearchParams } from "next/navigation";
 import { bestCampaignMatch } from "@/lib/campaignMatch";
 import { needsReconnect as connectionNeedsReconnect } from "@/lib/connectionStatus";
 import { LangToggle, useLang } from "@/lib/i18n";
+import { shortSender } from "@/lib/wechatGroups";
 
 /**
  * The inbox: everything waiting for her answer, from the apps she synced.
@@ -39,6 +40,8 @@ type ConsentItem = {
 type AssignItem = {
   kind: "assign";
   id: string;
+  /** every note on this card (one WeChat sender), filed together */
+  itemIds?: string[];
   app: string;
   from: string;
   count: number;
@@ -61,7 +64,17 @@ type InboxResponse = {
     brand?: { score: number; likely: boolean; reasons: string[] };
     prescreen_work?: boolean | null;
   }[];
-  items: { id: string; kind: string | null; preview: string; createdAt: string }[];
+  /** one card per WeChat sender: its note ids, count and newest previews */
+  items: {
+    id: string;
+    itemIds?: string[];
+    kind: string | null;
+    sender?: string | null;
+    count?: number;
+    preview: string;
+    previews?: string[];
+    createdAt: string;
+  }[];
   deals: Deal[];
 };
 
@@ -153,15 +166,22 @@ function toItems(data: InboxResponse): Item[] {
     names: [c.peer_name, c.peer_handle],
     prescreened: c.prescreen_work != null,
   }));
-  const notes: Item[] = data.items.map((i) => ({
-    kind: "assign",
-    id: i.id,
-    app: "WeChat",
-    from: i.kind === "image" ? "Screenshot" : "WeChat note",
-    count: 1,
-    when: when(i.createdAt),
-    preview: i.preview ? [i.preview] : [],
-  }));
+  // several senders: each card names its sender by a short id tag
+  const manySenders = new Set(data.items.map((i) => i.sender ?? "")).size > 1;
+  const notes: Item[] = data.items.map((i) => {
+    const count = i.count ?? 1;
+    const base = i.kind === "image" ? (count === 1 ? "Screenshot" : "Screenshots") : count === 1 ? "WeChat note" : "WeChat notes";
+    return {
+      kind: "assign",
+      id: i.id,
+      itemIds: i.itemIds ?? [i.id],
+      app: "WeChat",
+      from: manySenders && i.sender ? `${base} · ${shortSender(i.sender)}` : base,
+      count,
+      when: when(i.createdAt),
+      preview: i.previews ?? (i.preview ? [i.preview] : []),
+    };
+  });
   return [...consent, ...notes];
 }
 
@@ -308,15 +328,17 @@ function InboxBody() {
     }
   }
 
-  async function fileIt(itemId: string) {
+  async function fileIt(itemId: string, itemIds?: string[]) {
     setError(null);
     setBusyId(itemId);
+    // a card holds every note one sender sent: they are filed together
+    const which = itemIds && itemIds.length > 0 ? { itemIds } : { itemId };
     try {
       const res = await fetch("/api/inbox/assign", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(
-          choice === "new" ? { itemId, newDealName: newName.trim() || "WeChat chat" } : { itemId, dealId: choice }
+          choice === "new" ? { ...which, newDealName: newName.trim() || "WeChat chat" } : { ...which, dealId: choice }
         ),
       });
       if (!res.ok) {
@@ -571,7 +593,7 @@ function InboxBody() {
 
               <div className="mt-3 flex gap-2">
                 <button
-                  onClick={() => !sample && fileIt(item.id)}
+                  onClick={() => !sample && fileIt(item.id, item.itemIds)}
                   disabled={sample || busyId === item.id}
                   className="flex-grow rounded-lg bg-neutral-900 px-3 py-2.5 text-[13px] font-semibold text-white disabled:opacity-40"
                 >

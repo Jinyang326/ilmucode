@@ -14,23 +14,32 @@ const mockAppendToDeal = vi.mocked(appendToDeal);
 
 /**
  * A fake admin client covering the assign route's chains:
- * - inbox_items: select().eq().maybeSingle() -> the item; update().eq() -> ok
+ * - inbox_items: select().in() -> the items asked for; update().in() -> ok
  * - deals: insert().select().single() -> the new deal
  */
-function fakeDb(item: Record<string, unknown>) {
-  const seen = { updatedItemId: null as string | null };
+function fakeDb(itemOrItems: Record<string, unknown> | Record<string, unknown>[]) {
+  const all: Record<string, unknown>[] = (Array.isArray(itemOrItems) ? itemOrItems : [itemOrItems]).map((i) => ({
+    created_at: "2026-12-05T10:00:00.000Z",
+    assigned_deal_id: null,
+    ...i,
+  }));
+  const seen = { updatedItemId: null as string | null, updatedIds: [] as string[] };
   const db = {
     from: (table: string) => {
       if (table === "inbox_items") {
         return {
           select: () => ({
-            eq: () => ({
-              maybeSingle: () => Promise.resolve({ data: item, error: null }),
-            }),
+            in: (_col: string, ids: string[]) =>
+              Promise.resolve({ data: all.filter((i) => ids.includes(i.id as string)), error: null }),
           }),
           update: (u: Record<string, unknown>) => {
             seen.updatedItemId = (u as { assigned_deal_id: string }).assigned_deal_id;
-            return { eq: () => Promise.resolve({ error: null }) };
+            return {
+              in: (_col: string, ids: string[]) => {
+                seen.updatedIds = ids;
+                return Promise.resolve({ error: null });
+              },
+            };
           },
         };
       }
@@ -184,5 +193,51 @@ describe("POST /api/inbox/assign", () => {
     expect(res.status).toBe(200);
     expect(mockAppendToDeal).toHaveBeenCalledTimes(1);
     expect(seen.updatedItemId).toBe("deal-1");
+  });
+  it("files one sender's WeChat card together, oldest first, as one append", async () => {
+    const { db, seen } = fakeDb([
+      { id: "n2", user_id: "user-1", kind: "text", masked_text: "two days ok?", connection_id: "c1", created_at: "2026-12-05T10:02:00.000Z" },
+      { id: "n1", user_id: "user-1", kind: "text", masked_text: "how many days do you need", connection_id: "c1", created_at: "2026-12-05T10:01:00.000Z" },
+      { id: "n3", user_id: "user-1", kind: "text", masked_text: "can", connection_id: "c1", created_at: "2026-12-05T10:03:00.000Z" },
+    ]);
+    mockSupabaseAdmin.mockReturnValue(db);
+    mockAppendToDeal.mockResolvedValue({ added: 3, termCount: 1, settled: 0 });
+
+    const res = await POST(req({ itemIds: ["n2", "n1", "n3"], newDealName: "Xiao Xuan" }));
+    expect(res.status).toBe(200);
+    expect(mockAppendToDeal).toHaveBeenCalledTimes(1);
+
+    const input = mockAppendToDeal.mock.calls[0][1];
+    expect(input.messages.map((m) => m.body)).toEqual(["how many days do you need", "two days ok?", "can"]);
+    // plain notes keep their arrival order in time
+    const times = input.messages.map((m) => m.sentAt.getTime());
+    expect(times).toEqual([...times].sort((a, b) => a - b));
+    expect(input.source).toEqual({ kind: "note", ref: "n1" });
+
+    const body = (await res.json()) as Record<string, unknown>;
+    expect(body.filed).toBe(3);
+    expect(seen.updatedIds.sort()).toEqual(["n1", "n2", "n3"]);
+  });
+
+  it("refuses a card when one of its notes is someone else's (404) or already filed (409)", async () => {
+    const theirs = fakeDb([
+      { id: "a", user_id: "user-1", kind: "text", masked_text: "hi", connection_id: "c1" },
+      { id: "b", user_id: "someone-else", kind: "text", masked_text: "hi", connection_id: "c1" },
+    ]);
+    mockSupabaseAdmin.mockReturnValue(theirs.db);
+    expect((await POST(req({ itemIds: ["a", "b"], newDealName: "Z" }))).status).toBe(404);
+
+    const filed = fakeDb([
+      { id: "a", user_id: "user-1", kind: "text", masked_text: "hi", connection_id: "c1" },
+      { id: "b", user_id: "user-1", kind: "text", masked_text: "hi", connection_id: "c1", assigned_deal_id: "deal-9" },
+    ]);
+    mockSupabaseAdmin.mockReturnValue(filed.db);
+    expect((await POST(req({ itemIds: ["a", "b"], newDealName: "Z" }))).status).toBe(409);
+    expect(mockAppendToDeal).not.toHaveBeenCalled();
+  });
+
+  it("needs at least one item id", async () => {
+    mockSupabaseAdmin.mockReturnValue(fakeDb([]).db);
+    expect((await POST(req({ itemIds: [], newDealName: "Z" }))).status).toBe(400);
   });
 });

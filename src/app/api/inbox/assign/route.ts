@@ -27,10 +27,12 @@ function oneSidedWarning(
 
 /**
  * POST /api/inbox/assign — signed-in creators only.
- * Body: { itemId, dealId } or { itemId, newDealName }.
- * The item's masked text is parsed the same way as the paste import
- * (WhatsApp date lines first, then the plain "Me:"/"Client:" fallback) and
- * appended to the chosen or a new deal.
+ * Body: { itemId | itemIds, dealId } or { itemId | itemIds, newDealName }.
+ * itemIds files a whole WeChat card (one sender's notes) together: every
+ * item must be hers and not filed yet. Each item's masked text is parsed the
+ * same way as the paste import (WhatsApp date lines first, then the plain
+ * "Me:"/"Client:" fallback), in the order the items arrived, and appended to
+ * the chosen or a new deal in one step (one extraction for the group).
  */
 export async function POST(req: NextRequest) {
   const userId = await currentUserId();
@@ -38,25 +40,37 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "Sign in to assign an item." }, { status: 401 });
   }
 
-  let body: { itemId?: string; dealId?: string; newDealName?: string };
+  let body: { itemId?: string; itemIds?: unknown; dealId?: string; newDealName?: string };
   try {
     body = await req.json();
   } catch {
     return NextResponse.json({ error: "body must be JSON" }, { status: 400 });
   }
-  if (!body.itemId || (!body.dealId && !body.newDealName)) {
-    return NextResponse.json({ error: "itemId and dealId (or newDealName) are required" }, { status: 400 });
+  const ids: string[] = Array.isArray(body.itemIds)
+    ? [...new Set(body.itemIds.filter((x): x is string => typeof x === "string" && x !== ""))]
+    : body.itemId
+      ? [body.itemId]
+      : [];
+  if (ids.length === 0 || (!body.dealId && !body.newDealName)) {
+    return NextResponse.json({ error: "itemId (or itemIds) and dealId (or newDealName) are required" }, { status: 400 });
+  }
+  if (ids.length > 50) {
+    return NextResponse.json({ error: "at most 50 items at a time" }, { status: 400 });
   }
 
   try {
     const db = supabaseAdmin();
-    const { data: item } = await db
+    const { data: found, error: readError } = await db
       .from("inbox_items")
-      .select("id, user_id, kind, masked_text, connection_id")
-      .eq("id", body.itemId)
-      .maybeSingle();
-    if (!item || item.user_id !== userId) {
+      .select("id, user_id, kind, masked_text, connection_id, assigned_deal_id, created_at")
+      .in("id", ids);
+    if (readError) throw new Error(readError.message);
+    const items = (found ?? []).filter((i) => i.user_id === userId);
+    if (items.length !== ids.length) {
       return NextResponse.json({ error: "item not found" }, { status: 404 });
+    }
+    if (items.some((i) => i.assigned_deal_id != null)) {
+      return NextResponse.json({ error: "Some of these notes were already filed. Reload the inbox." }, { status: 409 });
     }
     if (body.dealId) {
       const { data: deal } = await db
@@ -81,19 +95,38 @@ export async function POST(req: NextRequest) {
     }
 
     // the item text is already masked at capture; only the sender split runs
-    // here, with the same parser order as the paste import
-    const { messages: parsed, senders } = parseChatLikeImport(item.masked_text, "Me");
+    // here, with the same parser order as the paste import. Items go in the
+    // order they arrived; a note without its own dates (plain text) is timed
+    // from when it arrived, so the group keeps its order in the ledger.
+    const ordered = [...items].sort(
+      (a, b) => String(a.created_at).localeCompare(String(b.created_at)) || String(a.id).localeCompare(String(b.id))
+    );
+    const parsed: ReturnType<typeof parseChatLikeImport>["messages"] = [];
+    const senders: string[] = [];
+    for (const item of ordered) {
+      const r = parseChatLikeImport(item.masked_text, "Me");
+      if (r.senders.length === 0) {
+        const at = new Date(item.created_at as string).getTime();
+        r.messages.forEach((m, i) => parsed.push({ ...m, sentAt: new Date(at + i * 1000) }));
+      } else {
+        parsed.push(...r.messages);
+      }
+      for (const s of r.senders) if (!senders.includes(s)) senders.push(s);
+    }
+
     const r = await appendToDeal(db, {
       dealId,
       ownerId: userId,
       messages: parsed,
       names: senders,
-      source: { kind: "note", ref: body.itemId },
+      // one source for the group: deleting it from the campaign removes the group
+      source: { kind: "note", ref: ordered[0].id as string },
     });
 
-    await db.from("inbox_items").update({ assigned_deal_id: dealId }).eq("id", body.itemId);
+    await db.from("inbox_items").update({ assigned_deal_id: dealId }).in("id", ids);
     return NextResponse.json({
       dealId,
+      filed: ids.length,
       ...r,
       warning: oneSidedWarning(parsed, senders),
     });

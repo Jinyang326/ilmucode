@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { currentUserId, supabaseAdmin } from "@/lib/supabase";
 import { brandScore, type BrandInput } from "@/lib/brandSignals";
+import { groupNotes, type GroupableItem } from "@/lib/wechatGroups";
 
 /**
  * GET /api/inbox — signed-in creators only (401 otherwise). Everything the
@@ -11,7 +12,8 @@ import { brandScore, type BrandInput } from "@/lib/brandSignals";
  *   likely brands first (highest score), then strangers (people who don't
  *   follow each other) before one-way/unknown before mutual follows, newest
  *   first within each
- * - unassigned inbox items (kind, created time, first 120 chars of masked text)
+ * - unassigned inbox items, one card per WeChat sender (item ids, count,
+ *   the newest previews; see wechatGroups.ts)
  * - her deals (id, client name) for the assign picker
  */
 export async function GET() {
@@ -32,7 +34,8 @@ export async function GET() {
       pendingConversations(db, userId),
       db
         .from("inbox_items")
-        .select("id, kind, masked_text, created_at")
+        // "*" so the sender (migration 0012) comes along when it exists
+        .select("*")
         .eq("user_id", userId)
         .is("assigned_deal_id", null)
         .order("created_at", { ascending: false })
@@ -93,11 +96,16 @@ export async function GET() {
       connections: connections.data ?? [],
       lastActivity,
       pending,
-      items: (items.data ?? []).map((i) => ({
-        id: i.id,
-        kind: i.kind,
-        preview: i.masked_text.slice(0, 120),
-        createdAt: i.created_at,
+      // one card per WeChat sender (per connection): filed together
+      items: groupNotes((items.data ?? []) as GroupableItem[]).map((g) => ({
+        id: g.id,
+        itemIds: g.itemIds,
+        kind: g.kind,
+        sender: g.sender,
+        count: g.count,
+        preview: g.preview[g.preview.length - 1] ?? "",
+        previews: g.preview,
+        createdAt: g.createdAt,
       })),
       deals: deals.data ?? [],
     });
