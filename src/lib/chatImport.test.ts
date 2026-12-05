@@ -157,6 +157,53 @@ describe("parseWhatsApp — system lines", () => {
     expect(senders).toEqual(["客户B", "我"]);
     expect(systemLines).toHaveLength(0);
   });
+
+  it("drops the iPhone encryption notice sent under a real sender name", () => {
+    const chat = [
+      "[04/12/2026, 10:02:33] Glow MY: \u200E\u200EMessages and calls are end-to-end encrypted. No one outside of this chat, not even WhatsApp, can read or listen to them.",
+      "[04/12/2026, 10:03:41] Glow MY: Hi Mei! 1 reel RM500?",
+      "[04/12/2026, 10:04:05] Mei: \u200Eimage omitted",
+      "[04/12/2026, 10:05:12] Glow MY: ok can",
+      "and a second line of the same message",
+      "[04/12/2026, 10:06:00] Glow MY: This message was deleted",
+    ].join("\n");
+    const { messages, systemLines } = parseWhatsApp(chat, "Mei");
+    expect(messages).toHaveLength(4);
+    expect(messages.every((m) => !m.body.includes("end-to-end"))).toBe(true);
+    // the 2-line message stays together
+    expect(messages[2].body).toBe("ok can\nand a second line of the same message");
+    expect(systemLines).toEqual([
+      "[04/12/2026, 10:02:33] Glow MY: \u200E\u200EMessages and calls are end-to-end encrypted. No one outside of this chat, not even WhatsApp, can read or listen to them.",
+    ]);
+  });
+
+  it("keeps date-like continuation lines inside the current message", () => {
+    const chat = [
+      "[04/12/2026, 9:00 AM] Glow MY: shoot date options:",
+      "25/12/2026, 3:00 PM works?",
+      "or 26/12/2026 morning",
+      "[04/12/2026, 9:02 AM] Glow MY: pick one and i'll lock the studio",
+    ].join("\n");
+    const { messages, systemLines } = parseWhatsApp(chat, "Mei");
+    expect(messages).toHaveLength(2);
+    expect(messages[0].body).toContain("shoot date options:");
+    expect(messages[0].body).toContain("25/12/2026, 3:00 PM works?");
+    expect(messages[0].body).toContain("or 26/12/2026 morning");
+    expect(systemLines).toHaveLength(0);
+  });
+
+  it("sends a date-prefixed notice to systemLines without gluing the next line to the earlier message", () => {
+    const chat = [
+      "[04/12/2026, 8:59 AM] Mei: here is the moodboard brief",
+      "[05/12/2026, 9:00 AM] Glow MY added Sara",
+      "[05/12/2026, 9:01 AM] Glow MY: thanks all",
+    ].join("\n");
+    const { messages, systemLines } = parseWhatsApp(chat, "Mei");
+    expect(messages).toHaveLength(2);
+    expect(messages[0].body).toBe("here is the moodboard brief");
+    expect(messages[1].body).toBe("thanks all");
+    expect(systemLines).toEqual(["[05/12/2026, 9:00 AM] Glow MY added Sara"]);
+  });
 });
 
 describe("parseWhatsApp — synthetic agency chat", () => {
@@ -222,6 +269,18 @@ describe("parsePlainText", () => {
     const msgs = parsePlainText("a: 1\nb: 2\nc: 3", "Me");
     expect(msgs[0].sentAt <= msgs[1].sentAt).toBe(true);
     expect(msgs[1].sentAt <= msgs[2].sentAt).toBe(true);
+  });
+
+  it("treats a link line as the previous sender's, not sender 'https'", () => {
+    const msgs = parsePlainText(
+      "Me: hi, here is my rate card\nhttps://mei.my/ratecard\nClient: thanks! 1 reel RM500?",
+      "Me"
+    );
+    expect(msgs).toHaveLength(3);
+    expect(msgs[1].sender).toBe("creator");
+    expect(msgs[1].body).toBe("https://mei.my/ratecard");
+    expect(msgs[2].sender).toBe("client");
+    expect(msgs[2].body).toBe("thanks! 1 reel RM500?");
   });
 });
 

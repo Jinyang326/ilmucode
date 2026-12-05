@@ -80,6 +80,19 @@ describe("redact — values", () => {
     expect((text.match(/\[PHONE\]/g) ?? []).length).toBe(4);
   });
 
+  it("masks phone numbers from outside Malaysia", () => {
+    const { text } = redact("sms +65 9123 4567 or call +62 812-3456-7890 or +86 138 0013 8000");
+    expect(text).not.toContain("9123");
+    expect(text).not.toContain("3456-7890");
+    expect((text.match(/\[PHONE\]/g) ?? []).length).toBe(3);
+  });
+
+  it("keeps prices and dates when masking foreign phones", () => {
+    const { text, maskedCount } = redact("total RM1,200, deposit +RM150, +150 for one more story, shoot 25/12/2026");
+    expect(text).toBe("total RM1,200, deposit +RM150, +150 for one more story, shoot 25/12/2026");
+    expect(maskedCount).toBe(0);
+  });
+
   it("masks bank account numbers with spaces or dashes, and solid runs", () => {
     const { text } = redact("transfer to 5123 4567 8901 or 162-123-456789 or 1234567890123 ok");
     expect(text).not.toContain("5123 4567 8901");
@@ -184,5 +197,15 @@ describe("redactNames", () => {
   it("masks Chinese names inside a longer sentence", () => {
     const { text } = redactNames("客户B说好", ["客户B"]);
     expect(text).toBe("[NAME]说好");
+  });
+
+  it("masks the first word of a multi-word Latin name, not the surname alone", () => {
+    const { text } = redactNames("Sara here, Tan will join, meet at Tanjung Bidara, Mei ok?", ["Sara Tan", "Mei"]);
+    expect(text).toBe("[NAME] here, Tan will join, meet at Tanjung Bidara, [NAME] ok?");
+  });
+
+  it("masks a brand's first word as a whole word, case-sensitively", () => {
+    const { text } = redactNames("Glow glow Glowing", ["Glow Skincare MY"]);
+    expect(text).toBe("[NAME] glow Glowing");
   });
 });

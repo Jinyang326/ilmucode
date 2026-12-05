@@ -11,8 +11,8 @@
 
 import { z } from "zod";
 import { checkQuote } from "./quoteCheck";
-import { dedupeTerms } from "./termDedupe";
-import { settleStatus, settleWithDictionary, amountFromQuote } from "./termStatus";
+import { dedupeTerms, sameThing } from "./termDedupe";
+import { settleStatus, settleWithDictionary, amountFromQuote, messageHoldsPrice } from "./termStatus";
 
 export const MODEL_PRIMARY = process.env.ILMU_MODEL_PRIMARY ?? "ilmu-glm-5.3-flash";
 export const MODEL_FALLBACK = process.env.ILMU_MODEL_FALLBACK ?? "ilmu-v3.1";
@@ -197,6 +197,31 @@ export type ExtractionResult = {
   droppedByQuoteCheck: number;
 };
 
+/**
+ * Digit runs of a text, with thousands separators removed ("12 Dec, 1,500"
+ * -> "12", "1500"). A k-form also adds its value ("rm1.2k" -> "1200"); the k
+ * must not be followed by a letter, so "2kg" is a weight, not 2000.
+ */
+function digitRuns(s: string): Set<string> {
+  const runs = new Set([...s.replace(/,/g, "").matchAll(/\d+/g)].map((m) => m[0]));
+  for (const m of s.matchAll(/(\d+(?:[.,]\d+)?)k(?!\p{L})/giu)) {
+    runs.add(String(Math.round(Number(m[1].replace(",", ".")) * 1000)));
+  }
+  return runs;
+}
+
+/**
+ * Does the description name a number the quote does not? Measured drift: a
+ * "Post by 12 Dec" description for the quote "can push posting to 15 Dec
+ * instead?" — the 12 is the model's own, not the chat's. Only runs of 2+
+ * digits count, so the RM amount check and descriptions whose small numbers
+ * ("1 video") are all in the quote stay untouched.
+ */
+function descriptionNamesUnknownNumber(description: string, quote: string): boolean {
+  const quoteRuns = digitRuns(quote);
+  return [...digitRuns(description)].some((d) => d.length >= 2 && !quoteRuns.has(d));
+}
+
 /** Split a thread into windows of at most MAX_MESSAGES_PER_CALL messages. */
 export function extractionWindows(count: number): { contextStart: number; start: number; end: number }[] {
   const windows: { contextStart: number; start: number; end: number }[] = [];
@@ -234,18 +259,47 @@ async function extractWindow(
     .join("\n");
   let lastError: Error | null = null;
   // The model occasionally under-extracts (returns [] for a real ask), so a
-  // window whose newest message clearly contains a request gets one retry.
+  // window whose newest message clearly contains a request gets one retry; it
+  // also sometimes returns a fee whose quote fails the quote check (wrong
+  // sourceMessageIndex, or reworded words), so the fee is dropped later and
+  // the window ends up with no fee — a reply with no quote-passing fee while
+  // a message holds a price gets one too. At most ONE retry per window in
+  // total — the two reasons never stack.
   const newest = window[window.length - 1];
   const looksLikeRequest =
     newest?.sender === "client" &&
     /\b(add|also|extra|another|one more|can you|could you|please|make|edit|film|shoot|post|send|raw files?)\b/i.test(newest.body);
+  const holdsPrice = window.some((m) => messageHoldsPrice(m.body));
+  const messagesByIndex = new Map(window.map((m) => [m.index, m]));
+  // a fee counts only when its quote passes the quote check against the
+  // message it cites — a fee that will be dropped later is no fee
+  const quotePasses = (t: ExtractedTerm): boolean => {
+    const msg = messagesByIndex.get(t.sourceMessageIndex);
+    return msg !== undefined && checkQuote(msg.body, t.quote).ok;
+  };
+  const validFees = (parsed: Extraction): number =>
+    parsed.terms.filter((t) => t.kind === "fee" && quotePasses(t)).length;
+  const validTerms = (parsed: Extraction): number => parsed.terms.filter(quotePasses).length;
+  const needsRetry = (parsed: Extraction): boolean =>
+    (parsed.terms.length === 0 && looksLikeRequest) ||
+    (validFees(parsed) === 0 && holdsPrice);
   for (const model of models) {
     try {
       const raw = await callIlmu(cfg, model, EXTRACTION_SYSTEM_PROMPT, thread, { json: true });
       let parsed = parseExtraction(raw);
-      if (parsed && parsed.terms.length === 0 && looksLikeRequest) {
+      if (parsed && needsRetry(parsed)) {
         const retry = await callIlmu(cfg, model, EXTRACTION_SYSTEM_PROMPT, thread, { json: true });
-        parsed = parseExtraction(retry) ?? parsed;
+        const retryParsed = parseExtraction(retry);
+        // keep the better reply, not always the retry: more quote-passing
+        // fees first, then more quote-passing terms of any kind, then the
+        // first reply; an unparseable retry keeps the first reply too
+        if (
+          retryParsed &&
+          (validFees(retryParsed) > validFees(parsed) ||
+            (validFees(retryParsed) === validFees(parsed) && validTerms(retryParsed) > validTerms(parsed)))
+        ) {
+          parsed = retryParsed;
+        }
       }
       if (parsed) return { terms: parsed.terms, model };
       lastError = new Error(`${model} did not return valid JSON terms`);
@@ -284,9 +338,22 @@ export async function extractTerms(
     const windowMessages = new Map(messages.slice(w.contextStart, w.end).map((m) => [m.index, m]));
     const r = await extractWindow(cfg, messages.slice(w.contextStart, w.end), models);
     let dropped = 0;
+    // a decision this window holds for a term of the window before: the model
+    // returned that earlier term here with its yes (or no) in THIS window
+    const decidedInContext: ExtractedTerm[] = [];
     const kept = r.terms.filter((t) => {
       // a term on a context message belongs to the window before; skip it here
-      if (context.has(t.sourceMessageIndex)) return false;
+      if (context.has(t.sourceMessageIndex)) {
+        const settled = settleStatus(t, windowMessages);
+        if (
+          (settled.status === "agreed" || settled.status === "rejected") &&
+          settled.decidedInMessageIndex != null &&
+          own.has(settled.decidedInMessageIndex)
+        ) {
+          decidedInContext.push(settled);
+        }
+        return false;
+      }
       const msg = own.get(t.sourceMessageIndex);
       const ok = msg ? checkQuote(msg.body, t.quote).ok : false;
       if (!ok) dropped += 1;
@@ -301,12 +368,43 @@ export async function extractTerms(
     const corrected = settled.map((t) =>
       t.kind === "fee" ? { ...t, amount: amountFromQuote(t.amount, t.quote) } : t
     );
-    return { kept: corrected, dropped, model: r.model };
+    // a description naming a number the quote does not ("Post by 12 Dec" for
+    // the quote "can push posting to 15 Dec instead?") is drift: the quote is
+    // what the chat really says, so the description becomes the quote
+    const corrected2 = corrected.map((t) =>
+      descriptionNamesUnknownNumber(t.description, t.quote)
+        ? { ...t, description: t.quote.trim().slice(0, 200) }
+        : t
+    );
+    return { kept: corrected2, dropped, model: r.model, decidedInContext };
   });
+  // a yes can arrive after the window that holds the offer: when a later
+  // window returns that earlier term with a decision in the later window's
+  // own messages, the kept term is upgraded with the decision's evidence.
+  // Runs before dedupe so the merged row carries the better-evidenced status.
+  const windows = results.map((r) => r.kept);
+  for (let i = 0; i < results.length; i++) {
+    for (const decision of results[i].decidedInContext) {
+      for (let j = 0; j < i; j++) {
+        for (const t of windows[j]) {
+          if (
+            (t.kind !== decision.kind || t.sourceMessageIndex !== decision.sourceMessageIndex) &&
+            !(t.kind === decision.kind && sameThing(t.description, decision.description))
+          ) {
+            continue;
+          }
+          if (t.status !== "proposed" && t.status !== "unclear") continue;
+          t.status = decision.status;
+          t.decidedInMessageIndex = decision.decidedInMessageIndex;
+          t.decisionQuote = decision.decisionQuote ?? null;
+        }
+      }
+    }
+  }
   // the model extracts one real thing as several rows ("Raw files" proposed,
   // "RM200 extra for raw files" agreed); measured on real chats this is the
   // main source of an unstable-looking ledger. Merge duplicates after settle.
-  const merged = dedupeTerms(results.flatMap((r) => r.kept));
+  const merged = dedupeTerms(windows.flatMap((kept) => kept));
   return {
     terms: merged,
     model: [...new Set(results.map((r) => r.model))].join(", ") || MODEL_PRIMARY,

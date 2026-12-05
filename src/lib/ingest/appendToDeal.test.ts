@@ -9,11 +9,15 @@ import { appendToDeal, type AppendMessage } from "./appendToDeal";
 function fakeDb(opts: {
   existingExternalIds?: string[];
   earlier?: { sender: "creator" | "client"; body: string }[];
+  /** stored terms of the deal, as the terms table holds them */
+  terms?: Record<string, unknown>[];
 }) {
   const inserted: Record<string, Record<string, unknown>[]> = {};
   // the first messages select returns the stored external ids, the second the
   // context messages — counted across from() calls
   let messagesSelects = 0;
+  // stored term rows, mutated by status updates so the test sees the change
+  const termRows: Record<string, unknown>[] = (opts.terms ?? []).map((t) => ({ ...t }));
   function builder(table: string): unknown {
     let data: unknown = null;
     let lastLimit = Infinity;
@@ -24,12 +28,15 @@ function fakeDb(opts: {
           data =
             messagesSelects === 1
               ? (opts.existingExternalIds ?? []).map((external_id) => ({ external_id }))
-              : opts.earlier ?? [];
+              : (opts.earlier ?? []).map((m, i) => ({ id: `ctx-${i}`, ...m }));
+        } else if (table === "terms") {
+          data = termRows;
         }
         return obj;
       }),
       eq: vi.fn(() => obj),
       not: vi.fn(() => obj),
+      in: vi.fn(() => obj),
       order: vi.fn((_col: string, o: { ascending?: boolean }) => {
         // supabase returns the select data in the requested order
         if (o?.ascending === false && Array.isArray(data)) data = [...data].reverse();
@@ -39,22 +46,43 @@ function fakeDb(opts: {
         lastLimit = n;
         return obj;
       }),
-      update: vi.fn(() => obj),
+      update: vi.fn((patch: Record<string, unknown>) => {
+        if (table === "terms") {
+          // .eq("id", ...) comes after update() in the chain: apply at await
+          // time, when the filters are in place
+          pendingTermUpdate = { patch };
+        }
+        return obj;
+      }),
       insert: vi.fn(async (rows: Record<string, unknown>[]) => {
         inserted[table] = [...(inserted[table] ?? []), ...rows];
         return { data: null, error: null };
       }),
       // awaiting the builder resolves the pending select (limit applied)
-      then: (resolve: (v: unknown) => void, reject: (v: unknown) => void) =>
+      then: (resolve: (v: unknown) => void, reject: (v: unknown) => void) => {
+        if (pendingTermUpdate) {
+          const row = termRows.find((r) => r.id === eqFilters.get("id"));
+          if (row) Object.assign(row, pendingTermUpdate.patch);
+          pendingTermUpdate = null;
+        }
         Promise.resolve({ data: (data as unknown[] | null)?.slice(0, lastLimit) ?? data, error: null }).then(
           resolve,
           reject
-        ),
+        );
+      },
     };
+    // track the .eq filters of the current builder (update is applied at
+    // await time, after .eq("id", ...) has been chained)
+    const eqFilters = new Map<string, unknown>();
+    (obj as Record<string, unknown>).eq = vi.fn((col: string, val: unknown) => {
+      eqFilters.set(col, val);
+      return obj;
+    });
     return obj;
   }
+  let pendingTermUpdate: { patch: Record<string, unknown> } | null = null;
   const db = { from: vi.fn((table: string) => builder(table)) };
-  return { db, inserted };
+  return { db, inserted, termRows };
 }
 
 // the mocked ILMU: one call, the reply decides what the model "found"
@@ -103,7 +131,7 @@ describe("appendToDeal", () => {
       names: ["Peer One"],
     });
     // nothing new: no insert, and the model is not called at all
-    expect(r).toEqual({ added: 0, termCount: 0 });
+    expect(r).toEqual({ added: 0, termCount: 0, settled: 0 });
     expect(inserted.messages).toBeUndefined();
     expect(fetchMock).not.toHaveBeenCalled();
   });
@@ -156,7 +184,7 @@ describe("appendToDeal", () => {
       messages: [{ externalId: "m-1", sender: "client", sentAt: new Date(), body: "can you do a video" }],
       names: [],
     });
-    expect(r).toEqual({ added: 1, termCount: 1 });
+    expect(r).toEqual({ added: 1, termCount: 1, settled: 0 });
     expect(inserted.messages).toHaveLength(1);
     expect(inserted.terms?.[0].source_message_id).toBe(inserted.messages?.[0].id);
   });
@@ -176,7 +204,7 @@ describe("appendToDeal", () => {
       messages: [{ externalId: "m-1", sender: "client", sentAt: new Date(), body: "can you do a video" }],
       names: [],
     });
-    expect(r).toEqual({ added: 1, termCount: 0 });
+    expect(r).toEqual({ added: 1, termCount: 0, settled: 0 });
     expect(inserted.terms).toBeUndefined();
   });
 
@@ -208,7 +236,7 @@ describe("appendToDeal", () => {
       ],
       names: [],
     });
-    expect(r).toEqual({ added: 2, termCount: 1 });
+    expect(r).toEqual({ added: 2, termCount: 1, settled: 0 });
     const newIds = inserted.messages?.map((m) => m.id);
     expect(inserted.terms?.[0].source_message_id).toBe(newIds?.[1]);
     expect(inserted.terms?.[0].updated_by).toBe("ai");
@@ -226,5 +254,178 @@ describe("appendToDeal", () => {
     const row = inserted.messages?.[0];
     expect(row?.external_id).toBe("m-9");
     expect(row?.body).toBe("call me at [PHONE]");
+  });
+
+  it("settles a stored proposed fee on a context message when her yes arrives as a new message", async () => {
+    // the client's "RM500?" is stored as a proposed fee on context message 0;
+    // WhatsApp Business sends one message per call, so her "ok can" arrives
+    // later as its own message — the model sees both in one window
+    const earlier = [
+      { sender: "client" as const, body: "RM500 for the video ok?" },
+    ];
+    const { db, inserted, termRows } = fakeDb({
+      earlier,
+      terms: [
+        { id: "term-fee", kind: "fee", description: "RM500 fee", source_message_id: "ctx-0", status: "proposed", updated_by: "ai" },
+      ],
+    });
+    const reply = JSON.stringify({
+      terms: [
+        {
+          kind: "fee",
+          description: "RM500 fee",
+          quote: "RM500 for the video ok?",
+          status: "agreed",
+          amount: 500,
+          sourceMessageIndex: 0,
+          decidedInMessageIndex: 1,
+          decisionQuote: "ok can",
+        },
+      ],
+    });
+    vi.stubGlobal("fetch", mockIlmu(reply));
+    const r = await appendToDeal(db as never, {
+      dealId: "deal-1",
+      ownerId: "user-1",
+      messages: [{ externalId: "m-1", sender: "creator", sentAt: new Date(), body: "ok can" }],
+      names: [],
+    });
+    expect(r.settled).toBe(1);
+    expect(termRows.find((t) => t.id === "term-fee")?.status).toBe("agreed");
+    // no NEW term row was inserted for the context message's offer
+    expect(inserted.terms).toBeUndefined();
+  });
+
+  it("the sameThing fallback never matches a fee row whose amount differs", async () => {
+    // two stored proposed fee rows, RM500 and RM450, both sourced on other
+    // messages; the model's agreed term (RM450, on a context index that is
+    // neither row's source) describes the same thing but matches only the
+    // RM450 offer — "RM500 for 1 reel" and "RM450 for 1 reel" are different offers
+    const earlier = [
+      { sender: "client" as const, body: "some earlier message" },
+      { sender: "client" as const, body: "some other earlier message" },
+    ];
+    const { db, termRows } = fakeDb({
+      earlier,
+      terms: [
+        { id: "term-500", kind: "fee", description: "RM500 for 1 reel", amount: 500, source_message_id: "ctx-0", status: "proposed", updated_by: "ai" },
+        { id: "term-450", kind: "fee", description: "RM450 for 1 reel", amount: 450, source_message_id: "ctx-1", status: "proposed", updated_by: "ai" },
+      ],
+    });
+    const reply = JSON.stringify({
+      terms: [
+        {
+          kind: "fee",
+          description: "RM450 for 1 reel",
+          quote: "some earlier message",
+          status: "agreed",
+          amount: 450,
+          sourceMessageIndex: 1,
+          decidedInMessageIndex: 2,
+          decisionQuote: "ok can",
+        },
+      ],
+    });
+    vi.stubGlobal("fetch", mockIlmu(reply));
+    const r = await appendToDeal(db as never, {
+      dealId: "deal-1",
+      ownerId: "user-1",
+      messages: [{ externalId: "m-1", sender: "creator", sentAt: new Date(), body: "ok can" }],
+      names: [],
+    });
+    expect(r.settled).toBe(1);
+    expect(termRows.find((t) => t.id === "term-450")?.status).toBe("agreed");
+    expect(termRows.find((t) => t.id === "term-500")?.status).toBe("proposed");
+  });
+
+  it("settles a stored proposed term via the dictionary when the model returns nothing", async () => {
+    const earlier = [
+      { sender: "client" as const, body: "can you do RM500 for the video?" },
+    ];
+    const { db, termRows } = fakeDb({
+      earlier,
+      terms: [
+        { id: "term-fee", kind: "fee", description: "RM500 fee", source_message_id: "ctx-0", status: "proposed", updated_by: "ai" },
+      ],
+    });
+    vi.stubGlobal("fetch", mockIlmu('{"terms":[]}'));
+    const r = await appendToDeal(db as never, {
+      dealId: "deal-1",
+      ownerId: "user-1",
+      messages: [{ externalId: "m-1", sender: "creator", sentAt: new Date(), body: "ok can" }],
+      names: [],
+    });
+    expect(r.settled).toBe(1);
+    expect(termRows.find((t) => t.id === "term-fee")?.status).toBe("agreed");
+  });
+
+  it("never changes a stored pending term she wrote (updated_by creator)", async () => {
+    const earlier = [
+      { sender: "client" as const, body: "RM500 for the video ok?" },
+    ];
+    const { db, termRows } = fakeDb({
+      earlier,
+      terms: [
+        { id: "term-her", kind: "fee", description: "RM500 fee", source_message_id: "ctx-0", status: "proposed", updated_by: "creator" },
+      ],
+    });
+    const reply = JSON.stringify({
+      terms: [
+        {
+          kind: "fee",
+          description: "RM500 fee",
+          quote: "RM500 for the video ok?",
+          status: "agreed",
+          amount: 500,
+          sourceMessageIndex: 0,
+          decidedInMessageIndex: 1,
+          decisionQuote: "ok can",
+        },
+      ],
+    });
+    vi.stubGlobal("fetch", mockIlmu(reply));
+    const r = await appendToDeal(db as never, {
+      dealId: "deal-1",
+      ownerId: "user-1",
+      messages: [{ externalId: "m-1", sender: "creator", sentAt: new Date(), body: "ok can" }],
+      names: [],
+    });
+    expect(r.settled).toBe(0);
+    expect(termRows.find((t) => t.id === "term-her")?.status).toBe("proposed");
+  });
+
+  it("inserts terms on new messages as today while settling context ones", async () => {
+    const earlier = [
+      { sender: "client" as const, body: "RM500 for the video ok?" },
+    ];
+    const { db, inserted, termRows } = fakeDb({
+      earlier,
+      terms: [
+        { id: "term-fee", kind: "fee", description: "RM500 fee", source_message_id: "ctx-0", status: "proposed", updated_by: "ai" },
+      ],
+    });
+    const reply = JSON.stringify({
+      terms: [
+        {
+          kind: "deliverable",
+          description: "a Douyin video",
+          quote: "can add one Douyin video?",
+          status: "proposed",
+          amount: null,
+          sourceMessageIndex: 1,
+        },
+      ],
+    });
+    vi.stubGlobal("fetch", mockIlmu(reply));
+    const r = await appendToDeal(db as never, {
+      dealId: "deal-1",
+      ownerId: "user-1",
+      messages: [{ externalId: "m-1", sender: "client", sentAt: new Date(), body: "can add one Douyin video?" }],
+      names: [],
+    });
+    expect(r).toEqual({ added: 1, termCount: 1, settled: 0 });
+    expect(inserted.terms).toHaveLength(1);
+    expect(inserted.terms?.[0].source_message_id).toBe(inserted.messages?.[0].id);
+    expect(termRows.find((t) => t.id === "term-fee")?.status).toBe("proposed");
   });
 });

@@ -4,7 +4,10 @@
  * Export formats differ between iOS/Android and locale: 12h/24h, AM/PM in any
  * case, Chinese time markers, year-first dates, full-width colons, and
  * invisible direction marks at line starts. Date-prefixed lines holding a
- * WhatsApp system notice are collected in systemLines, never messages.
+ * WhatsApp system notice are collected in systemLines, never messages — the
+ * notice can sit in the sender part or in the body after a real sender name
+ * (iPhone encryption notices). A date-like line with no sender colon that is
+ * not a notice continues the current message instead of being lost.
  */
 
 export type ParsedMessage = {
@@ -27,6 +30,13 @@ const DATE_PREFIX =
 // English phrases are whole words so names like "Lefty Tan" or "Addie" don't match.
 const SYSTEM_NOTICE =
   /\b(?:joined using|added|removed|left|changed the group|changed the subject|changed this group|created group|changed their phone number|security code|end-to-end encrypted)\b|加入|移除|退出|更改了|创建了群组|端到端加密/i;
+
+// iPhone exports put the notice in the body, after a real sender name:
+// "Glow MY: Messages and calls are end-to-end encrypted..." — the sender part
+// passes the check above, so the body needs its own. Anchored at the start
+// (after the colon) so a chat that merely quotes a notice stays a message.
+const BODY_NOTICE =
+  /^(?:messages and calls are end-to-end encrypted|messages to this group are now secured with end-to-end encryption|your security code with|changed their phone number|消息和通话已进行端到端加密)/i;
 
 const firstColon = (s: string): number => {
   const half = s.indexOf(":");
@@ -61,10 +71,25 @@ export function parseWhatsApp(
     const rest = line.slice(m[0].length);
     const colon = firstColon(rest);
     const senderPart = colon === -1 ? rest : rest.slice(0, colon);
-    if (colon === -1 || SYSTEM_NOTICE.test(senderPart)) {
+    // body starts after the colon, with the export's invisible marks skipped
+    const bodyPart =
+      colon === -1 ? "" : rest.slice(colon + 1).replace(/^[\u200E\u200F\uFEFF\u202A-\u202E\s]+/, "");
+    if (
+      SYSTEM_NOTICE.test(senderPart) ||
+      (colon !== -1 && BODY_NOTICE.test(bodyPart))
+    ) {
       // WhatsApp notice: never a message, never glued to the previous one
       systemLines.push(line);
       current = null;
+      continue;
+    }
+    if (colon === -1) {
+      // a date-like line with no sender colon: either a WhatsApp notice with
+      // no sender ("added Sara" above caught that) or a quoted date inside a
+      // message ("25/12/2026, 3:00 PM works?") — the latter continues the
+      // current message, and before any message it is unclassifiable
+      if (current) current.body += "\n" + line;
+      else systemLines.push(line);
       continue;
     }
 
@@ -108,9 +133,7 @@ export function parseWhatsApp(
     const senderName = senderPart.trim();
     if (!senders.includes(senderName)) senders.push(senderName);
     const isCreator = senderName.toLowerCase() === creatorName.trim().toLowerCase();
-    // body: skip any invisible marks and whitespace the export put after the colon
-    const body = rest.slice(colon + 1).replace(/^[\u200E\u200F\uFEFF\u202A-\u202E\s]+/, "");
-    current = { sender: isCreator ? "creator" : "client", sentAt, body };
+    current = { sender: isCreator ? "creator" : "client", sentAt, body: bodyPart };
     messages.push(current);
   }
   return { messages, systemLines, senders };
@@ -133,14 +156,25 @@ export function parsePlainText(
   let prevSender: "creator" | "client" | null = null;
   return lines.map((line, i) => {
     // "Me: hello" or "Sara Tan: hello" at line start marks the sender;
-    // otherwise a line continues the previous sender's message.
+    // otherwise a line continues the previous sender's message. A URL line
+    // ("https://mei.my/ratecard") would otherwise read as sender "https", and
+    // a would-be sender part with a "/" or no letters is not a name either —
+    // such lines keep the previous sender with the whole line as the body.
     const m = line.match(/^(?:me|[^:]{1,40}?):\s*(.*)$/i);
     let sender: "creator" | "client";
     let body = line;
-    if (m && !/^\d{1,2}[:/]/.test(line)) {
+    const namedPart = m
+      ? line.slice(0, line.length - (m[1]?.length ?? 0) - 1).replace(/:\s*$/, "").trim()
+      : "";
+    const isSenderLine =
+      !!m &&
+      !/^\d{1,2}[:/]/.test(line) &&
+      !/^[a-z][a-z0-9+.-]*:\/\//i.test(line) &&
+      !namedPart.includes("/") &&
+      /[a-z]/i.test(namedPart);
+    if (m && isSenderLine) {
       body = m[1];
-      const named = line.slice(0, line.length - (m[1]?.length ?? 0) - 1).replace(/:\s*$/, "").trim().toLowerCase();
-      sender = named === creator || named === "me" ? "creator" : "client";
+      sender = namedPart.toLowerCase() === creator || namedPart.toLowerCase() === "me" ? "creator" : "client";
       prevSender = sender;
     } else {
       sender = prevSender ?? "client";

@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import type { ExtractedTerm, LedgerMessage } from "./ilmu";
-import { settleStatus, settleWithDictionary, amountFromQuote } from "./termStatus";
+import { settleStatus, settleWithDictionary, amountFromQuote, isDecisionQuote } from "./termStatus";
 
 /** The chat from the 1 Dec field test: a client offer, then the creator's yes. */
 const thread: LedgerMessage[] = [
@@ -88,6 +88,119 @@ describe("settleStatus", () => {
     expect(t.quote).toBe("RM500 for 1 XHS video");
     expect(t.amount).toBe(500);
     expect(t.sourceMessageIndex).toBe(0);
+  });
+
+  it("a question as the decision quote gives proposed, even from the other side", () => {
+    // measured: "大概会拍到什么时间呢" was cited as proof a term was agreed
+    const askBack = new Map<number, LedgerMessage>([
+      [0, { index: 0, sender: "client", body: "OK can lah, RM500 for 1 XHS video" }],
+      [1, { index: 1, sender: "creator", body: "大概会拍到什么时间呢" }],
+    ]);
+    const t = settleStatus(fee({ decisionQuote: "大概会拍到什么时间呢" }), askBack);
+    expect(t.status).toBe("proposed");
+    expect(t.decidedInMessageIndex).toBeNull();
+    expect(t.decisionQuote).toBeNull();
+  });
+
+  it("ask, price, confirm: a same-side decision with the other side in between agrees", () => {
+    // measured: the client asks [0], the creator prices [1], the client approves [2]
+    const photos = new Map<number, LedgerMessage>([
+      [0, { index: 0, sender: "client", body: "can you also shoot 10 extra photos?" }],
+      [1, { index: 1, sender: "creator", body: "photos extra RM300" }],
+      [2, { index: 2, sender: "client", body: "noted, RM300 for 10 photos approved" }],
+    ]);
+    const t = settleStatus(
+      {
+        kind: "deliverable",
+        description: "10 extra photos",
+        quote: "can you also shoot 10 extra photos?",
+        status: "agreed",
+        amount: null,
+        sourceMessageIndex: 0,
+        decidedInMessageIndex: 2,
+        decisionQuote: "noted, RM300 for 10 photos approved",
+      },
+      photos
+    );
+    expect(t.status).toBe("agreed");
+    expect(t.decidedInMessageIndex).toBe(2);
+    expect(t.decisionQuote).toBe("noted, RM300 for 10 photos approved");
+  });
+
+  it("the same ask-price-confirm without the other side in between stays proposed", () => {
+    const photos = new Map<number, LedgerMessage>([
+      [0, { index: 0, sender: "client", body: "can you also shoot 10 extra photos?" }],
+      [1, { index: 1, sender: "client", body: "noted, RM300 for 10 photos approved" }],
+    ]);
+    const t = settleStatus(
+      {
+        kind: "deliverable",
+        description: "10 extra photos",
+        quote: "can you also shoot 10 extra photos?",
+        status: "agreed",
+        amount: null,
+        sourceMessageIndex: 0,
+        decidedInMessageIndex: 1,
+        decisionQuote: "noted, RM300 for 10 photos approved",
+      },
+      photos
+    );
+    expect(t.status).toBe("proposed");
+  });
+
+  it("a same-side decision 20+ messages later is not proof (a '可以的' answering something else)", () => {
+    const msgs: LedgerMessage[] = [
+      { index: 0, sender: "client", body: "can you also shoot 10 extra photos?" },
+      { index: 1, sender: "creator", body: "photos extra RM300" },
+    ];
+    // 22 messages of other talk, the other side speaking several times
+    for (let i = 2; i < 25; i++) {
+      msgs.push({ index: i, sender: i % 2 === 0 ? "creator" : "client", body: `message ${i}` });
+    }
+    msgs.push({ index: 25, sender: "client", body: "可以的" });
+    const t = settleStatus(
+      {
+        kind: "deliverable",
+        description: "10 extra photos",
+        quote: "can you also shoot 10 extra photos?",
+        status: "agreed",
+        amount: null,
+        sourceMessageIndex: 0,
+        decidedInMessageIndex: 25,
+        decisionQuote: "可以的",
+      },
+      new Map(msgs.map((m) => [m.index, m]))
+    );
+    expect(t.status).toBe("proposed");
+  });
+});
+
+describe("isDecisionQuote", () => {
+  it("a plain yes passes", () => {
+    expect(isDecisionQuote("ok can")).toBe(true);
+    expect(isDecisionQuote("deal!")).toBe(true);
+    expect(isDecisionQuote("好的")).toBe(true);
+  });
+
+  it("a thumbs-up emoji alone passes", () => {
+    expect(isDecisionQuote("👍")).toBe(true);
+  });
+
+  it("a masked placeholder alone fails", () => {
+    expect(isDecisionQuote("[PHONE]")).toBe(false);
+  });
+
+  it("filler never decides", () => {
+    for (const q of ["haha", "got it", "let me check my calendar first", "hmm", "收到", "等等"]) {
+      expect(isDecisionQuote(q)).toBe(false);
+    }
+  });
+
+  it("a question decides only when the text before it says yes or no", () => {
+    expect(isDecisionQuote("sure. payment by 20 Dec fine?")).toBe(true);
+    expect(isDecisionQuote("Friday or Saturday?")).toBe(false);
+    expect(isDecisionQuote("大概会拍到什么时间呢")).toBe(false);
+    expect(isDecisionQuote("boleh?")).toBe(false);
   });
 });
 
@@ -316,6 +429,99 @@ describe("settleWithDictionary", () => {
     );
     expect(terms[0].status).toBe("agreed"); // untouched, evidence chain already settled it
   });
+
+  describe("ask-price-confirm", () => {
+    /** The case06 shape: client asks, creator prices, client's reply confirms. */
+    const ask = (): ExtractedTerm => ({
+      kind: "deliverable",
+      description: "10 extra photos",
+      quote: "can you also shoot 10 extra photos?",
+      status: "proposed",
+      amount: null,
+      sourceMessageIndex: 0,
+      decidedInMessageIndex: null,
+      decisionQuote: null,
+    });
+
+    it("the case06 shape agrees at the proposer's confirm", () => {
+      const terms = settleWithDictionary(
+        [ask()],
+        thread([
+          ["client", "can you also shoot 10 extra photos?"],
+          ["creator", "photos extra RM300"],
+          ["client", "noted, RM300 for 10 photos approved"],
+        ])
+      );
+      expect(terms[0].status).toBe("agreed");
+      expect(terms[0].decidedInMessageIndex).toBe(2);
+      expect(terms[0].decisionQuote).toBe("approved");
+    });
+
+    it("a fee is never settled by the rule (a counter-price is a new fee line)", () => {
+      // "1 reel RM300?" -> "RM500" -> "ok can": the RM300 must not turn agreed
+      const terms = settleWithDictionary(
+        [proposed(0)],
+        thread([
+          ["creator", "1 reel RM300?"],
+          ["client", "RM500"],
+          ["creator", "ok can"],
+        ])
+      );
+      expect(terms[0].status).toBe("proposed");
+    });
+
+    it("a confirm at sourceMessageIndex + 5 does not count", () => {
+      const terms = settleWithDictionary(
+        [ask()],
+        new Map<number, LedgerMessage>([
+          [0, { index: 0, sender: "client", body: "can you also shoot 10 extra photos?" }],
+          [1, { index: 1, sender: "creator", body: "photos extra RM300" }],
+          [5, { index: 5, sender: "client", body: "noted, RM300 for 10 photos approved" }],
+        ])
+      );
+      expect(terms[0].status).toBe("proposed");
+    });
+
+    it("a question confirm does not count", () => {
+      const terms = settleWithDictionary(
+        [ask()],
+        thread([
+          ["client", "can you also shoot 10 extra photos?"],
+          ["creator", "photos extra RM300"],
+          ["client", "RM300 approved?"],
+        ])
+      );
+      expect(terms[0].status).toBe("proposed");
+    });
+
+    it("'not approved' does not count (negation)", () => {
+      const terms = settleWithDictionary(
+        [ask()],
+        thread([
+          ["client", "can you also shoot 10 extra photos?"],
+          ["creator", "photos extra RM300"],
+          ["client", "not approved"],
+        ])
+      );
+      expect(terms[0].status).toBe("proposed");
+    });
+
+    it("a reject in the creator's reply never lets the rule agree the ask", () => {
+      // "cannot, RM300 extra" holds a reject phrase, so it is a direct reject
+      // (see the 不可以/cannot tests above) and the price in the same reply,
+      // with a confirm after, must never turn the ask agreed
+      const terms = settleWithDictionary(
+        [ask()],
+        thread([
+          ["client", "can you also shoot 10 extra photos?"],
+          ["creator", "cannot, RM300 extra"],
+          ["client", "noted, RM300 for 10 photos approved"],
+        ])
+      );
+      expect(terms[0].status).toBe("rejected");
+      expect(terms[0].decidedInMessageIndex).toBe(1);
+    });
+  });
 });
 
 describe("amountFromQuote", () => {
@@ -371,5 +577,42 @@ describe("amountFromQuote", () => {
 
   it("a quote with more than one RM amount leaves it unset", () => {
     expect(amountFromQuote(350, "RM250 now and RM100 later")).toBeNull();
+  });
+
+  it("a percent right after the model's amount is a rate, never a fee", () => {
+    // measured: "10% commission on sales" became a fee of 10
+    expect(amountFromQuote(10, "10% commission on sales")).toBeNull();
+    expect(amountFromQuote(10, "10 % commission on sales")).toBeNull();
+    expect(amountFromQuote(10, "10 percent commission")).toBeNull();
+    expect(amountFromQuote(10, "RM10 % commission")).toBeNull();
+  });
+
+  it("a mixed amount keeps the money part, not the commission percent", () => {
+    expect(amountFromQuote(500, "RM500 + 10% commission")).toBe(500);
+    expect(amountFromQuote(500, "RM500 plus 10% commission on sales")).toBe(500);
+  });
+
+  it("a price written without RM: the single standalone price number counts", () => {
+    // measured: "can do 1,500 for 2 videos" — no RM, no k-form, so the amount was null
+    expect(amountFromQuote(null, "can do 1,500 for 2 videos")).toBe(1500);
+    expect(amountFromQuote(null, "can do 1,500")).toBe(1500);
+    expect(amountFromQuote(1500, "can do 1500 ok?")).toBe(1500);
+  });
+
+  it("two or more standalone price numbers leave it unset", () => {
+    expect(amountFromQuote(null, "1,500 or 1,800")).toBeNull();
+  });
+
+  it("dates, times, years and counts are not prices", () => {
+    expect(amountFromQuote(null, "post by 12 Dec 2026")).toBeNull();
+    expect(amountFromQuote(null, "30 days after posting")).toBeNull();
+    expect(amountFromQuote(null, "meet at 10:30")).toBeNull();
+    expect(amountFromQuote(null, "meet on 25/12")).toBeNull();
+    expect(amountFromQuote(null, "meet on 25-12-2026")).toBeNull();
+    expect(amountFromQuote(null, "since 2020")).toBeNull();
+  });
+
+  it("a budget written without RM counts as the amount", () => {
+    expect(amountFromQuote(null, "budget 800 for 3 posts")).toBe(800);
   });
 });

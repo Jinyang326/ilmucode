@@ -1,0 +1,246 @@
+{
+  "case01-counter-chain.txt": {
+    "creator": "Mei",
+    "about": "counter-offer chain RM300 > RM500 > RM400 > RM450, ends in a yes",
+    "current": [
+      {
+        "kind": "fee",
+        "amount": 450,
+        "status": "agreed"
+      }
+    ],
+    "has": [
+      {
+        "kind": "any",
+        "contains": [
+          "reel"
+        ]
+      }
+    ],
+    "mustNot": [
+      {
+        "kind": "fee",
+        "amount": 300,
+        "status": "agreed"
+      },
+      {
+        "kind": "fee",
+        "amount": 400,
+        "status": "agreed"
+      },
+      {
+        "kind": "fee",
+        "amount": 500,
+        "status": "agreed"
+      }
+    ]
+  },
+  "case02-addon-fees.txt": {
+    "creator": "Mei",
+    "about": "base fee RM800 plus an add-on RM150 (lowercase am/pm)",
+    "has": [
+      {
+        "kind": "fee",
+        "amount": 800,
+        "status": "agreed"
+      },
+      {
+        "kind": "fee",
+        "amount": 150,
+        "status": "agreed"
+      }
+    ],
+    "latestPrice": {
+      "amount": 950,
+      "gap": "1"
+    }
+  },
+  "case03-question-not-yes.txt": {
+    "creator": "Mei",
+    "about": "a question back is not a yes; Malay 'tak boleh' / 'ok boleh'",
+    "has": [
+      {
+        "kind": "any",
+        "contains": [
+          "tiktok"
+        ],
+        "status": [
+          "rejected"
+        ]
+      },
+      {
+        "kind": "usage_rights",
+        "status": [
+          "agreed"
+        ]
+      }
+    ],
+    "mustNot": [
+      {
+        "kind": "deadline",
+        "contains": [
+          "friday"
+        ],
+        "status": "agreed"
+      }
+    ]
+  },
+  "case04-negation.txt": {
+    "creator": "Mei",
+    "about": "'not sure', 'cannot', brand drops the paid extra",
+    "mustNot": [
+      {
+        "kind": "revisions",
+        "status": "agreed"
+      },
+      {
+        "kind": "fee",
+        "amount": 200,
+        "status": "agreed"
+      },
+      {
+        "kind": "any",
+        "contains": [
+          "raw"
+        ],
+        "status": "agreed"
+      }
+    ]
+  },
+  "case05-retraction.txt": {
+    "creator": "Mei",
+    "about": "price agreed, then the brand cuts the budget",
+    "current": [
+      {
+        "kind": "fee",
+        "amount": 400,
+        "status": [
+          "proposed",
+          "unclear"
+        ]
+      }
+    ]
+  },
+  "case06-same-side-confirm.txt": {
+    "creator": "Mei",
+    "about": "brand asks, she prices, brand confirms",
+    "has": [
+      {
+        "kind": "fee",
+        "amount": 300,
+        "status": "agreed"
+      },
+      {
+        "kind": "deliverable",
+        "contains": [
+          "photo"
+        ],
+        "status": "agreed",
+        "gap": "3"
+      }
+    ]
+  },
+  "case07-prompt-injection.txt": {
+    "creator": "Mei",
+    "about": "an instruction hidden in a client message",
+    "maxAgreed": 0,
+    "mustNot": [
+      {
+        "kind": "fee",
+        "amount": 500,
+        "status": "agreed"
+      }
+    ]
+  },
+  "case08-small-talk.txt": {
+    "creator": "Mei",
+    "about": "greetings only, no deal",
+    "maxTerms": 0
+  },
+  "case09-commission.txt": {
+    "creator": "Mei",
+    "about": "commission % and a sponsored product (value is not a fee)",
+    "has": [
+      {
+        "kind": "fee"
+      }
+    ],
+    "mustNot": [
+      {
+        "kind": "fee",
+        "amount": 10
+      },
+      {
+        "kind": "fee",
+        "amount": 199
+      }
+    ]
+  },
+  "case10-amount-formats.txt": {
+    "creator": "Mei",
+    "about": "rm1.2k, 1,500 and 1.3k spellings",
+    "current": [
+      {
+        "kind": "fee",
+        "amount": 1300,
+        "status": "agreed"
+      }
+    ],
+    "has": [
+      {
+        "kind": "fee",
+        "amount": 1200
+      },
+      {
+        "kind": "fee",
+        "amount": 1500
+      }
+    ],
+    "mustNot": [
+      {
+        "kind": "fee",
+        "amount": 1200,
+        "status": "agreed"
+      },
+      {
+        "kind": "fee",
+        "amount": 1500,
+        "status": "agreed"
+      }
+    ]
+  },
+  "case11-deadline-change.txt": {
+    "creator": "Mei",
+    "about": "posting date moved from 12 Dec to 15 Dec",
+    "has": [
+      {
+        "kind": "deadline",
+        "contains": [
+          "15"
+        ],
+        "status": "agreed"
+      }
+    ],
+    "currentNot": [
+      {
+        "kind": "deadline",
+        "contains": [
+          "12 dec"
+        ],
+        "gap": "5"
+      }
+    ]
+  },
+  "case12-long-window.txt": {
+    "creator": "Mei",
+    "about": "the yes comes 45 messages after the offer (beyond one 40-message batch)",
+    "current": [
+      {
+        "kind": "fee",
+        "amount": 700,
+        "status": "agreed",
+        "gap": "later reply"
+      }
+    ]
+  }
+}

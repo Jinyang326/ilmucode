@@ -5,16 +5,55 @@
  * current value, the earlier rows are its history. Deadline and payment_date
  * instead usually come as SEVERAL different things (draft due, posting date,
  * onsite date): their rows join a line only when they describe the same
- * thing, so different deadlines each stay current. Every other kind passes
- * through unchanged. The deal page shows one row per current term with the
- * history collapsed into a small line, and every ledger comparison (confirm,
+ * thing — directly, or by sharing one purpose (posting, onsite, draft) — so
+ * different deadlines each stay current. Every other kind passes through
+ * unchanged. The deal page shows one row per current term with the history
+ * collapsed into a small line, and every ledger comparison (confirm,
  * outcome, before-you-reply) judges against the current rows only.
  */
 
+import { normalizeForQuoteCheck } from "./quoteCheck";
 import { sameThing } from "./termDedupe";
 
 /** The kinds whose rows can form negotiation lines with history. */
 export const GROUPED_KINDS = ["fee", "deadline", "payment_date"] as const;
+
+/** Words that name what a deadline or payment_date row is about. */
+const PURPOSE_WORDS: Record<string, string[]> = {
+  posting: ["post", "posting", "publish", "live", "upload", "发布"],
+  onsite: ["onsite", "on-site", "shoot", "shooting", "filming", "event", "拍", "拍摄"],
+  draft: ["draft", "script", "submission", "初稿", "草稿"],
+};
+
+/** Does the word match an english keyword, with its simple suffixes ("posts", "posting", "on-site")? */
+function wordMatchesKeyword(word: string, keyword: string): boolean {
+  if (!/^[a-z]+$/.test(keyword)) return false;
+  return word === keyword || word === `${keyword}s` || word === `${keyword}ing` || word === `${keyword}ed`;
+}
+
+/**
+ * The one purpose a deadline or payment_date description is about: posting,
+ * onsite or draft (measured: "Post by 12 Dec" and "Push posting to 15 Dec"
+ * are the same posting deadline renegotiated, but sameThing alone does not
+ * join them). A description naming several purposes, or none, has no
+ * purpose and never joins by this rule.
+ */
+export function purposeOf(description: string): "posting" | "onsite" | "draft" | null {
+  const norm = normalizeForQuoteCheck(description);
+  const words = norm.split(" ").filter(Boolean);
+  const found = new Set<string>();
+  for (const [purpose, keywords] of Object.entries(PURPOSE_WORDS)) {
+    for (const keyword of keywords) {
+      // an english keyword matches a word with its simple suffixes; a hyphen
+      // keyword matches the normalized phrase; anything else (chinese) is a
+      // substring of the normalized text
+      if (/^[a-z]+$/.test(keyword)) {
+        if (words.some((w) => wordMatchesKeyword(w, keyword))) found.add(purpose);
+      } else if (norm.includes(keyword)) found.add(purpose);
+    }
+  }
+  return found.size === 1 ? ([...found][0] as "posting" | "onsite" | "draft") : null;
+}
 
 export type CurrentTerms<T> = {
   /** one row per current value; a grouped kind contributes its latest row only */
@@ -37,11 +76,17 @@ export function currentTerms<T extends { kind: string; description: string }>(
       continue;
     }
     // deadline and payment_date: rows join a line only when they describe the
-    // same thing (onsite 25 Nov then onsite 27 Nov); a draft deadline and a
-    // posting date are different things and each keeps its own current row
+    // same thing (onsite 25 Nov then onsite 27 Nov) or share one purpose
+    // (posting, onsite, draft); a draft deadline and a posting date name
+    // different purposes and each keeps its own current row
     const lines: T[][] = [];
     for (const t of ofKind) {
-      const line = lines.find((l) => l.some((m) => sameThing(m.description, t.description)));
+      const purpose = purposeOf(t.description);
+      const line = lines.find(
+        (l) =>
+          l.some((m) => sameThing(m.description, t.description)) ||
+          (purpose !== null && l.some((m) => purposeOf(m.description) === purpose))
+      );
       if (line) line.push(t);
       else lines.push([t]);
     }

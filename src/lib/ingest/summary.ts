@@ -9,6 +9,7 @@
 
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { getIlmuConfig, summarizeConversation, type ConversationSummary } from "../ilmu";
+import { currentTerms } from "../currentTerms";
 import { redactMessages } from "../redact";
 
 export type DealSummary = ConversationSummary & { messageCount: number; updatedAt: string };
@@ -40,6 +41,68 @@ export function unpackSummary(stored: string): { summary: string; agreed: string
     // plain text from before the structured summary
   }
   return { summary: stored, agreed: [], open: [] };
+}
+
+/**
+ * A ledger term row as the summary reads it, with the time of the message it
+ * came from (created_at when the message is gone).
+ */
+export type SummaryTermRow = {
+  id: string;
+  kind: string;
+  description: string;
+  status: string;
+  amount: number | string | null;
+  created_at: string;
+  messages?: { sent_at?: string | null } | null;
+};
+
+function sentTime(t: SummaryTermRow): number {
+  return t.messages?.sent_at ? Date.parse(t.messages.sent_at) : Date.parse(t.created_at);
+}
+
+/** Digit runs of a text, with thousands separators removed ("12 Dec, 1,500" -> "12", "1500"). */
+function digitRuns(s: string): Set<string> {
+  return new Set([...s.replace(/,/g, "").matchAll(/\d+/g)].map((m) => m[0]));
+}
+
+/**
+ * The Agreed and Still-open lists, built in code from the deal's terms on
+ * every read (the model's lists could contradict the ledger and ignored her
+ * edits and outcome taps). One item per CURRENT term (same currentTerms as
+ * GET /api/deals/:id): agreed first, max 6; then proposed/unclear, max 5, and
+ * the not-discussed call-outs. Rejected terms are never listed.
+ */
+export function ledgerLists(
+  terms: SummaryTermRow[],
+  mentions: ConversationSummary["mentions"]
+): { agreed: string[]; open: string[] } {
+  const current = currentTerms(terms, sentTime).current;
+  const agreed: string[] = [];
+  for (const t of current) {
+    if (t.status !== "agreed") continue;
+    if (agreed.length >= 6) break;
+    const amount = t.amount != null ? Number(t.amount) : null;
+    // a fee shows its amount unless the description already holds that number
+    const text =
+      t.kind === "fee" && amount != null && !digitRuns(t.description).has(String(amount))
+        ? `RM${amount} - ${t.description}`
+        : t.description;
+    agreed.push(text);
+  }
+  const open: string[] = [];
+  for (const t of current) {
+    if (t.status !== "proposed" && t.status !== "unclear") continue;
+    if (open.length >= 5) break;
+    open.push(t.description);
+  }
+  // the not-discussed call-outs, only after the real ones, stop at 5
+  if (open.length < 5 && !current.some((t) => t.kind === "fee" && t.amount != null)) {
+    open.push("No amount given yet");
+  }
+  if (open.length < 5 && !mentions.usage_rights) open.push("Usage rights not discussed");
+  if (open.length < 5 && !mentions.payment) open.push("Payment date not discussed");
+  return { agreed, open };
 }
 
 type CachedDeal = {
@@ -81,7 +144,9 @@ export function mergeTermTopics(
 /**
  * The deal's summary: the cached one when the message count is unchanged,
  * otherwise a fresh one (saved when the columns exist). null for a deal with
- * no messages.
+ * no messages. The one-sentence summary and the mentions are cached as
+ * before; the Agreed and Still-open lists are rebuilt from the deal's terms
+ * on EVERY call, so edits and outcome taps show at once.
  */
 export async function getDealSummary(db: SupabaseClient, deal: CachedDeal): Promise<DealSummary | null> {
   const { count, error: countErr } = await db
@@ -92,21 +157,33 @@ export async function getDealSummary(db: SupabaseClient, deal: CachedDeal): Prom
   const messageCount = count ?? 0;
   if (messageCount === 0) return null;
 
+  const { data: termRows } = await db
+    .from("terms")
+    .select("id, kind, description, status, amount, created_at, messages(sent_at)")
+    .eq("deal_id", deal.id);
+  const terms = (termRows ?? []) as SummaryTermRow[];
+
   const cachedIsCurrent =
     deal.summary_updated_at != null && Date.parse(deal.summary_updated_at) >= Date.parse(SUMMARY_RULES_SINCE);
   if (deal.summary && deal.summary_mentions && deal.summary_message_count === messageCount && cachedIsCurrent) {
+    // the cached sentence is reused; the model's old lists are not
+    const { summary } = unpackSummary(deal.summary);
+    const { agreed, open } = ledgerLists(terms, deal.summary_mentions);
     return {
-      ...unpackSummary(deal.summary),
+      summary,
+      agreed,
+      open,
       mentions: deal.summary_mentions,
       messageCount,
       updatedAt: deal.summary_updated_at ?? new Date().toISOString(),
     };
   }
 
-  const [{ data: rows, error: msgErr }, { data: terms }] = await Promise.all([
-    db.from("messages").select("sender, body, sent_at").eq("deal_id", deal.id).order("sent_at", { ascending: false }).limit(40),
-    db.from("terms").select("kind, amount").eq("deal_id", deal.id),
-  ]);
+  const { data: rows, error: msgErr } = await db.from("messages")
+    .select("sender, body")
+    .eq("deal_id", deal.id)
+    .order("sent_at", { ascending: false })
+    .limit(40);
   if (msgErr) throw new Error(msgErr.message);
   const messages = redactMessages(
     ((rows ?? []) as { sender: "creator" | "client"; body: string }[]).slice().reverse()
@@ -114,11 +191,13 @@ export async function getDealSummary(db: SupabaseClient, deal: CachedDeal): Prom
   const fresh = await summarizeConversation(getIlmuConfig(), messages);
   const mentions = mergeTermTopics(fresh.mentions, (terms ?? []) as { kind: string; amount: number | null }[]);
   const updatedAt = new Date().toISOString();
+  const lists = ledgerLists(terms, mentions);
 
   const { error: saveErr } = await db
     .from("deals")
     .update({
-      summary: packSummary(fresh),
+      // the model's lists are not cached: they are rebuilt from the terms
+      summary: packSummary({ summary: fresh.summary, agreed: [], open: [] }),
       summary_mentions: mentions,
       summary_message_count: messageCount,
       summary_updated_at: updatedAt,
@@ -127,5 +206,5 @@ export async function getDealSummary(db: SupabaseClient, deal: CachedDeal): Prom
   // without the 0005 columns the summary still shows, it is just not cached
   if (saveErr) console.error(`deal summary not cached: ${saveErr.message}`);
 
-  return { summary: fresh.summary, agreed: fresh.agreed, open: fresh.open, mentions, messageCount, updatedAt };
+  return { summary: fresh.summary, ...lists, mentions, messageCount, updatedAt };
 }

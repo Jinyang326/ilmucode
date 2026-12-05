@@ -94,6 +94,18 @@ const PHONE: Rule = {
   label: "[PHONE]",
 };
 
+// 5b) numbers from outside Malaysia: "+" then a country code and digit groups
+// joined by single spaces or dashes, 8–15 digits in total. Runs after PHONE so
+// +60 numbers are already masked. Prices never look like this: "+RM150" has
+// no digits after the "+", "+150 for one more story" is only 3 digits, and
+// dates carry no "+".
+const FOREIGN_PHONE_CANDIDATE = /(?<![\d+])\+\d{1,3}(?:[-\s]\d{2,4}){1,4}(?!\d)/g;
+
+const isForeignPhone = (match: string): boolean => {
+  const digits = match.replace(/\D/g, "");
+  return digits.length >= 8 && digits.length <= 15;
+};
+
 // 6) bank: digit groups joined by single spaces/dashes (or one solid run);
 // the checks run in the replace callback. RM prices are excluded, and a
 // grouped candidate must look like an account number, not a date: first group
@@ -126,10 +138,18 @@ export function redact(input: string): RedactionResult {
     maskedCount += 1;
     return "[BANK]";
   });
+  text = text.replace(FOREIGN_PHONE_CANDIDATE, (match) => {
+    if (!isForeignPhone(match)) return match;
+    maskedCount += 1;
+    return "[PHONE]";
+  });
   return { text, maskedCount };
 }
 
 const GENERIC_WORDS = new Set(["me", "client", "you", "我"]);
+
+// honorifics and prefixes that are not the person's own name
+const NON_NAME_WORDS = new Set(["mr", "mrs", "ms", "dr", "miss", "the", "team", "admin", "official"]);
 
 /** Replace every exact occurrence of the given names with [NAME]. */
 export function redactNames(text: string, names: string[]): RedactionResult {
@@ -137,6 +157,17 @@ export function redactNames(text: string, names: string[]): RedactionResult {
   const usable = [...new Set(names.map((n) => n.trim()))]
     .filter((n) => n.length >= 2 && !GENERIC_WORDS.has(n.toLowerCase()))
     .sort((a, b) => b.length - a.length);
+  // "Sara Tan" also masks her first name: a person typing casually ("Sara
+  // here") still gets masked. Only a Latin display name of two or more words
+  // contributes one, and only if the word looks like a name, not a title.
+  const firstWords = [
+    ...new Set(
+      usable
+        .filter((n) => /^[A-Za-z][^\s]*(?:\s+[A-Za-z][^\s]*)+$/.test(n))
+        .map((n) => n.split(/\s+/)[0])
+        .filter((w) => w.length >= 3 && !NON_NAME_WORDS.has(w.toLowerCase()))
+    ),
+  ].filter((w) => !usable.includes(w));
   let out = text;
   let maskedCount = 0;
   for (const name of usable) {
@@ -145,6 +176,15 @@ export function redactNames(text: string, names: string[]): RedactionResult {
     const pattern = /[A-Za-z]/.test(name)
       ? new RegExp(`(?<![A-Za-z0-9])${escapeRegExp(name)}(?![A-Za-z0-9])`, "g")
       : new RegExp(escapeRegExp(name), "g");
+    const parts = out.split(pattern);
+    if (parts.length > 1) {
+      maskedCount += parts.length - 1;
+      out = parts.join("[NAME]");
+    }
+  }
+  for (const word of firstWords) {
+    // case-sensitive as written: "Glow" masks, "glow" does not
+    const pattern = new RegExp(`(?<![A-Za-z0-9])${escapeRegExp(word)}(?![A-Za-z0-9])`, "g");
     const parts = out.split(pattern);
     if (parts.length > 1) {
       maskedCount += parts.length - 1;

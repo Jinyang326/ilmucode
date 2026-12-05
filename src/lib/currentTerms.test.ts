@@ -102,4 +102,56 @@ describe("currentTerms", () => {
   it("the grouped kinds are exactly fee, deadline and payment_date", () => {
     expect(GROUPED_KINDS).toEqual(["fee", "deadline", "payment_date"]);
   });
+
+  it("posting dates join one line: a moved posting date is the current one", () => {
+    // measured: "Post by 12 Dec" and "Push posting to 15 Dec" are the same
+    // posting deadline renegotiated, but sameThing alone does not join them
+    const rows = [
+      row("d1", "deadline", "post by 12 Dec", 1),
+      row("d2", "deadline", "push posting to 15 Dec", 2),
+    ];
+    const { current, historyOf } = currentTerms(rows, (r) => r.at);
+    expect(current.map((r) => r.id)).toEqual(["d2"]);
+    expect(historyOf(current[0]).map((r) => r.id)).toEqual(["d1"]);
+  });
+
+  it("onsite dates join one line, with or without the same words", () => {
+    const rows = [
+      row("d1", "deadline", "onsite 25 Nov 11am", 1),
+      row("d2", "deadline", "onsite 27th", 2),
+    ];
+    const { current, historyOf } = currentTerms(rows, (r) => r.at);
+    expect(current.map((r) => r.id)).toEqual(["d2"]);
+    expect(historyOf(current[0]).map((r) => r.id)).toEqual(["d1"]);
+  });
+
+  it("a draft deadline and a posting date stay two current rows", () => {
+    const rows = [
+      row("d1", "deadline", "draft due 10 Dec", 1),
+      row("d2", "deadline", "post by 15 Dec", 2),
+    ];
+    const { current, historyOf } = currentTerms(rows, (r) => r.at);
+    expect(current.map((r) => r.id)).toEqual(["d1", "d2"]);
+    expect(historyOf(rows[0])).toEqual([]);
+    expect(historyOf(rows[1])).toEqual([]);
+  });
+
+  it("payment_date rows join one line when they share a purpose", () => {
+    const rows = [
+      row("p1", "payment_date", "payment 30 days after posting", 1),
+      row("p2", "payment_date", "pay 2 weeks after upload", 2),
+    ];
+    const { current, historyOf } = currentTerms(rows, (r) => r.at);
+    expect(current.map((r) => r.id)).toEqual(["p2"]);
+    expect(historyOf(current[0]).map((r) => r.id)).toEqual(["p1"]);
+  });
+
+  it("a deadline with no purpose and an onsite deadline stay separate", () => {
+    const rows = [
+      row("d1", "deadline", "final delivery 18 Dec", 1),
+      row("d2", "deadline", "shoot on 5 Dec", 2),
+    ];
+    const { current } = currentTerms(rows, (r) => r.at);
+    expect(current.map((r) => r.id)).toEqual(["d1", "d2"]);
+  });
 });

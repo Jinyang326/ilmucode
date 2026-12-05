@@ -356,6 +356,322 @@ describe("extractTerms", () => {
     expect(seen[0].promptTokens).toBe(0);
     expect(seen[0].completionTokens).toBe(0);
   });
+
+  it("a description naming a number the quote does not becomes the quote", async () => {
+    // measured drift: description "Post by 12 Dec" for the quote
+    // "can push posting to 15 Dec instead?"
+    const msgs: LedgerMessage[] = [
+      { index: 0, sender: "client", body: "can push posting to 15 Dec instead?" },
+    ];
+    const reply = JSON.stringify({
+      terms: [
+        { kind: "deadline", description: "Post by 12 Dec", quote: "can push posting to 15 Dec instead?", status: "proposed", amount: null, sourceMessageIndex: 0 },
+      ],
+    });
+    vi.stubGlobal("fetch", vi.fn(async () => ok(reply)));
+    const r = await extractTerms(cfg, msgs);
+    expect(r.terms[0].description).toBe("can push posting to 15 Dec instead?");
+  });
+
+  it("a description whose numbers are all in the quote is kept", async () => {
+    const msgs: LedgerMessage[] = [
+      { index: 0, sender: "client", body: "post by 12 Dec 2026 ok?" },
+    ];
+    const reply = JSON.stringify({
+      terms: [
+        { kind: "deadline", description: "Post by 12 Dec 2026", quote: "post by 12 Dec 2026 ok?", status: "proposed", amount: null, sourceMessageIndex: 0 },
+      ],
+    });
+    vi.stubGlobal("fetch", vi.fn(async () => ok(reply)));
+    const r = await extractTerms(cfg, msgs);
+    expect(r.terms[0].description).toBe("Post by 12 Dec 2026");
+  });
+
+  it("a description with only small numbers the quote may lack is kept", async () => {
+    // "1 video" has a single digit, below the 2+ digit threshold
+    const msgs: LedgerMessage[] = [
+      { index: 0, sender: "client", body: "RM700 for 1 video" },
+    ];
+    const reply = JSON.stringify({
+      terms: [
+        { kind: "deliverable", description: "1 video", quote: "RM700 for 1 video", status: "proposed", amount: null, sourceMessageIndex: 0 },
+      ],
+    });
+    vi.stubGlobal("fetch", vi.fn(async () => ok(reply)));
+    const r = await extractTerms(cfg, msgs);
+    expect(r.terms[0].description).toBe("1 video");
+  });
+
+  it("a long quote that replaces the description is capped at 200 characters", async () => {
+    const long = "yes ".repeat(150) + "final ok";
+    const msgs: LedgerMessage[] = [
+      { index: 0, sender: "client", body: `RM700 for 1 video ${long}` },
+    ];
+    const reply = JSON.stringify({
+      terms: [
+        { kind: "deliverable", description: "2 videos 15 Dec", quote: `RM700 for 1 video ${long}`, status: "proposed", amount: null, sourceMessageIndex: 0 },
+      ],
+    });
+    vi.stubGlobal("fetch", vi.fn(async () => ok(reply)));
+    const r = await extractTerms(cfg, msgs);
+    expect(r.terms[0].description).toBe(`RM700 for 1 video ${long}`.trim().slice(0, 200));
+    expect(r.terms[0].description.length).toBeLessThanOrEqual(200);
+  });
+
+  it("a k-form in the quote covers the description's plain number: 'rm1.2k' vs 'RM1,200' keeps the description", async () => {
+    // measured: description "Client proposes RM1,200 budget" for the quote
+    // "budget for the campaign rm1.2k, can?" was replaced by the raw quote
+    const msgs: LedgerMessage[] = [
+      { index: 0, sender: "client", body: "budget for the campaign rm1.2k, can?" },
+    ];
+    const reply = JSON.stringify({
+      terms: [
+        { kind: "fee", description: "Client proposes RM1,200 budget", quote: "budget for the campaign rm1.2k, can?", status: "proposed", amount: null, sourceMessageIndex: 0 },
+      ],
+    });
+    vi.stubGlobal("fetch", vi.fn(async () => ok(reply)));
+    const r = await extractTerms(cfg, msgs);
+    expect(r.terms[0].description).toBe("Client proposes RM1,200 budget");
+  });
+
+  it("a k followed by a letter is not a number: '2kg' adds no 2000", async () => {
+    // the description's 2000 is not covered by the quote's "2kg", so the
+    // drift check still replaces the description
+    const msgs: LedgerMessage[] = [
+      { index: 0, sender: "client", body: "can include 2kg of props?" },
+    ];
+    const reply = JSON.stringify({
+      terms: [
+        { kind: "deliverable", description: "2000 grams of props", quote: "can include 2kg of props?", status: "proposed", amount: null, sourceMessageIndex: 0 },
+      ],
+    });
+    vi.stubGlobal("fetch", vi.fn(async () => ok(reply)));
+    const r = await extractTerms(cfg, msgs);
+    expect(r.terms[0].description).toBe("can include 2kg of props?");
+  });
+
+  it("retries once when the reply has no fee but the window holds a price", async () => {
+    const msgs: LedgerMessage[] = [
+      { index: 0, sender: "client", body: "hello" },
+      { index: 1, sender: "creator", body: "RM700 for 1 video" },
+    ];
+    const feeReply = JSON.stringify({
+      terms: [
+        { kind: "fee", description: "fee", quote: "RM700 for 1 video", status: "proposed", amount: 700, sourceMessageIndex: 1 },
+      ],
+    });
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(ok('{"terms":[]}'))
+      .mockResolvedValueOnce(ok(feeReply));
+    vi.stubGlobal("fetch", fetchMock);
+    const r = await extractTerms(cfg, msgs);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(r.terms[0].kind).toBe("fee");
+    expect(r.terms[0].amount).toBe(700);
+  });
+
+  it("makes no second call when the reply already has a fee", async () => {
+    const msgs: LedgerMessage[] = [
+      { index: 0, sender: "creator", body: "RM700 for 1 video" },
+    ];
+    const feeReply = JSON.stringify({
+      terms: [
+        { kind: "fee", description: "fee", quote: "RM700 for 1 video", status: "proposed", amount: 700, sourceMessageIndex: 0 },
+      ],
+    });
+    const fetchMock = vi.fn(async () => ok(feeReply));
+    vi.stubGlobal("fetch", fetchMock);
+    await extractTerms(cfg, msgs);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("makes no second call when the window holds no price and no request", async () => {
+    const msgs: LedgerMessage[] = [
+      { index: 0, sender: "client", body: "thanks for the update!" },
+    ];
+    const fetchMock = vi.fn(async () => ok('{"terms":[]}'));
+    vi.stubGlobal("fetch", fetchMock);
+    await extractTerms(cfg, msgs);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("retries when the reply's fee fails the quote check and keeps the retry's valid fee", async () => {
+    // measured case10: the model returns a fee whose quote fails the quote
+    // check (wrong message or reworded words), so the fee is dropped later
+    // and no fee survives — the retry then names the price correctly
+    const msgs: LedgerMessage[] = [
+      { index: 0, sender: "client", body: "hello" },
+      { index: 1, sender: "creator", body: "RM700 for 1 video" },
+    ];
+    const badFeeReply = JSON.stringify({
+      terms: [
+        // wrong source message AND a reworded quote: fails checkQuote
+        { kind: "fee", description: "fee", quote: "can do RM700 for one video", status: "proposed", amount: 700, sourceMessageIndex: 0 },
+      ],
+    });
+    const goodFeeReply = JSON.stringify({
+      terms: [
+        { kind: "fee", description: "fee", quote: "RM700 for 1 video", status: "proposed", amount: 700, sourceMessageIndex: 1 },
+      ],
+    });
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(ok(badFeeReply))
+      .mockResolvedValueOnce(ok(goodFeeReply));
+    vi.stubGlobal("fetch", fetchMock);
+    const r = await extractTerms(cfg, msgs);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(r.terms).toHaveLength(1);
+    expect(r.terms[0].kind).toBe("fee");
+    expect(r.terms[0].sourceMessageIndex).toBe(1);
+    expect(r.terms[0].amount).toBe(700);
+    expect(r.droppedByQuoteCheck).toBe(0); // the bad fee never reached the ledger: the retry replaced it
+  });
+
+  it("makes no second call when the reply already has a quote-passing fee", async () => {
+    const msgs: LedgerMessage[] = [
+      { index: 0, sender: "creator", body: "RM700 for 1 video" },
+    ];
+    const feeReply = JSON.stringify({
+      terms: [
+        { kind: "fee", description: "fee", quote: "RM700 for 1 video", status: "proposed", amount: 700, sourceMessageIndex: 0 },
+      ],
+    });
+    const fetchMock = vi.fn(async () => ok(feeReply));
+    vi.stubGlobal("fetch", fetchMock);
+    await extractTerms(cfg, msgs);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the first reply's terms when the retry is worse (no fee)", async () => {
+    // the first reply holds a bad fee (quote fails the check) plus a valid
+    // deliverable; the retry has no fee and no valid term, so the FIRST
+    // reply wins the tie-break and its terms are kept
+    const msgs: LedgerMessage[] = [
+      { index: 0, sender: "client", body: "hello can you do 1 video" },
+      { index: 1, sender: "creator", body: "RM700 for 1 video" },
+    ];
+    const firstReply = JSON.stringify({
+      terms: [
+        // wrong source message AND a reworded quote: fails checkQuote
+        { kind: "fee", description: "fee", quote: "can do RM700 for one video", status: "proposed", amount: 700, sourceMessageIndex: 0 },
+        { kind: "deliverable", description: "1 video", quote: "hello can you do 1 video", status: "proposed", amount: null, sourceMessageIndex: 0 },
+      ],
+    });
+    const worseReply = JSON.stringify({
+      terms: [
+        { kind: "deliverable", description: "one video", quote: "sure can do one video", status: "proposed", amount: null, sourceMessageIndex: 0 },
+      ],
+    });
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(ok(firstReply))
+      .mockResolvedValueOnce(ok(worseReply));
+    vi.stubGlobal("fetch", fetchMock);
+    const r = await extractTerms(cfg, msgs);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    // the first reply's terms were kept: the valid deliverable, with the bad
+    // fee dropped by the quote check; the retry's terms never reached the ledger
+    expect(r.terms).toHaveLength(1);
+    expect(r.terms[0].description).toBe("1 video");
+    expect(r.droppedByQuoteCheck).toBe(1);
+  });
+
+  it("never makes more than 2 calls per window, whatever the replies", async () => {
+    const msgs: LedgerMessage[] = [
+      { index: 0, sender: "creator", body: "RM700 for 1 video" },
+    ];
+    const fetchMock = vi.fn(async () => ok('{"terms":[]}'));
+    vi.stubGlobal("fetch", fetchMock);
+    const r = await extractTerms(cfg, msgs);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(r.terms).toHaveLength(0);
+  });
+
+  it("a yes in a later window upgrades the offer the earlier window kept", async () => {
+    // 60 messages: window 1 keeps the offer at index 35 (client), window 2
+    // returns it again with her "ok can" at index 45 as the decision
+    const msgs: LedgerMessage[] = Array.from({ length: 60 }, (_, i) => ({
+      index: i,
+      sender: i === 45 ? ("creator" as const) : ("client" as const),
+      body:
+        i === 35
+          ? "can you do RM500 for the video?"
+          : i === 45
+            ? "ok can"
+            : `message number ${i}`,
+    }));
+    const offerReply = JSON.stringify({
+      terms: [
+        { kind: "fee", description: "RM500 fee", quote: "can you do RM500 for the video?", status: "proposed", amount: 500, sourceMessageIndex: 35 },
+      ],
+    });
+    const decisionReply = JSON.stringify({
+      terms: [
+        {
+          kind: "fee",
+          description: "RM500 fee",
+          quote: "can you do RM500 for the video?",
+          status: "agreed",
+          amount: 500,
+          sourceMessageIndex: 35,
+          decidedInMessageIndex: 45,
+          decisionQuote: "ok can",
+        },
+      ],
+    });
+    const fetchMock = vi.fn(async (...args: unknown[]) => {
+      // window 1 holds messages 0..39, window 2 holds 30..59
+      const labels = labelsSent(args);
+      return ok(labels[labels.length - 1] < 40 ? offerReply : decisionReply);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const r = await extractTerms(cfg, msgs);
+    expect(r.terms).toHaveLength(1);
+    expect(r.terms[0].status).toBe("agreed");
+    expect(r.terms[0].sourceMessageIndex).toBe(35);
+    expect(r.terms[0].decidedInMessageIndex).toBe(45);
+    expect(r.terms[0].decisionQuote).toBe("ok can");
+  });
+
+  it("a context term whose decision fails settleStatus upgrades nothing", async () => {
+    // window 2 returns the offer at 35 "agreed" by a question at 45 (same
+    // side, not a decision): the kept term stays proposed
+    const msgs: LedgerMessage[] = Array.from({ length: 60 }, (_, i) => ({
+      index: i,
+      sender: "client" as const,
+      body: i === 35 ? "can you do RM500 for the video?" : `message number ${i}`,
+    }));
+    const offerReply = JSON.stringify({
+      terms: [
+        { kind: "fee", description: "RM500 fee", quote: "can you do RM500 for the video?", status: "proposed", amount: 500, sourceMessageIndex: 35 },
+      ],
+    });
+    const decisionReply = JSON.stringify({
+      terms: [
+        {
+          kind: "fee",
+          description: "RM500 fee",
+          quote: "can you do RM500 for the video?",
+          status: "agreed",
+          amount: 500,
+          sourceMessageIndex: 35,
+          decidedInMessageIndex: 45,
+          decisionQuote: "message number 45",
+        },
+      ],
+    });
+    const fetchMock = vi.fn(async (...args: unknown[]) => {
+      const labels = labelsSent(args);
+      return ok(labels[labels.length - 1] < 40 ? offerReply : decisionReply);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const r = await extractTerms(cfg, msgs);
+    expect(r.terms).toHaveLength(1);
+    expect(r.terms[0].status).toBe("proposed");
+    expect(r.terms[0].decidedInMessageIndex).toBeNull();
+  });
 });
 
 describe("readScreenshot", () => {
