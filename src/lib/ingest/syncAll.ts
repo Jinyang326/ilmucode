@@ -2,6 +2,12 @@
  * The shared sync loop: every active connection is synced through its
  * provider (instagram for now), at most once per 60 s per connection.
  * Per-connection results carry counts and error text only — never chat text.
+ *
+ * WeChat is exempt from the 60 s throttle: its getupdates poll is capped at
+ * 8 s and only new items cost anything, so skipping it would hide a note she
+ * just sent (the inbox's own sync on open stamps last_synced_at even when
+ * nothing is new, and "Sync now" inside the next minute would then be a
+ * silent no-op).
  */
 
 import type { SupabaseClient } from "@supabase/supabase-js";
@@ -34,7 +40,8 @@ export async function syncAll(db: SupabaseClient, connections: ConnectionRow[]):
   const results: SyncResult[] = [];
   for (const connection of connections) {
     const last = connection.last_synced_at ? new Date(connection.last_synced_at).getTime() : 0;
-    if (Date.now() - last < MIN_SYNC_INTERVAL_MS) {
+    // WeChat is never throttled (see the file comment); the others wait 60 s
+    if (connection.provider !== "wechat" && Date.now() - last < MIN_SYNC_INTERVAL_MS) {
       results.push({ provider: connection.provider, ok: true });
       continue;
     }
