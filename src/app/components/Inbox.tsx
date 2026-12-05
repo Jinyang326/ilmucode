@@ -13,7 +13,7 @@ import { useLang } from "@/lib/i18n";
  */
 
 type InboxData = {
-  connections: { id: string; provider: string; display_name: string | null; status: string; last_synced_at: string | null }[];
+  connections: { id: string; provider: string; display_name: string | null; status: string; last_synced_at: string | null; external_account_id: string | null }[];
   /** latest conversation activity per connection id (webhook channels have no last_synced_at) */
   lastActivity?: Record<string, string | null>;
   pending: {
@@ -40,9 +40,20 @@ const APP_STYLE: Record<string, { hint: string }> = {
   wechat: { hint: "Notes you forward to your ClawBot" },
 };
 
+/** Badge identity per channel: IG shows the username (display_name), WA shows
+ *  the connected phone number (external_account_id). display_name wins if set. */
+function badgeIdentity(conn: { provider: string; display_name: string | null; external_account_id: string | null }): string {
+  if (conn.display_name) return conn.display_name;
+  if (conn.provider === "whatsapp_business" && conn.external_account_id) {
+    // stored raw like "6012345678" or "+60 12-345 6789"; show a readable phone form
+    const digits = conn.external_account_id.replace(/[^\d+]/g, "");
+    return digits.startsWith("+") ? digits : digits ? `+${digits}` : conn.external_account_id;
+  }
+  return "";
+}
+
 /** "· last message 3 min ago" for webhook channels; empty when nothing yet */
-function activityAgo(iso: string | null | undefined, t: (en: string, vars?: Record<string, string | number>) => string): string {
-  if (!iso) return "";
+function activityAgo(iso: string | null | undefined, t: (en: string, vars?: Record<string, string | number>) => string): string {  if (!iso) return "";
   const min = Math.round((Date.now() - new Date(iso).getTime()) / 60_000);
   if (min < 1) return ` · ${t("last message just now")}`;
   if (min < 60) return ` · ${t("last message {n} min ago", { n: min })}`;
@@ -376,8 +387,8 @@ export default function Inbox({ signedIn }: { signedIn: boolean }) {
                       : broken
                         ? t("Access expired — reconnect")
                         : conn.provider === "whatsapp_business"
-                          ? `${conn.display_name ? `${conn.display_name} · ` : ""}${t("Realtime push")}${activityAgo(data.lastActivity?.[conn.id], t)}`
-                          : `${conn.display_name ? `${conn.display_name} · ` : ""}${syncedAgo(conn.last_synced_at, t)}`}
+                          ? `${badgeIdentity(conn)} · ${t("Realtime push")}${activityAgo(data.lastActivity?.[conn.id], t)}`
+                          : `${badgeIdentity(conn)} · ${syncedAgo(conn.last_synced_at, t)}`}
                   </span>
                 </span>
                 {!conn ? (
