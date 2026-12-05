@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { needsReconnect, connectionCardState, type ConnectionLike } from "./connectionStatus";
+import { needsReconnect, connectionCardState, connectedCount, type ConnectionLike } from "./connectionStatus";
 
 /** Made-up rows: a provider with an error row and a fresh active one is the
  *  5 Dec case — connection A went "error" (session expired), a re-scan made
@@ -83,5 +83,28 @@ describe("connectionCardState", () => {
       { id: "c2", provider: "wechat", status: "active" },
     ];
     expect(connectionCardState(rows)).toEqual({ connection: rows[1], broken: false });
+  });
+});
+
+describe("connectedCount", () => {
+  it("counts active and error rows, not revoked ones", () => {
+    const rows: Row[] = [
+      { id: "c1", provider: "wechat", status: "active" },
+      { id: "c2", provider: "instagram", status: "error" },
+      { id: "c3", provider: "wechat", status: "revoked" },
+    ];
+    expect(connectedCount(rows)).toBe(2);
+  });
+
+  it("after disconnecting every app the count is 0 (the home hint returns, Sync now hides)", () => {
+    const rows: Row[] = [
+      { id: "c1", provider: "wechat", status: "revoked" },
+      { id: "c2", provider: "instagram", status: "revoked" },
+    ];
+    expect(connectedCount(rows)).toBe(0);
+  });
+
+  it("no rows at all: 0", () => {
+    expect(connectedCount([])).toBe(0);
   });
 });

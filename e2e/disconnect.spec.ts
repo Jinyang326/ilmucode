@@ -82,6 +82,8 @@ test("a. disconnect: the card goes back to Connect, both rows revoked, notes sta
   const card = page.locator("li").filter({ hasText: "WeChat" }).first();
   await expect(card.getByText("Connected", { exact: true })).toBeVisible({ timeout: 30_000 });
   await expect(page.getByText(/access expired/i)).toHaveCount(0);
+  // something is connected, so the Sync now button shows
+  await expect(page.getByRole("button", { name: "Sync now" })).toBeVisible();
 
   // the small text button, then the inline confirm (no window.confirm)
   await card.getByRole("button", { name: "Disconnect", exact: true }).first().click();
@@ -92,6 +94,13 @@ test("a. disconnect: the card goes back to Connect, both rows revoked, notes sta
   await expect(card.getByRole("button", { name: "Connect", exact: true })).toBeVisible({ timeout: 30_000 });
   await expect(card.getByText("WeChat disconnected.")).toBeVisible({ timeout: 30_000 });
   await expect(card.getByText(/Notes you forward to your ClawBot/i)).toBeVisible();
+  // WeChat was the throwaway user's only app: with every row revoked nothing
+  // counts as connected, so Sync now is gone
+  await expect(page.getByRole("button", { name: "Sync now" })).toHaveCount(0);
+  // and the home page's connect hint is back (the count hit 0)
+  await page.goto("/");
+  await page.reload();
+  await expect(page.getByText("Connect Instagram, WhatsApp or WeChat in Apps.")).toBeVisible({ timeout: 30_000 });
 
   // in the database: both rows revoked, tokens cleared, the note still there
   const { data: after } = await admin()

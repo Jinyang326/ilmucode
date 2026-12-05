@@ -32,13 +32,15 @@ export async function POST() {
         // a reconnect after a disconnect: this user's revoked row for this
         // number goes back to active (scoped to her rows only — never
         // another user's). connectPhoneNumber then repairs the webhook.
-        await db
+        const { error: reactivateError } = await db
           .from("connections")
           .update({ status: "active" })
           .eq("user_id", userId)
           .eq("provider", "whatsapp_business")
           .eq("external_account_id", phoneNumberId)
           .eq("status", "revoked");
+        // never answer connected: true when the row could not be reactivated
+        if (reactivateError) throw new Error(reactivateError.message);
         await connectPhoneNumber(db, phoneNumberId, customerId);
         return NextResponse.json({ connected: true });
       }

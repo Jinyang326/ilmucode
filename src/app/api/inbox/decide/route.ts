@@ -8,6 +8,13 @@ import { loadWhatsAppHistoryFor } from "@/lib/providers/kapsoEvents";
 // the Yes import runs the ILMU extraction, which needs the full Vercel Hobby budget
 export const maxDuration = 300;
 
+/** The app names the 409 speaks in, not the provider keys. */
+const APP_NAME: Record<string, string> = {
+  instagram: "Instagram",
+  whatsapp_business: "WhatsApp Business",
+  wechat: "WeChat",
+};
+
 /**
  * POST /api/inbox/decide — signed-in creators only.
  * Body: { conversationId, decision: "yes" | "no", dealId?, newDealName? }.
@@ -53,7 +60,7 @@ export async function POST(req: NextRequest) {
     // a disconnected (revoked) or errored connection: the history cannot be
     // read until she reconnects, so the card never reaches the decision
     if (connection.status !== "active") {
-      return NextResponse.json({ error: `Reconnect ${connection.provider} first.` }, { status: 409 });
+      return NextResponse.json({ error: `Reconnect ${APP_NAME[connection.provider] ?? connection.provider} first.` }, { status: 409 });
     }
 
     const result = await decide(db, userId, body.conversationId, body.decision, {

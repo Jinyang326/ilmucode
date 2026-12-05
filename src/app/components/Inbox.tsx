@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import BrandLogo from "./BrandLogo";
-import { needsReconnect as connectionNeedsReconnect, connectionCardState } from "@/lib/connectionStatus";
+import { needsReconnect as connectionNeedsReconnect, connectionCardState, connectedCount } from "@/lib/connectionStatus";
 import { useLang } from "@/lib/i18n";
 
 /**
@@ -128,7 +128,8 @@ export default function Inbox({
     }
     const body = (await res.json()) as InboxData;
     setData(body);
-    onConnections?.(body.connections.length);
+    // revoked rows (her disconnects) do not count as connected
+    onConnections?.(connectedCount(body.connections));
   }, [onConnections]);
 
   useEffect(() => {
@@ -375,7 +376,8 @@ export default function Inbox({
     <section className="mt-5">
       <div className="flex items-center justify-between">
         <h2 className="text-[11px] font-bold uppercase tracking-wide text-neutral-700">{t("Apps")}</h2>
-        {data.connections.length > 0 && (
+        {/* Sync now only while something is connected (revoked rows do not count) */}
+        {connectedCount(data.connections) > 0 && (
           <button
             onClick={syncNow}
             disabled={busy}

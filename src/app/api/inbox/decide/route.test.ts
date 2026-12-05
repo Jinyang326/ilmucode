@@ -57,17 +57,17 @@ beforeEach(() => {
 });
 
 describe("POST /api/inbox/decide (disconnection guard)", () => {
-  it("409 \"Reconnect wechat first.\" when the conversation's connection is revoked", async () => {
+  it("409 \"Reconnect WeChat first.\" when the conversation's connection is revoked (app name, not the provider key)", async () => {
     mockSupabaseAdmin.mockReturnValue(fakeDb({ id: "conn-1", status: "revoked", provider: "wechat" }));
     const res = await POST(req({ conversationId: "conv-1", decision: "no" }));
     expect(res.status).toBe(409);
-    expect(await res.json()).toEqual({ error: "Reconnect wechat first." });
+    expect(await res.json()).toEqual({ error: "Reconnect WeChat first." });
   });
 
-  it("409 for an errored connection as well", async () => {
+  it("409 for an errored connection too, naming WhatsApp Business in full", async () => {
     mockSupabaseAdmin.mockReturnValue(fakeDb({ id: "conn-1", status: "error", provider: "whatsapp_business" }));
     const res = await POST(req({ conversationId: "conv-1", decision: "yes" }));
     expect(res.status).toBe(409);
-    expect((await res.json()) as { error: string }).toMatchObject({ error: expect.stringContaining("Reconnect") });
+    expect(await res.json()).toEqual({ error: "Reconnect WhatsApp Business first." });
   });
 });

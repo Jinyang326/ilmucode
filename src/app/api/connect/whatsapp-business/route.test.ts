@@ -27,7 +27,7 @@ const mockFindCustomer = vi.mocked(findKapsoCustomer);
 
 /** The fake admin client: connectPhoneNumber's queries are mocked away, so
  *  only the route's own reactivation update runs against it — recorded. */
-function fakeDb() {
+function fakeDb(updateError: { message: string } | null = null) {
   const updates: { patch: Record<string, unknown>; filters: [string, unknown][] }[] = [];
   const db = {
     from: () => {
@@ -39,7 +39,8 @@ function fakeDb() {
         },
         eq: (col: string, val: unknown) => (filters.push([col, val]), obj),
         neq: (col: string, val: unknown) => (filters.push([`${col}!=`, val]), obj),
-        then: (onOk: (v: unknown) => void) => Promise.resolve({ data: null, error: null }).then(onOk),
+        then: (onOk: (v: unknown) => void) =>
+          Promise.resolve({ data: null, error: updateError }).then(onOk),
       };
       return obj;
     },
@@ -168,5 +169,21 @@ describe("POST /api/connect/whatsapp-business", () => {
 
     await POST();
     expect(updates[0].filters[0]).toEqual(["user_id", "user-2"]);
+  });
+
+  it("a failed reactivation answers 500 with the message, never connected: true", async () => {
+    const { db } = fakeDb({ message: "made-up reactivation failure" });
+    vi.mocked(supabaseAdmin).mockReturnValue(db);
+    mockFindCustomer.mockResolvedValue("kapso-cust-1");
+    mockFindNumber.mockResolvedValue("pn-already");
+
+    const res = await POST();
+    const body = (await res.json()) as { connected?: boolean; error?: string };
+
+    expect(res.status).toBe(500);
+    expect(body.connected).toBeUndefined();
+    expect(body.error).toBe("made-up reactivation failure");
+    // the shared repair step never ran on top of the failure
+    expect(mockConnect).not.toHaveBeenCalled();
   });
 });

@@ -33,3 +33,13 @@ export function connectionCardState<T extends ConnectionLike>(
   const connection = active ?? rows[rows.length - 1];
   return { connection, broken: connection != null && !active };
 }
+
+/**
+ * How many apps count as connected: every row whose status is not revoked
+ * (active, or error — an expired access she may still reconnect from). Only
+ * revoked rows (her own disconnects, or a re-scan's leftovers) do not count,
+ * so disconnecting every app returns the home hint and hides Sync now.
+ */
+export function connectedCount(connections: ConnectionLike[]): number {
+  return connections.filter((c) => c.status !== "revoked").length;
+}
