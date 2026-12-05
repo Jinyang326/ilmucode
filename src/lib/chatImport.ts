@@ -217,6 +217,23 @@ export function coverageGaps(dates: string[]): string[] {
 }
 
 /**
+ * Parse chat text the way the paste import does: WhatsApp export format
+ * first, plain "Me:"/"Name:" lines as the fallback. Shared by the import
+ * preview, prepareChat, and the inbox assign route, so a forwarded
+ * WhatsApp-style chat keeps who said what wherever it enters.
+ */
+export function parseChatLikeImport(
+  raw: string,
+  creatorName: string
+): { messages: ParsedMessage[]; senders: string[] } {
+  const parsed = parseWhatsApp(raw, creatorName);
+  if (parsed.messages.length === 0) {
+    return { messages: parsePlainText(raw, creatorName), senders: [] };
+  }
+  return { messages: parsed.messages, senders: parsed.senders };
+}
+
+/**
  * All distinct speaker names in a WhatsApp-style export, in order of first
  * appearance. The import page shows them as one-tap choices for "which one
  * is you", so she never has to type her display name exactly right.

@@ -207,7 +207,7 @@ function InboxBody() {
   const [choice, setChoice] = useState<string>("new");
   const [newName, setNewName] = useState("");
   const [picking, setPicking] = useState<string | null>(null);
-  const [filedNote, setFiledNote] = useState<{ dealId: string; name: string } | null>(null);
+  const [filedNote, setFiledNote] = useState<{ dealId: string; name: string; warning?: string | null } | null>(null);
   // the optional first-message check (off by default)
   const [prescreen, setPrescreen] = useState<boolean | null>(null);
   const [askPrescreen, setAskPrescreen] = useState(false);
@@ -322,6 +322,10 @@ function InboxBody() {
         setError(((await res.json().catch(() => ({}))) as { error?: string }).error ?? "could not file it");
         return;
       }
+      const r = (await res.json()) as { dealId?: string; warning?: string | null };
+      // the item is filed either way; a one-sided parse is shown, not hidden
+      const name = choice === "new" ? newName.trim() || "WeChat chat" : deals.find((d) => d.id === choice)?.client_name ?? t("your campaign");
+      setFiledNote({ dealId: r.dealId ?? "", name, warning: r.warning ?? null });
       setOpen(null);
       setChoice("new");
       setNewName("");
@@ -708,10 +712,13 @@ function InboxBody() {
         </p>
       )}
       {filedNote && (
-        <p className="mt-2 rounded bg-green-50 px-2.5 py-1.5 text-[11px] leading-snug text-green-800">
-          {t("Recording into {name}.", { name: filedNote.name })}{" "}
-          <Link href={`/deal/${filedNote.dealId}`} className="font-semibold underline">{t("Open campaign")}</Link>
-        </p>
+        <div className="mt-2 rounded bg-green-50 px-2.5 py-1.5 text-[11px] leading-snug text-green-800">
+          <p>
+            {t("Recording into {name}.", { name: filedNote.name })}{" "}
+            {filedNote.dealId && <Link href={`/deal/${filedNote.dealId}`} className="font-semibold underline">{t("Open campaign")}</Link>}
+          </p>
+          {filedNote.warning && <p className="mt-1 text-amber-800">{t(filedNote.warning)}</p>}
+        </div>
       )}
       {error && <p className="mt-2 rounded bg-red-50 px-2.5 py-1.5 text-[11px] leading-snug text-red-700">{t(error)}</p>}
       {needsReconnect && (

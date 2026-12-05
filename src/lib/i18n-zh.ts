@@ -124,6 +124,7 @@ export const ZH: Record<string, string> = {
   "No campaigns yet. Tap “+ Create campaign”, or say yes to a chat in your Inbox.": "还没有合作。点“+ 新建合作”，或在收件箱里对一个聊天点“是”。",
   "No fee is waiting to come in. A campaign shows here once its chat names a fee.": "没有等着进来的钱。聊天里出现价钱后，合作就会显示在这里。",
   "No main price yet": "还没有主要价钱",
+  "None of the messages were recognised as yours — the ledger has the chat, but who said what may be wrong. Check the campaign, or re-file it with your name as it appears in the chat.": "没有一条信息被认出是你发的 — 聊天已存入账本，但谁说的可能不准。请到合作里检查，或用聊天里你的名字重新归档。",
   "No price in the chat yet.": "聊天里还没有价钱。",
   "No price yet — the campaign can be marked paid once its chat or you set a price.": "还没有价钱 — 等聊天或你设了价钱，才能标记已付款。",
   "No summary yet.": "还没有总结。",
