@@ -4,6 +4,11 @@
  * an error connection and NO active one: a re-scan after "session expired"
  * leaves the old row as error (or revoked) next to a fresh active row, and
  * the app works — no banner.
+ *
+ * Revoked rows are ignored entirely (a disconnect or a re-scan put them
+ * there): all rows revoked or none at all reads as "not connected" — the
+ * card shows Connect, never a stale banner. An error row with no active row
+ * is still broken: that is an access expiry, not a choice.
  */
 export type ConnectionLike = { provider: string; status: string };
 
@@ -15,14 +20,16 @@ export function needsReconnect<T extends ConnectionLike>(connections: T[]): T | 
 
 /**
  * The row a provider's connection card shows: the active connection when any
- * exists, else the newest (error or revoked) one. The card is "broken"
- * (access expired) only when the provider has no active connection at all.
- * Generic in the row type, so the card keeps every field it renders.
+ * exists, else the newest error one (revoked rows are skipped — they read as
+ * not connected). The card is "broken" (access expired) only when the
+ * provider has an error row and no active one. Generic in the row type, so
+ * the card keeps every field it renders.
  */
 export function connectionCardState<T extends ConnectionLike>(
   connections: T[]
 ): { connection: T | undefined; broken: boolean } {
-  const active = connections.find((c) => c.status === "active");
-  const connection = active ?? connections[connections.length - 1];
+  const rows = connections.filter((c) => c.status !== "revoked");
+  const active = rows.find((c) => c.status === "active");
+  const connection = active ?? rows[rows.length - 1];
   return { connection, broken: connection != null && !active };
 }

@@ -87,12 +87,15 @@ export async function connectPhoneNumber(
 ): Promise<void> {
   const { data: existing } = await db
     .from("connections")
-    .select("id")
+    .select("id, status")
     .eq("provider", "whatsapp_business")
     .eq("external_account_id", phoneNumberId)
     .maybeSingle();
   if (existing) {
-    // re-run repairs the message webhook even when the connection is known
+    // re-run repairs the message webhook even when the connection is known;
+    // a revoked row is NOT reactivated here (a disconnect is a choice — the
+    // webhook must not quietly undo it). Only the connect route reactivates.
+    if (existing.status === "revoked") return;
     await ensureMessageWebhook(phoneNumberId);
     return;
   }

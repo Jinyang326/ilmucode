@@ -44,11 +44,16 @@ export async function POST(req: NextRequest) {
     }
     const { data: connection } = await db
       .from("connections")
-      .select("id, user_id, provider, external_account_id, token_encrypted")
+      .select("id, user_id, provider, external_account_id, token_encrypted, status")
       .eq("id", conversation.connection_id)
       .maybeSingle();
     if (!connection || connection.user_id !== userId) {
       return NextResponse.json({ error: "conversation not found" }, { status: 404 });
+    }
+    // a disconnected (revoked) or errored connection: the history cannot be
+    // read until she reconnects, so the card never reaches the decision
+    if (connection.status !== "active") {
+      return NextResponse.json({ error: `Reconnect ${connection.provider} first.` }, { status: 409 });
     }
 
     const result = await decide(db, userId, body.conversationId, body.decision, {

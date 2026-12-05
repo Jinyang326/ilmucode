@@ -29,6 +29,16 @@ export async function POST() {
     if (customerId) {
       const phoneNumberId = await findCustomerPhoneNumber(customerId);
       if (phoneNumberId) {
+        // a reconnect after a disconnect: this user's revoked row for this
+        // number goes back to active (scoped to her rows only — never
+        // another user's). connectPhoneNumber then repairs the webhook.
+        await db
+          .from("connections")
+          .update({ status: "active" })
+          .eq("user_id", userId)
+          .eq("provider", "whatsapp_business")
+          .eq("external_account_id", phoneNumberId)
+          .eq("status", "revoked");
         await connectPhoneNumber(db, phoneNumberId, customerId);
         return NextResponse.json({ connected: true });
       }

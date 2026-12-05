@@ -66,4 +66,22 @@ describe("connectionCardState", () => {
   it("empty provider list: no connection, not broken", () => {
     expect(connectionCardState([])).toEqual({ connection: undefined, broken: false });
   });
+
+  it("all rows revoked: no connection, not broken — the card shows Connect", () => {
+    // a disconnect (or a re-scan) put every row in revoked: not connected,
+    // and never a stale "access expired"
+    const rows: Row[] = [
+      { id: "c1", provider: "wechat", status: "revoked" },
+      { id: "c2", provider: "wechat", status: "revoked" },
+    ];
+    expect(connectionCardState(rows)).toEqual({ connection: undefined, broken: false });
+  });
+
+  it("active next to revoked: the active row, not broken (a re-scan)", () => {
+    const rows: Row[] = [
+      { id: "c1", provider: "wechat", status: "revoked" },
+      { id: "c2", provider: "wechat", status: "active" },
+    ];
+    expect(connectionCardState(rows)).toEqual({ connection: rows[1], broken: false });
+  });
 });

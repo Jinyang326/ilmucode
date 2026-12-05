@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
 vi.mock("@/lib/supabase", () => ({
   currentUserId: vi.fn(async () => "user-1"),
-  supabaseAdmin: vi.fn(() => fakeDb()),
+  supabaseAdmin: vi.fn(),
 }));
 vi.mock("@/lib/providers/kapso", () => ({
   connectPhoneNumber: vi.fn(),
@@ -25,14 +25,33 @@ const mockSetupLink = vi.mocked(createWhatsAppSetupLink);
 const mockFindNumber = vi.mocked(findCustomerPhoneNumber);
 const mockFindCustomer = vi.mocked(findKapsoCustomer);
 
-/** The fake admin client: connectPhoneNumber's queries are mocked away, so this stays a shell. */
+/** The fake admin client: connectPhoneNumber's queries are mocked away, so
+ *  only the route's own reactivation update runs against it — recorded. */
 function fakeDb() {
-  return { from: vi.fn(() => ({})) };
+  const updates: { patch: Record<string, unknown>; filters: [string, unknown][] }[] = [];
+  const db = {
+    from: () => {
+      const filters: [string, unknown][] = [];
+      const obj: Record<string, unknown> = {
+        update: (patch: Record<string, unknown>) => {
+          updates.push({ patch, filters });
+          return obj;
+        },
+        eq: (col: string, val: unknown) => (filters.push([col, val]), obj),
+        neq: (col: string, val: unknown) => (filters.push([`${col}!=`, val]), obj),
+        then: (onOk: (v: unknown) => void) => Promise.resolve({ data: null, error: null }).then(onOk),
+      };
+      return obj;
+    },
+  };
+  return { db: db as never, updates };
 }
 
 beforeEach(() => {
   vi.clearAllMocks();
   vi.mocked(currentUserId).mockResolvedValue("user-1");
+  // default: a db whose own update chain records and succeeds
+  vi.mocked(supabaseAdmin).mockReturnValue(fakeDb().db);
 });
 
 afterEach(() => {
@@ -113,5 +132,41 @@ describe("POST /api/connect/whatsapp-business", () => {
     // both runs went through the shared step; no setup link either time
     expect(mockConnect).toHaveBeenCalledTimes(2);
     expect(mockSetupLink).not.toHaveBeenCalled();
+  });
+
+  it("a reconnect after a disconnect re-activates this user's revoked row for that number", async () => {
+    const { db, updates } = fakeDb();
+    vi.mocked(supabaseAdmin).mockReturnValue(db);
+    mockFindCustomer.mockResolvedValue("kapso-cust-1");
+    mockFindNumber.mockResolvedValue("pn-already");
+    mockConnect.mockResolvedValue(undefined);
+
+    const res = await POST();
+    expect(res.status).toBe(200);
+
+    expect(updates).toHaveLength(1);
+    expect(updates[0].patch).toEqual({ status: "active" });
+    // only HER revoked whatsapp_business row for this number — never
+    // another user's, never a non-revoked row
+    expect(updates[0].filters).toEqual([
+      ["user_id", "user-1"],
+      ["provider", "whatsapp_business"],
+      ["external_account_id", "pn-already"],
+      ["status", "revoked"],
+    ]);
+    // the shared repair step still ran after the reactivation
+    expect(mockConnect).toHaveBeenCalledWith(expect.anything(), "pn-already", "kapso-cust-1");
+  });
+
+  it("the reactivation stays scoped when the route is called by another user", async () => {
+    const { db, updates } = fakeDb();
+    vi.mocked(supabaseAdmin).mockReturnValue(db);
+    vi.mocked(currentUserId).mockResolvedValue("user-2");
+    mockFindCustomer.mockResolvedValue("kapso-cust-2");
+    mockFindNumber.mockResolvedValue("pn-already");
+    mockConnect.mockResolvedValue(undefined);
+
+    await POST();
+    expect(updates[0].filters[0]).toEqual(["user_id", "user-2"]);
   });
 });
