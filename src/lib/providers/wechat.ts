@@ -14,6 +14,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { open as openSecret, seal } from "../secretBox";
 import { redact } from "../redact";
 import { getIlmuConfig, readScreenshot } from "../ilmu";
+import { ownedByAnotherUser } from "../connectionOwner";
 import type { ConnectionRow } from "../ingest/syncAll";
 
 export const ILINK_API_URL = process.env.ILINK_API_URL ?? "https://ilinkai.weixin.qq.com";
@@ -155,7 +156,7 @@ export async function getBotQrCode(): Promise<QrCodeResponse> {
 }
 
 export type WechatConnectionInfo = {
-  status: QrStatusResponse["status"];
+  status: QrStatusResponse["status"] | "owned_by_another_user";
   connectionStored?: boolean;
   /** the host later status polls must use (scaned_but_redirect) */
   redirectHost?: string;
@@ -165,7 +166,9 @@ export type WechatConnectionInfo = {
  * Check a QR login's status (long-poll, ≤ 35 s). `host` is the redirect host
  * a previous poll returned. On confirmed, store the connection with the bot's
  * own baseurl and revoke the user's older WeChat connections (a re-scan
- * replaces them; their notes stay).
+ * replaces them; their notes stay). Defence in depth: a bot id another user
+ * already owns (whatever that row's status) stores nothing and revokes
+ * nothing — the status "owned_by_another_user" tells the UI why.
  */
 export async function checkQrStatus(
   db: SupabaseClient,
@@ -184,6 +187,12 @@ export async function checkQrStatus(
   if (r.status !== "confirmed") return { status: r.status };
 
   if (!r.bot_token || !r.ilink_bot_id) return { status: r.status };
+  // defence in depth (bot ids are new per scan, but a stored bot id must
+  // stay with its owner): never store, never revoke, when the bot id
+  // belongs to another user
+  if (await ownedByAnotherUser(db, "wechat", r.ilink_bot_id, userId)) {
+    return { status: "owned_by_another_user" };
+  }
   const { error } = await db.from("connections").upsert(
     {
       user_id: userId,

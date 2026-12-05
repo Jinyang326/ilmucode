@@ -3,7 +3,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import BrandLogo from "./BrandLogo";
-import { needsReconnect as connectionNeedsReconnect, connectionCardState } from "@/lib/connectionStatus";
+import {
+  needsReconnect as connectionNeedsReconnect,
+  connectionCardState,
+  connectedCount,
+  identityLine,
+} from "@/lib/connectionStatus";
 import { useLang } from "@/lib/i18n";
 
 /**
@@ -113,6 +118,15 @@ export default function Inbox({
   const [wechatVerifyCode, setWechatVerifyCode] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [connectError, setConnectError] = useState<string | null>(null);
+  // the provider whose card is asking "Disconnect <App>?" (inline confirm)
+  const [confirmDisconnect, setConfirmDisconnect] = useState<string | null>(null);
+  const [disconnectError, setDisconnectError] = useState<string | null>(null);
+  // "<App> disconnected." after a successful disconnect
+  const [disconnectedNote, setDisconnectedNote] = useState<string | null>(null);
+  // "Instagram connected. {n} account(s) skipped: …" — the template and the
+  // count live apart, so t() can fill {n} per language
+  const [skippedNote, setSkippedNote] = useState<string | null>(null);
+  const [skippedCount, setSkippedCount] = useState(0);
 
   const load = useCallback(async () => {
     const res = await fetch("/api/inbox");
@@ -123,7 +137,8 @@ export default function Inbox({
     }
     const body = (await res.json()) as InboxData;
     setData(body);
-    onConnections?.(body.connections.length);
+    // revoked rows (her disconnects) do not count as connected
+    onConnections?.(connectedCount(body.connections));
   }, [onConnections]);
 
   useEffect(() => {
@@ -132,6 +147,16 @@ export default function Inbox({
     const params = new URLSearchParams(window.location.search);
     if (params.get("connect_error") === "instagram") {
       setConnectError("Instagram didn't connect. Try again, or check the account is a professional account in a business portfolio.");
+    } else if (params.get("connect_error") === "instagram_taken") {
+      // every shared account already belongs to another BriefCheck account
+      setConnectError("This Instagram account is already linked to another BriefCheck account.");
+    } else if (params.get("connected") === "instagram" && params.get("skipped")) {
+      const n = Number(params.get("skipped"));
+      // the template goes through t() so zh finds its key; {n} is a var
+      setSkippedNote(
+        Number.isFinite(n) && n > 0 ? "Instagram connected. {n} account(s) skipped: already linked to another BriefCheck account." : null
+      );
+      setSkippedCount(n);
     } else if (params.get("connected") === "whatsapp") {
       setConnectedNote("WhatsApp Business connected. New chats show up in your Inbox.");
     } else if (params.get("connect_failed") === "whatsapp") {
@@ -162,6 +187,30 @@ export default function Inbox({
       const res = await fetch("/api/sync", { method: "POST" });
       const message = await syncErrorMessage(res);
       if (message) setError(message);
+      await load();
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  /** Disconnect an app: revoke this user's rows; campaigns and notes stay. */
+  async function disconnect(provider: string) {
+    setBusy(true);
+    setDisconnectError(null);
+    try {
+      const res = await fetch("/api/connect/disconnect", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ provider }),
+      });
+      if (!res.ok) {
+        setDisconnectError(
+          ((await res.json().catch(() => ({}))) as { error?: string }).error ?? "could not disconnect"
+        );
+        return;
+      }
+      setConfirmDisconnect(null);
+      setDisconnectedNote(provider);
       await load();
     } finally {
       setBusy(false);
@@ -295,6 +344,11 @@ export default function Inbox({
         setWechatQr(null);
         return;
       }
+      if (r?.status === "owned_by_another_user") {
+        setWechatStatus("This WeChat is already linked to another BriefCheck account.");
+        setWechatQr(null);
+        return;
+      }
       if (r?.status) setWechatStatus(r.status === "scaned" ? "Scanned — confirm on your phone." : "Waiting for the scan…");
     }
   }
@@ -346,7 +400,8 @@ export default function Inbox({
     <section className="mt-5">
       <div className="flex items-center justify-between">
         <h2 className="text-[11px] font-bold uppercase tracking-wide text-neutral-700">{t("Apps")}</h2>
-        {data.connections.length > 0 && (
+        {/* Sync now only while something is connected (revoked rows do not count) */}
+        {connectedCount(data.connections) > 0 && (
           <button
             onClick={syncNow}
             disabled={busy}
@@ -417,11 +472,13 @@ export default function Inbox({
 
       <ul className="mt-2 divide-y divide-neutral-100 overflow-hidden rounded-xl border border-neutral-200 bg-white">
         {PROVIDERS.map((p) => {
+          const ofProvider = data.connections.filter((c) => c.provider === p.key);
           // the working row (active, else newest), and "broken" only when the
           // provider has no active connection — shared, unit-tested logic
-          const { connection: conn, broken } = connectionCardState(
-            data.connections.filter((c) => c.provider === p.key)
-          );
+          const { connection: conn, broken } = connectionCardState(ofProvider);
+          // several accounts of one app: every active row's handle, the
+          // newest sync clock among them (unit-tested helper)
+          const { handles, newestSyncedAt } = identityLine(ofProvider);
           const style = APP_STYLE[p.key];
           const connectButton = (label: string) =>
             p.key === "instagram" ? (
@@ -450,7 +507,9 @@ export default function Inbox({
                         ? t("Access expired — reconnect")
                         : conn.provider === "whatsapp_business"
                           ? `${badgeIdentity(conn)} · ${t("Realtime push")}${activityAgo(data.lastActivity?.[conn.id], t)}`
-                          : `${badgeIdentity(conn)} · ${syncedAgo(conn.last_synced_at, t)}`}
+                          : handles
+                            ? `${handles} · ${syncedAgo(newestSyncedAt, t)}`
+                            : `${badgeIdentity(conn)} · ${syncedAgo(conn.last_synced_at, t)}`}
                   </span>
                 </span>
                 {!conn ? (
@@ -466,6 +525,55 @@ export default function Inbox({
                   </span>
                 )}
               </div>
+
+              {/* connected (or access-expired): a small Disconnect text button,
+                  its confirm inline in this card — no window.confirm */}
+              {conn && confirmDisconnect !== p.key && (
+                <button
+                  onClick={() => {
+                    setConfirmDisconnect(p.key);
+                    setDisconnectError(null);
+                  }}
+                  disabled={busy}
+                  className="mt-1 text-[11px] text-neutral-500 underline disabled:opacity-50"
+                >
+                  {t("Disconnect")}
+                </button>
+              )}
+              {conn && confirmDisconnect === p.key && (
+                <div className="mt-2.5 rounded-lg border border-neutral-300 bg-[#FBFAF8] px-3 py-2.5">
+                  <p className="text-[13px] leading-snug text-neutral-900">
+                    {t("Disconnect {app}? BriefCheck stops reading it. Campaigns and notes you already have stay.", {
+                      app: p.label,
+                    })}
+                  </p>
+                  <div className="mt-2.5 flex gap-2">
+                    <button
+                      onClick={() => disconnect(p.key)}
+                      disabled={busy}
+                      className="rounded-lg border border-red-200 bg-white px-3 py-1.5 text-[13px] font-semibold text-red-600 disabled:opacity-50"
+                    >
+                      {t("Disconnect")}
+                    </button>
+                    <button
+                      onClick={() => setConfirmDisconnect(null)}
+                      disabled={busy}
+                      className="rounded-lg border border-neutral-300 bg-white px-3 py-1.5 text-[13px] font-semibold text-neutral-800 disabled:opacity-50"
+                    >
+                      {t("Cancel")}
+                    </button>
+                  </div>
+                </div>
+              )}
+              {disconnectedNote === p.key && (
+                <p className="mt-1.5 text-[12px] text-green-700">{t("{app} disconnected.", { app: p.label })}</p>
+              )}
+              {skippedNote && p.key === "instagram" && (
+                <p className="mt-1.5 text-[12px] text-green-700">{t(skippedNote, { n: skippedCount })}</p>
+              )}
+              {disconnectError && confirmDisconnect === p.key && (
+                <p className="mt-1.5 text-[12px] text-red-600">{t(disconnectError)}</p>
+              )}
 
               {p.key === "whatsapp_business" && askWhatsApp && (
                 <div className="mt-2.5 rounded-lg border border-neutral-300 bg-[#FBFAF8] px-3 py-2.5">

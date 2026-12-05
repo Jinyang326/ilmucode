@@ -50,7 +50,13 @@ export async function GET() {
       if (r.error) throw new Error(r.error.message);
     }
     const providerOf = new Map((connections.data ?? []).map((c) => [c.id as string, c.provider as string]));
+    const activeOf = new Set(
+      (connections.data ?? []).filter((c) => c.status === "active").map((c) => c.id as string)
+    );
     const pending = (conversations.data ?? [])
+      // a pending card whose connection was disconnected (revoked) or errored
+      // reads nothing any more: she must reconnect before answering it
+      .filter((c) => activeOf.has(c.connection_id as string))
       .map((c) => ({
         ...c,
         provider: providerOf.get(c.connection_id as string) ?? null,

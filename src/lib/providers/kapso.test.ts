@@ -240,7 +240,9 @@ describe("handleKapsoEvent", () => {
     ...overrides,
   });
 
-  const waConnection = { id: "conn-1", user_id: "user-1", provider: "whatsapp_business", external_account_id: "pn-1", token_encrypted: null };
+  const waConnection = { id: "conn-1", user_id: "user-1", provider: "whatsapp_business", external_account_id: "pn-1", token_encrypted: null, status: "active" };
+  // a disconnected or errored connection: onMessageEvent must drop the event
+  const waConnectionWith = (status: string) => ({ ...waConnection, status });
 
   it("creates the connection and a per-number message webhook when phone_number.created arrives", async () => {
     const { db, connections } = fakeDb({});
@@ -366,6 +368,31 @@ describe("handleKapsoEvent", () => {
     });
     // the message text was dropped
     expect(insertedMessages).toHaveLength(0);
+  });
+
+  it("a message event for a revoked (disconnected) connection stores nothing", async () => {
+    const { db, conversations, insertedMessages } = fakeDb({
+      connections: [waConnectionWith("revoked")],
+    });
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("{}", { status: 200 })));
+    await handleKapsoEvent(db as never, {
+      event: "whatsapp.message.received",
+      payload: nowPayload(),
+    });
+    expect(conversations).toHaveLength(0);
+    expect(insertedMessages).toHaveLength(0);
+  });
+
+  it("a message event for an errored connection stores nothing either", async () => {
+    const { db, conversations } = fakeDb({
+      connections: [waConnectionWith("error")],
+    });
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("{}", { status: 200 })));
+    await handleKapsoEvent(db as never, {
+      event: "whatsapp.message.sent",
+      payload: nowPayload(),
+    });
+    expect(conversations).toHaveLength(0);
   });
 
   it("ignores backfill older than 30 days for an unknown conversation", async () => {

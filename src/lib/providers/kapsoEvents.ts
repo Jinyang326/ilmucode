@@ -68,11 +68,14 @@ async function onMessageEvent(
 
   const { data: connection } = await db
     .from("connections")
-    .select("id, user_id, external_account_id")
+    .select("id, user_id, external_account_id, status")
     .eq("provider", "whatsapp_business")
     .eq("external_account_id", phoneNumberId)
     .maybeSingle();
   if (!connection) return;
+  // a disconnected (revoked) or errored connection reads nothing: no card,
+  // no message stored. A fresh connect re-activates the row first.
+  if (connection.status !== "active") return;
 
   // external_id is the peer's phone number (stable); the Kapso conversation
   // id can change over time, so it is refreshed on every event

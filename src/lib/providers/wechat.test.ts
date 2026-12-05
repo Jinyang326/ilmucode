@@ -28,6 +28,8 @@ function fakeDb() {
   const insertedItems: Record<string, unknown>[] = [];
   const connectionsUpserts: Record<string, unknown>[] = [];
   const connectionUpdates: { patch: Record<string, unknown>; filters: [string, unknown][] }[] = [];
+  // rows another user owns, for the ownership guard (select + maybeSingle)
+  const ownedRows: { external_account_id: string; user_id: string }[] = [];
   const db = {
     from: (table: string) => {
       const filters: [string, unknown][] = [];
@@ -113,13 +115,21 @@ function fakeDb() {
           pending = null;
           return obj;
         }),
-        then: (onOk: (v: unknown) => void) =>
-          Promise.resolve({ data: pending ? pending.data : null, error: null }).then(onOk),
+        then: (onOk: (v: unknown) => void) => {
+          // the ownership lookup (connectionOwner's select on provider +
+          // external_account_id): the row when another user owns it
+          if (pending == null && table === "connections" && filters.length === 2 && filters[0][0] === "provider") {
+            const [, extId] = filters[1];
+            const owned = ownedRows.find((r) => r.external_account_id === extId) ?? null;
+            return Promise.resolve({ data: owned, error: null }).then(onOk);
+          }
+          return Promise.resolve({ data: pending ? pending.data : null, error: null }).then(onOk);
+        },
       };
       return obj;
     },
   };
-  return { db, insertedItems, connectionsUpserts, connectionUpdates };
+  return { db, insertedItems, connectionsUpserts, connectionUpdates, ownedRows };
 }
 
 beforeEach(() => {
@@ -263,8 +273,8 @@ describe("checkQrStatus", () => {
       const chain = from(table) as Record<string, unknown>;
       if (table === "connections") {
         n += 1;
-        if (n === 2) {
-          // the revoke call (upsert was the first connections call)
+        if (n === 3) {
+          // the revoke call (the ownership select was first, the upsert second)
           return {
             ...chain,
             update: vi.fn(() => ({
@@ -350,6 +360,30 @@ describe("checkQrStatus", () => {
         errSpy.mockRestore();
       }
     }
+  });
+
+  it("a bot id owned by another user: nothing stored, nothing revoked, a telling status", async () => {
+    // defence in depth: bot ids are new per scan, but a stored one must stay
+    // with its owner — even a revoked row of another user is never re-owned
+    const { db, connectionsUpserts, connectionUpdates, ownedRows } = fakeDb();
+    ownedRows.push({ external_account_id: "ilink-bot-taken", user_id: "user-2" });
+    vi.stubGlobal(
+      "fetch",
+      seeingFetch(() =>
+        new Response(
+          JSON.stringify({
+            status: "confirmed",
+            bot_token: "made-up-bot-token",
+            ilink_bot_id: "ilink-bot-taken",
+            baseurl: "https://szextshort.weixin.qq.com",
+          })
+        )
+      ).mock
+    );
+    const r = await checkQrStatus(db as never, "user-1", "qr-made-up");
+    expect(r).toEqual({ status: "owned_by_another_user" });
+    expect(connectionsUpserts).toHaveLength(0);
+    expect(connectionUpdates).toHaveLength(0);
   });
 
   it("reports scaned_but_redirect with the redirect host", async () => {
