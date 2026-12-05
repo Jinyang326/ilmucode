@@ -5,7 +5,8 @@ import { createServerClient } from "@supabase/ssr";
 /**
  * GET /auth/callback — the redirect target for social sign-in (Instagram,
  * Google) through Supabase. Supabase redirects here with a code; we exchange
- * it for the session cookie server-side, then land on the home page. An
+ * it for the session cookie server-side, then land on the page she was
+ * sent to sign in from (?next=, same-site paths only) or the home page. An
  * error goes back to the login page with a flag.
  */
 export async function GET(req: NextRequest) {
@@ -13,6 +14,8 @@ export async function GET(req: NextRequest) {
   const anonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
   const { searchParams, origin } = new URL(req.url);
   const code = searchParams.get("code");
+  const rawNext = searchParams.get("next");
+  const next = rawNext && rawNext.startsWith("/") && !rawNext.startsWith("//") && !rawNext.startsWith("/login") ? rawNext : "/";
   if (!url || !anonKey) {
     return NextResponse.redirect(`${origin}/login?auth_error=not_configured`);
   }
@@ -32,7 +35,7 @@ export async function GET(req: NextRequest) {
     });
     const { error } = await supabase.auth.exchangeCodeForSession(code);
     if (!error) {
-      return NextResponse.redirect(`${origin}/`);
+      return NextResponse.redirect(`${origin}${next}`);
     }
   }
   return NextResponse.redirect(`${origin}/login?auth_error=oauth`);

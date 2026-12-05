@@ -4,7 +4,7 @@ import { signIn } from "./helpers";
 /**
  * The Apps tab (the third bottom tab) and the sign-out flow: the three
  * connection cards live there now — not on Campaigns — the tab is
- * addressable as #apps, a signed-out visitor is told to sign in, and
+ * addressable as #apps, a signed-out visitor is sent to /login, and
  * signing out lands on /login, where the demo deal stays reachable
  * without an account. Nothing is seeded here beyond the throwaway user;
  * the connections this run's earlier specs may have left on the account
@@ -39,20 +39,16 @@ test("a. #apps opens the Apps tab with the three connection cards; Campaigns kee
   await expect(page.getByRole("button", { name: "Connect", exact: true })).toHaveCount(0);
 });
 
-test("b. signed out, the Apps tab says to sign in; opening / stays as today", async ({ page }) => {
+test("b. signed out, opening / or /#apps goes to /login, where the demo deal stays reachable", async ({ page }) => {
   // a signed-out browser context
   await page.context().clearCookies();
   await page.goto("/#apps");
-  await page.reload();
-  await expect(page.getByText("Sign in to connect your apps.")).toBeVisible({ timeout: 30_000 });
-  // the page's Sign in link sits in the sentence itself (the header has one too)
-  await page.getByText("Sign in to connect your apps.").getByRole("link", { name: "Sign in" }).click();
-  await expect(page).toHaveURL(/\/login/);
+  await expect(page).toHaveURL(/\/login\?next=/, { timeout: 30_000 });
 
-  // opening / while signed out keeps working as today (demo deal + Sign in)
   await page.goto("/");
+  await expect(page).toHaveURL(/\/login\?next=%2F/, { timeout: 30_000 });
   const demoLink = page.getByRole("link", { name: /Try the demo deal/ });
-  await expect(demoLink).toBeVisible();
+  await expect(demoLink).toBeVisible({ timeout: 30_000 });
 });
 
 test("c. signing out lands on /login and the demo link there opens the demo deal", async ({ page }) => {
