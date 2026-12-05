@@ -335,7 +335,7 @@ export const ZH: Record<string, string> = {
   "{n} accounts": "{n} 个账号",
   "Disconnect all": "全部断开",
   "+ Add another account": "+ 再加一个账号",
-  "+ Add another number": "+ 再加一个号码",
+  "One WhatsApp Business number per account. To use another number, disconnect this one first.": "每个账号只能连一个 WhatsApp Business 号码。要换号码，请先断开这一个。",
   "Pick the other account on the Instagram page. If it signs you in to the same one, log out of Instagram in this browser first.": "在 Instagram 页面选另一个账号。如果它直接登录了同一个账号，请先在这个浏览器里退出 Instagram。",
   "WeChat notes": "微信笔记",
   "Some of these notes were already filed. Reload the inbox.": "其中有些笔记已经归档了，请重新载入收件箱。",

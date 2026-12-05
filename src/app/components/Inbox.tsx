@@ -601,8 +601,14 @@ export default function Inbox({
                 </ul>
               )}
 
-              {/* another account of the same app, e.g. a second Instagram */}
-              {conn && !broken && !pendingConfirm && (
+              {/* another account of the same app, e.g. a second Instagram;
+                  WhatsApp Business takes one number per BriefCheck account */}
+              {conn && !broken && !pendingConfirm && p.key === "whatsapp_business" && (
+                <p className="mt-1.5 text-[11px] text-neutral-500">
+                  {t("One WhatsApp Business number per account. To use another number, disconnect this one first.")}
+                </p>
+              )}
+              {conn && !broken && !pendingConfirm && p.key !== "whatsapp_business" && (
                 p.key === "instagram" ? (
                   <a href={p.connect ?? "#"} className="mt-1.5 inline-block text-[12px] font-semibold text-neutral-800 underline">
                     {t("+ Add another account")}
@@ -613,7 +619,7 @@ export default function Inbox({
                     disabled={busy}
                     className="mt-1.5 text-[12px] font-semibold text-neutral-800 underline disabled:opacity-50"
                   >
-                    {p.key === "whatsapp_business" ? t("+ Add another number") : t("+ Add another account")}
+                    {t("+ Add another account")}
                   </button>
                 )
               )}
