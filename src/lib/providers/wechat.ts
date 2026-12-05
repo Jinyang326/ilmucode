@@ -28,7 +28,9 @@ const BASE_INFO = { channel_version: CHANNEL_VERSION, bot_agent: "BriefCheck" };
 
 /** The package holds getupdates open up to ~35 s; we give up sooner. */
 const GETUPDATES_TIMEOUT_MS = 8_000;
-const QR_STATUS_TIMEOUT_MS = 20_000;
+/** iLink holds get_qrcode_status open ~34 s before answering "wait" (measured
+ * 4 Dec), so the poll must outwait it or every waiting check turns into a 500. */
+const QR_STATUS_TIMEOUT_MS = 35_000;
 const CDN_TIMEOUT_MS = 20_000;
 const MAX_FILE_BYTES = 10 * 1024 * 1024;
 /** QR status poll timeout on the client side, as in the package. */
@@ -160,9 +162,10 @@ export type WechatConnectionInfo = {
 };
 
 /**
- * Check a QR login's status (long-poll, ≤ 20 s). `host` is the redirect host
+ * Check a QR login's status (long-poll, ≤ 35 s). `host` is the redirect host
  * a previous poll returned. On confirmed, store the connection with the bot's
- * own baseurl.
+ * own baseurl and revoke the user's older WeChat connections (a re-scan
+ * replaces them; their notes stay).
  */
 export async function checkQrStatus(
   db: SupabaseClient,
@@ -196,6 +199,17 @@ export async function checkQrStatus(
     { onConflict: "provider,external_account_id" }
   );
   if (error) throw new Error(error.message);
+  // a fresh login supersedes this user's other WeChat connections (a
+  // re-scan after "session expired"): they are marked revoked, never
+  // deleted — their inbox_items cascade on delete, and her unassigned
+  // notes must stay. "revoked" is in the 0003 status check constraint.
+  const { error: revokeError } = await db
+    .from("connections")
+    .update({ status: "revoked" })
+    .eq("user_id", userId)
+    .eq("provider", "wechat")
+    .neq("external_account_id", r.ilink_bot_id);
+  if (revokeError) throw new Error(revokeError.message);
   // as in the package: the channel tells the bot it started; best-effort
   await notifyStart(botBaseUrl(r.baseurl), r.bot_token);
   return { status: r.status, connectionStored: true };

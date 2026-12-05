@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import BrandLogo from "./BrandLogo";
+import { needsReconnect as connectionNeedsReconnect, connectionCardState } from "@/lib/connectionStatus";
 import { useLang } from "@/lib/i18n";
 
 /**
@@ -300,7 +301,10 @@ export default function Inbox({
 
   if (!signedIn || data === null) return null;
 
-  const needsReconnect = data.connections.find((c) => c.status === "error");
+  // "access expired" only for a provider with NO working connection: an
+  // error row next to a new active one (a re-scan) is stale, not broken —
+  // shared, unit-tested logic
+  const needsReconnect = connectionNeedsReconnect(data.connections);
   const waiting = data.pending.length + data.items.length;
 
   // the Campaigns view keeps only the inbox bar: the connect cards and their
@@ -413,9 +417,12 @@ export default function Inbox({
 
       <ul className="mt-2 divide-y divide-neutral-100 overflow-hidden rounded-xl border border-neutral-200 bg-white">
         {PROVIDERS.map((p) => {
-          const conn = data.connections.find((c) => c.provider === p.key);
+          // the working row (active, else newest), and "broken" only when the
+          // provider has no active connection — shared, unit-tested logic
+          const { connection: conn, broken } = connectionCardState(
+            data.connections.filter((c) => c.provider === p.key)
+          );
           const style = APP_STYLE[p.key];
-          const broken = conn?.status === "error";
           const connectButton = (label: string) =>
             p.key === "instagram" ? (
               <a href={p.connect ?? "#"} className={CONNECT_BUTTON}>

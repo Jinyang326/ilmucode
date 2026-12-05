@@ -27,7 +27,7 @@ function encryptAesEcb(plaintext: Buffer, key: Buffer): Buffer {
 function fakeDb() {
   const insertedItems: Record<string, unknown>[] = [];
   const connectionsUpserts: Record<string, unknown>[] = [];
-  const connectionUpdates: { patch: Record<string, unknown> }[] = [];
+  const connectionUpdates: { patch: Record<string, unknown>; filters: [string, unknown][] }[] = [];
   const db = {
     from: (table: string) => {
       const filters: [string, unknown][] = [];
@@ -35,6 +35,7 @@ function fakeDb() {
       const obj: Record<string, unknown> = {
         select: vi.fn(() => obj),
         eq: vi.fn((col: string, val: unknown) => (filters.push([col, val]), obj)),
+        neq: vi.fn((col: string, val: unknown) => (filters.push([`${col}!=`, val]), obj)),
         is: vi.fn((col: string, val: unknown) => (filters.push([col, val]), obj)),
         not: vi.fn(() => obj),
         order: vi.fn(() => obj),
@@ -105,7 +106,10 @@ function fakeDb() {
           return obj;
         }),
         update: vi.fn((patch: Record<string, unknown>) => {
-          if (table === "connections") connectionUpdates.push({ patch });
+          // filters is the live array of this from() call: eq/neq land on it
+          // after update() (the chain is update().eq().neq()), so the
+          // reference, not a copy, is recorded
+          if (table === "connections") connectionUpdates.push({ patch, filters });
           pending = null;
           return obj;
         }),
@@ -221,6 +225,72 @@ describe("checkQrStatus", () => {
     const stored = connectionsUpserts[0].token_encrypted as string;
     expect(stored.startsWith("v1.")).toBe(true);
     expect(stored).not.toContain("made-up-bot-token");
+  });
+
+  it("revokes the user's older WeChat connections on a confirmed login (5 Dec: a re-scan after session expired)", async () => {
+    const { db, connectionUpdates } = fakeDb();
+    vi.stubGlobal(
+      "fetch",
+      seeingFetch(() =>
+        new Response(
+          JSON.stringify({
+            status: "confirmed",
+            bot_token: "made-up-bot-token-b",
+            ilink_bot_id: "ilink-bot-b",
+            baseurl: "https://szextshort.weixin.qq.com",
+          })
+        )
+      ).mock
+    );
+    await checkQrStatus(db as never, "user-1", "qr-made-up");
+    const revoke = connectionUpdates.find((u) => u.patch.status === "revoked");
+    expect(revoke).toMatchObject({
+      patch: { status: "revoked" },
+      // scoped to her WeChat rows that are not the fresh bot
+      filters: [
+        ["user_id", "user-1"],
+        ["provider", "wechat"],
+        ["external_account_id!=", "ilink-bot-b"],
+      ],
+    });
+  });
+
+  it("throws when the revoke update fails, so a half-reconnected state is never silent", async () => {
+    const { db } = fakeDb();
+    const { from } = db;
+    let n = 0;
+    db.from = ((table: string) => {
+      const chain = from(table) as Record<string, unknown>;
+      if (table === "connections") {
+        n += 1;
+        if (n === 2) {
+          // the revoke call (upsert was the first connections call)
+          return {
+            ...chain,
+            update: vi.fn(() => ({
+              eq: vi.fn(() => ({
+                eq: vi.fn(() => ({
+                  neq: vi.fn(() => ({
+                    then: (onOk: (v: unknown) => void) =>
+                      Promise.resolve({ data: null, error: { message: "made-up revoke failure" } }).then(onOk),
+                  })),
+                })),
+              })),
+            })),
+          };
+        }
+      }
+      return chain;
+    }) as typeof from;
+    vi.stubGlobal(
+      "fetch",
+      seeingFetch(() =>
+        new Response(
+          JSON.stringify({ status: "confirmed", bot_token: "made-up-bot-token", ilink_bot_id: "ilink-bot-1" })
+        )
+      ).mock
+    );
+    await expect(checkQrStatus(db as never, "user-1", "qr-made-up")).rejects.toThrow("made-up revoke failure");
   });
 
   it("posts notifystart to the bot's own baseurl with the bot token after the upsert", async () => {

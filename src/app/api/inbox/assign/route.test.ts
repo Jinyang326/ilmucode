@@ -166,4 +166,23 @@ describe("POST /api/inbox/assign", () => {
     expect(res.status).toBe(404);
     expect(mockAppendToDeal).not.toHaveBeenCalled();
   });
+
+  it("still files a note whose connection was revoked by a re-scan (5 Dec)", async () => {
+    // the assign checks only the item's user_id, never the connection's
+    // status: her unassigned notes survive a reconnect
+    const { db, seen } = fakeDb({
+      id: "item-7",
+      user_id: "user-1",
+      kind: "text",
+      masked_text: "[2026/12/05 11:00] Client: price 500",
+      connection_id: "conn-revoked",
+    });
+    mockSupabaseAdmin.mockReturnValue(db);
+    mockAppendToDeal.mockResolvedValue({ added: 1, termCount: 1, settled: 0 });
+
+    const res = await POST(req({ itemId: "item-7", newDealName: "Revoked-note deal" }));
+    expect(res.status).toBe(200);
+    expect(mockAppendToDeal).toHaveBeenCalledTimes(1);
+    expect(seen.updatedItemId).toBe("deal-1");
+  });
 });
