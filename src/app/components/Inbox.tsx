@@ -239,6 +239,14 @@ export default function Inbox({ signedIn }: { signedIn: boolean }) {
         if (wechatVerifyCode) params.set("verify_code", wechatVerifyCode);
         const res = await fetch(`/api/connect/wechat/status?${params.toString()}`);
         if (res.ok) r = await res.json();
+        else if (res.status >= 400 && res.status < 500) {
+          // a 4xx will not fix itself on the next poll; stop and show why
+          const message = ((await res.json().catch(() => ({}))) as { error?: string }).error;
+          setWechatStatus(message ?? "WeChat connect failed. Try again.");
+          setWechatQr(null);
+          setWechatVerifyCode(null);
+          return;
+        }
       } catch {
         // a poll failed; keep trying
       }

@@ -55,16 +55,21 @@ function ilinkHeaders(token?: string): Record<string, string> {
 /**
  * An iLink host we are willing to talk to: https and a Tencent domain, so a
  * redirected baseurl or host can never point us at an arbitrary server.
+ * wechat.com is Tencent's overseas domain: international accounts get their
+ * QR login redirected to an IDC under it (e.g. ilinkai.wechat.com).
  */
 export function isAllowedIlinkHost(url: string): boolean {
   try {
     const parsed = new URL(url);
+    const { hostname } = parsed;
     return (
       parsed.protocol === "https:" &&
-      (parsed.hostname === "weixin.qq.com" ||
-        parsed.hostname === "qq.com" ||
-        parsed.hostname.endsWith(".weixin.qq.com") ||
-        parsed.hostname.endsWith(".qq.com"))
+      (hostname === "weixin.qq.com" ||
+        hostname === "qq.com" ||
+        hostname === "wechat.com" ||
+        hostname.endsWith(".weixin.qq.com") ||
+        hostname.endsWith(".qq.com") ||
+        hostname.endsWith(".wechat.com"))
     );
   } catch {
     return false;
