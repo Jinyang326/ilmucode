@@ -41,9 +41,8 @@ test("b. edit a term, reload, the change is still there", async ({ page }) => {
   // deal page since the mobile redesign; no Ledger tab to open first).
   // The fee term lives in one TermCard: scope to the card element so the
   // Edit button is unambiguous (the deal summary also shows "RM500 fee")
-  const termCard = page
-    .locator("div.rounded-lg.border.border-l-\\[3px\\]", { hasText: "RM500 fee" })
-    .filter({ has: page.getByRole("button", { name: "Edit" }) });
+  // the fee term's card: find it by its text, then its Edit link-button
+  const termCard = page.locator("div.rounded-lg", { hasText: "RM500 fee" }).first();
   await termCard.getByRole("button", { name: "Edit" }).click();
   // in edit mode the description is an input value, not text, so find the
   // editing card by its Save button; its second select is the status
