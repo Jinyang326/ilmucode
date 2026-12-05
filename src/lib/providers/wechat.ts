@@ -166,8 +166,7 @@ export type WechatConnectionInfo = {
  * Check a QR login's status (long-poll, ≤ 35 s). `host` is the redirect host
  * a previous poll returned. On confirmed, store the connection with the bot's
  * own baseurl and revoke the user's older WeChat connections (a re-scan
- * replaces them; their notes stay) — unless `keepOthers` is set: "Add
- * another account" keeps her other WeChat connections working. Defence in depth: a bot id another user
+ * replaces them; their notes stay). Defence in depth: a bot id another user
  * already owns (whatever that row's status) stores nothing and revokes
  * nothing — the status "owned_by_another_user" tells the UI why.
  */
@@ -175,7 +174,7 @@ export async function checkQrStatus(
   db: SupabaseClient,
   userId: string,
   qrcode: string,
-  opts: { host?: string; verifyCode?: string; keepOthers?: boolean } = {}
+  opts: { host?: string; verifyCode?: string } = {}
 ): Promise<WechatConnectionInfo> {
   const base = opts.host ? (opts.host.endsWith("/") ? opts.host : `${opts.host}/`) : botBaseUrl();
   let endpoint = `ilink/bot/get_qrcode_status?qrcode=${encodeURIComponent(qrcode)}`;
@@ -213,15 +212,13 @@ export async function checkQrStatus(
   // re-scan after "session expired"): they are marked revoked, never
   // deleted — their inbox_items cascade on delete, and her unassigned
   // notes must stay. "revoked" is in the 0003 status check constraint.
-  if (!opts.keepOthers) {
-    const { error: revokeError } = await db
-      .from("connections")
-      .update({ status: "revoked" })
-      .eq("user_id", userId)
-      .eq("provider", "wechat")
-      .neq("external_account_id", r.ilink_bot_id);
-    if (revokeError) throw new Error(revokeError.message);
-  }
+  const { error: revokeError } = await db
+    .from("connections")
+    .update({ status: "revoked" })
+    .eq("user_id", userId)
+    .eq("provider", "wechat")
+    .neq("external_account_id", r.ilink_bot_id);
+  if (revokeError) throw new Error(revokeError.message);
   // as in the package: the channel tells the bot it started; best-effort
   await notifyStart(botBaseUrl(r.baseurl), r.bot_token);
   return { status: r.status, connectionStored: true };

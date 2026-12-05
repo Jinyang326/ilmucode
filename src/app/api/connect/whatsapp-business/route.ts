@@ -16,28 +16,18 @@ import {
  * webhook runs — and { connected: true } is answered. A number another user
  * already linked (whatever that row's status) answers 409: a connection row
  * must never change owner. Otherwise a coexistence setup link is returned.
- * Body { "add": true } ("Add another number") skips the repair and always
- * returns a setup link, so a second number can join her first.
  */
-export async function POST(req?: Request) {
+export async function POST() {
   const userId = await currentUserId();
   if (!userId) {
     return NextResponse.json({ error: "Sign in to connect WhatsApp Business." }, { status: 401 });
   }
 
-  // no body, or not JSON, is the plain Connect
-  const add = req
-    ? await req
-        .json()
-        .then((b: { add?: unknown } | null) => b?.add === true)
-        .catch(() => false)
-    : false;
-
   try {
     const db = supabaseAdmin();
     // find (never create) the customer; a number connected before the webhook
-    // route existed is picked up here instead — skipped when adding a number
-    const customerId = add ? null : await findKapsoCustomer(userId);
+    // route existed is picked up here instead
+    const customerId = await findKapsoCustomer(userId);
     if (customerId) {
       const phoneNumberId = await findCustomerPhoneNumber(customerId);
       if (phoneNumberId) {

@@ -211,26 +211,4 @@ describe("POST /api/connect/whatsapp-business", () => {
     expect(updates).toHaveLength(0);
     expect(mockConnect).not.toHaveBeenCalled();
   });
-  it("add: true always answers a fresh setup link, even with a number already connected", async () => {
-    mockFindCustomer.mockResolvedValue("kapso-cust-1");
-    mockFindNumber.mockResolvedValue("pn-already");
-    mockSetupLink.mockResolvedValue("https://setup.example.test/s/second");
-
-    const res = await POST({ json: () => Promise.resolve({ add: true }) } as unknown as Request);
-    const body = (await res.json()) as { connected?: boolean; linkUrl?: string };
-
-    expect(res.status).toBe(200);
-    expect(body).toEqual({ linkUrl: "https://setup.example.test/s/second" });
-    // the repair path is skipped: the first number is left as it is
-    expect(mockFindCustomer).not.toHaveBeenCalled();
-    expect(mockConnect).not.toHaveBeenCalled();
-  });
-
-  it("a body that is not JSON is the plain Connect", async () => {
-    mockFindCustomer.mockResolvedValue(null);
-    mockSetupLink.mockResolvedValue("https://setup.example.test/s/new");
-    const res = await POST({ json: () => Promise.reject(new Error("no body")) } as unknown as Request);
-    expect(res.status).toBe(200);
-    expect(mockFindCustomer).toHaveBeenCalled();
-  });
 });

@@ -24,11 +24,9 @@ Where this lives in the code:
 - `src/lib/providers/instagram.ts` / `src/app/api/sync/route.ts`: the Instagram sync; `src/lib/ingest/consent.ts`: the consent cards and the Yes decision.
 - `src/lib/providers/wechat.ts`: the ClawBot connection and item sync.
 
-## Several accounts per app
+## One account per app
 
-- The Apps tab lists every active account of an app on its own line (handle and sync clock), each with its own Disconnect; "Disconnect all" sits under the Connected badge when there are two or more. `POST /api/connect/disconnect` takes an optional `connectionId` to revoke one account (scoped to her rows of that provider).
-- "+ Add another account" (Instagram, WeChat) starts the same connect flow without touching the accounts she already has: Instagram's callback already adds one row per account; WeChat's status poll takes `add=1` and keeps her other WeChat rows active (a plain re-scan still revokes them).
-- WhatsApp Business stays one number per BriefCheck account (a second number did not connect through Kapso in testing on 5 Dec); the card says so and offers Disconnect to switch numbers. The connect route still accepts `{ "add": true }` (a fresh setup link) for when this is retried.
+- Each app connects one account; there is no "Add another account". Connecting again replaces it: a WeChat re-scan revokes her older WeChat rows, and a WhatsApp number is switched by disconnecting first. Disconnect sits under the app's button and revokes that app for her (`POST /api/connect/disconnect` still accepts an optional `connectionId`, unused by the UI).
 
 ## WeChat notes, one card per sender
 

@@ -265,22 +265,6 @@ describe("checkQrStatus", () => {
     });
   });
 
-  it("keepOthers (Add another account): the fresh bot is stored and her other WeChat rows stay", async () => {
-    const { db, connectionUpdates, connectionsUpserts } = fakeDb();
-    vi.stubGlobal(
-      "fetch",
-      seeingFetch(() =>
-        new Response(
-          JSON.stringify({ status: "confirmed", bot_token: "made-up-bot-token-c", ilink_bot_id: "ilink-bot-c" })
-        )
-      ).mock
-    );
-    const r = await checkQrStatus(db as never, "user-1", "qr-made-up", { keepOthers: true });
-    expect(r).toMatchObject({ status: "confirmed", connectionStored: true });
-    expect(connectionsUpserts.at(-1)).toMatchObject({ external_account_id: "ilink-bot-c", status: "active" });
-    expect(connectionUpdates.find((u) => u.patch.status === "revoked")).toBeUndefined();
-  });
-
   it("throws when the revoke update fails, so a half-reconnected state is never silent", async () => {
     const { db } = fakeDb();
     const { from } = db;
