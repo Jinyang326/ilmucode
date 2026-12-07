@@ -1,11 +1,14 @@
 "use client";
 
 import { useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { LangToggle, useLang } from "@/lib/i18n";
 import { MAX_SCREENSHOTS, MAX_TOTAL_BASE64 } from "@/lib/screenshot";
 import { shrinkImage } from "@/lib/shrinkImage";
 
 export default function ImportPage() {
+  const { t } = useLang();
   const router = useRouter();
   const [clientName, setClientName] = useState("");
   const [appSource, setAppSource] = useState<"whatsapp" | "paste" | "xiaohongshu" | "instagram">("whatsapp");
@@ -46,7 +49,7 @@ export default function ImportPage() {
     const file = e.target.files?.[0];
     if (!file) return;
     if (file.size > 4_500_000) {
-      setError("File too large — Vercel rejects uploads over 4.5 MB. Split the export.");
+      setError(t("File too large — Vercel rejects uploads over 4.5 MB. Split the export."));
       return;
     }
     setError(null);
@@ -63,11 +66,11 @@ export default function ImportPage() {
 
   async function readScreenshots() {
     if (shotFiles.length === 0) {
-      setError("Choose at least one screenshot first.");
+      setError(t("Choose at least one screenshot first."));
       return;
     }
     if (shotFiles.length > MAX_SCREENSHOTS) {
-      setError(`Please send at most ${MAX_SCREENSHOTS} screenshots at a time.`);
+      setError(t("Please send at most {n} screenshots at a time.", { n: MAX_SCREENSHOTS }));
       return;
     }
     setReadingShots(true);
@@ -80,7 +83,7 @@ export default function ImportPage() {
       }
       const total = images.reduce((sum, img) => sum + img.data.length, 0);
       if (total > MAX_TOTAL_BASE64) {
-        setError("These screenshots are too large together — please send fewer at a time.");
+        setError(t("These screenshots are too large together — please send fewer at a time."));
         return;
       }
       const res = await fetch("/api/import/screenshot", {
@@ -95,7 +98,7 @@ export default function ImportPage() {
       }
       if (!res.ok) throw new Error(data.error);
       if (!data.transcript) {
-        setError("No messages could be read from these screenshots.");
+        setError(t("No messages could be read from these screenshots."));
         return;
       }
       setChatText(data.transcript);
@@ -137,7 +140,8 @@ export default function ImportPage() {
     try {
       const res = await fetch("/api/import", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },        body: JSON.stringify({ clientName, appSource, creatorName, chatText }),
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ clientName, appSource, creatorName, chatText }),
       });
       const data = await res.json();
       if (res.status === 401) {
@@ -153,53 +157,61 @@ export default function ImportPage() {
   }
 
   return (
-    <main className="mx-auto min-h-dvh max-w-md px-4 pb-16 pt-10">
-      <h1 className="text-2xl font-bold">Import a chat</h1>
-      <p className="mt-1 text-sm text-neutral-700">
-        WhatsApp export (.txt), pasted text, or Xiaohongshu screenshots. Phone numbers, emails,
-        IC numbers and bank details are auto-masked before the AI sees anything.
+    <main className="mx-auto min-h-dvh max-w-md bg-[#FBFAF8] px-4 pb-16">
+      <header className="sticky top-0 z-10 -mx-4 flex items-center gap-2.5 border-b border-neutral-200 bg-white px-4 py-3">
+        <Link href="/" aria-label={t("Back to campaigns")} className="shrink-0 text-neutral-900">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+            <path d="M15 18l-6-6 6-6" />
+          </svg>
+        </Link>
+        <h1 className="flex-grow text-[15px] font-semibold">{t("Import a chat")}</h1>
+        <LangToggle />
+      </header>
+
+      <p className="mt-4 text-sm text-neutral-700">
+        {t("WhatsApp export (.txt), pasted text, or Xiaohongshu screenshots. Phone numbers, emails, IC numbers and bank details are auto-masked before the AI sees anything.")}
       </p>
 
       <div className="mt-6 space-y-4">
         <label className="block">
-          <span className="text-sm font-medium">Client / brand name</span>
+          <span className="text-sm font-medium">{t("Client / brand name")}</span>
           <input
             className="mt-1 w-full rounded-lg border p-3"
             value={clientName}
             onChange={(e) => setClientName(e.target.value)}
-            placeholder="e.g. GlowSkincare MY"
+            placeholder={t("e.g. GlowSkincare MY")}
           />
         </label>
 
         <label className="block">
-          <span className="text-sm font-medium">Where is this chat from?</span>
+          <span className="text-sm font-medium">{t("Where is this chat from?")}</span>
           <select
             className="mt-1 w-full rounded-lg border p-3"
             value={appSource}
             onChange={(e) => setAppSource(e.target.value as typeof appSource)}
           >
-            <option value="whatsapp">WhatsApp (export or paste)</option>
-            <option value="paste">Pasted text</option>
-            <option value="xiaohongshu">Xiaohongshu (screenshots)</option>
-            <option value="instagram">Instagram DM</option>
+            <option value="whatsapp">{t("WhatsApp (export or paste)")}</option>
+            <option value="paste">{t("Pasted text")}</option>
+            <option value="xiaohongshu">{t("Xiaohongshu (screenshots)")}</option>
+            <option value="instagram">{t("Instagram DM")}</option>
           </select>
         </label>
 
         <div>
           <label className="block">
-            <span className="text-sm font-medium">Your name in this chat</span>
+            <span className="text-sm font-medium">{t("Your name in this chat")}</span>
             <input
               className="mt-1 w-full rounded-lg border p-3"
               value={creatorName}
               onChange={(e) => { setCreatorName(e.target.value); setPreview(null); }}
               onBlur={runPreview}
-              placeholder="tap a name below, or type it exactly as it appears"
+              placeholder={t("tap a name below, or type it exactly as it appears")}
             />
           </label>
-          {checkingNames && <p className="mt-1 text-xs text-neutral-600">Checking the chat…</p>}
+          {checkingNames && <p className="mt-1 text-xs text-neutral-600">{t("Checking the chat…")}</p>}
           {preview && preview.senderNames.length > 0 && (
             <div className="mt-2">
-              <p className="text-xs text-neutral-700">Who is you? Tap your name:</p>
+              <p className="text-xs text-neutral-700">{t("Who is you? Tap your name:")}</p>
               <div className="mt-1 flex flex-wrap gap-2">
                 {preview.senderNames.map((n) => (
                   <button
@@ -213,19 +225,19 @@ export default function ImportPage() {
                 ))}
               </div>
               <p className="mt-1 text-xs text-neutral-600">
-                {preview.creatorCount} of {preview.messageCount} messages are yours.
+                {t("{n} of {total} messages are yours.", { n: preview.creatorCount, total: preview.messageCount })}
               </p>
             </div>
           )}
           {preview?.warning && (
-            <p className="mt-2 rounded-lg bg-amber-50 p-3 text-xs text-amber-800">{preview.warning}</p>
+            <p className="mt-2 rounded-lg bg-amber-50 p-3 text-xs text-amber-800">{t(preview.warning)}</p>
           )}
         </div>
 
         {appSource === "xiaohongshu" ? (
           <div>
             <label className="block">
-              <span className="text-sm font-medium">Upload the chat screenshots</span>
+              <span className="text-sm font-medium">{t("Upload the chat screenshots")}</span>
               <input
                 type="file"
                 accept="image/*"
@@ -246,24 +258,24 @@ export default function ImportPage() {
               disabled={readingShots || busy}
               className="mt-3 w-full rounded-xl bg-neutral-900 p-3 text-sm font-semibold text-white disabled:opacity-40"
             >
-              {readingShots ? "Reading the screenshots…" : `Read screenshots (${shotFiles.length} chosen)`}
+              {readingShots ? t("Reading the screenshots…") : t("Read screenshots ({n} chosen)", { n: shotFiles.length })}
             </button>
           </div>
         ) : (
           <label className="block">
-            <span className="text-sm font-medium">Upload the export file (.txt)</span>
+            <span className="text-sm font-medium">{t("Upload the export file (.txt)")}</span>
             <input
               type="file"
               accept=".txt,text/plain"
               onChange={onFile}
               className="mt-1 w-full rounded-lg border border-dashed p-3 text-sm file:mr-3 file:rounded-md file:border-0 file:bg-neutral-900 file:px-3 file:py-1.5 file:text-white"
             />
-            {fileName && <span className="mt-1 block text-xs text-green-700">Loaded {fileName}</span>}
+            {fileName && <span className="mt-1 block text-xs text-green-700">{t("Loaded {name}", { name: fileName })}</span>}
           </label>
         )}
 
         <label className="block">
-          <span className="text-sm font-medium">Or paste the chat text</span>
+          <span className="text-sm font-medium">{t("Or paste the chat text")}</span>
           <textarea
             className="mt-1 h-40 w-full rounded-lg border p-3 font-mono text-xs"
             value={chatText}
@@ -272,8 +284,8 @@ export default function ImportPage() {
           />
           <span className="mt-1 block text-xs text-neutral-600">
             {appSource === "xiaohongshu"
-              ? "Check the text before importing: Me = you (right side), Client = the brand (left side)."
-              : "WhatsApp: Settings → Chats → Chat history → Export chat → Without media. Plain text without date lines also works — each line becomes one message."}
+              ? t("Check the text before importing: Me = you (right side), Client = the brand (left side).")
+              : t("WhatsApp: Settings → Chats → Chat history → Export chat → Without media. Plain text without date lines also works — each line becomes one message.")}
           </span>
         </label>
 
@@ -281,17 +293,17 @@ export default function ImportPage() {
           onClick={loadSample}
           className="w-full rounded-xl border-2 border-dashed border-blue-300 bg-blue-50 p-3 text-sm font-medium text-blue-800"
         >
-          Try it with a sample chat first
+          {t("Try it with a sample chat first")}
         </button>
 
-        {error && <p className="rounded-lg bg-red-50 p-3 text-sm text-red-700">{error}</p>}
+        {error && <p className="rounded-lg bg-red-50 p-3 text-sm text-red-700">{t(error)}</p>}
 
         <button
           onClick={submit}
           disabled={busy || !clientName || !chatText}
           className="w-full rounded-xl bg-neutral-900 p-4 font-semibold text-white disabled:opacity-40"
         >
-          {busy ? "Reading the chat and building the ledger…" : "Build the deal ledger"}
+          {busy ? t("Reading the chat and building the ledger…") : t("Build the campaign ledger")}
         </button>
       </div>
     </main>

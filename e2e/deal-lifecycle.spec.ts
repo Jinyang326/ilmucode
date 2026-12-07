@@ -436,6 +436,52 @@ test("c. WeChat: the 'ok can RM450, post by 15 Dec' note -> the SAME campaign, t
   expect(pair3.stillNegotiating).toBe("RM0");
 });
 
+test("c2. editing the fee: 'abc' is refused with no request; RM700 reads and saves", async ({ page }) => {
+  await signIn(page);
+  await page.goto("/");
+  await page.getByRole("link", { name: /Lifecycle Brand/ }).first().click();
+  await expect(page).toHaveURL(/\/deal\/.+/, { timeout: 30_000 });
+
+  // open Edit on the agreed fee row; every patch to a term is a PATCH, so
+  // refusing "abc" means none may leave the browser. A term card has the
+  // coloured left border; the latest-price block above it also reads
+  // "RM450 fee" but has no Edit button
+  const termCard = (text: string) => page.locator('div[class*="border-l-[3px]"]', { hasText: text }).first();
+  const feeCard = termCard("RM450 fee");
+  await expect(feeCard).toBeVisible({ timeout: 30_000 });
+  await feeCard.getByRole("button", { name: "Edit" }).click();
+  const editingCard = page.locator("div.rounded-lg.border").filter({
+    has: page.getByRole("button", { name: "Save" }),
+  });
+  let patched = false;
+  page.on("request", (r) => {
+    if (r.method() === "PATCH" && /\/api\/deals\/.+\/terms\//.test(r.url())) patched = true;
+  });
+
+  // text in the amount box: the inline error, and no PATCH left the page
+  await editingCard.getByPlaceholder("RM (blank = none)").fill("abc");
+  await editingCard.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByText("Enter the amount in numbers, e.g. 700")).toBeVisible();
+  expect(patched).toBe(false);
+
+  // RM700 reads: the card's amount is RM700 (its description still reads
+  // "RM450 fee", and the latest-price block shows both too)
+  await editingCard.getByPlaceholder("RM (blank = none)").fill("RM700");
+  await editingCard.getByRole("button", { name: "Save" }).click();
+  await expect(termCard("RM700")).toBeVisible({ timeout: 10_000 });
+
+  // put the story's price back, so the later tests keep their figures
+  const back = termCard("RM700");
+  await back.getByRole("button", { name: "Edit" }).click();
+  const backCard = page.locator("div.rounded-lg.border").filter({
+    has: page.getByRole("button", { name: "Save" }),
+  });
+  await backCard.getByPlaceholder("RM (blank = none)").fill("450");
+  await backCard.getByRole("button", { name: "Save" }).click();
+  await expect(page.locator('div[class*="border-l-[3px]"]', { hasText: "RM700" })).toHaveCount(0, { timeout: 10_000 });
+  await expect(page.locator("p", { hasText: /^RM450$/ }).first()).toBeVisible({ timeout: 10_000 });
+});
+
 test("d. Instagram: the extra story at RM150 -> the SAME campaign, the RM150 fee in the ledger", async ({ page }) => {
   // step 4 puts the third mock conversation into the Graph list; the IG
   // connection is seeded like the instagram-inbox spec does
@@ -610,6 +656,57 @@ test("f. Mark as paid names the amount; Expected later drops by it and nobody is
   await expect(
     page.getByRole("link", { name: /Lifecycle Brand/ }).first().getByText(`Paid ${price}`)
   ).toBeVisible({ timeout: 30_000 });
+});
+
+test("f2. after Mark as paid and a later fee edit, the Received box and donut agree", async ({ page }) => {
+  await signIn(page);
+  const dealId = await lifecycleDealId(page);
+  const { price } = figures();
+  await page.goto(`/deal/${dealId}`);
+
+  // she later re-prices the work (an RM1000 edit): the payment already made
+  // is what it is — the donut must follow the stored paid amount, like its box
+  // the ledger's term card (the left status bar marks it): once the campaign is
+  // paid, the first "RM450 fee" box on the page is the latest-price block,
+  // which has no Edit button
+  const termCard = (text: string) => page.locator('div[class*="border-l-[3px]"]', { hasText: text }).first();
+  const feeCard = termCard("RM450 fee");
+  await expect(feeCard).toBeVisible({ timeout: 30_000 });
+  await feeCard.getByRole("button", { name: "Edit" }).click();
+  const editingCard = page.locator("div.rounded-lg.border").filter({
+    has: page.getByRole("button", { name: "Save" }),
+  });
+  await editingCard.getByPlaceholder("RM (blank = none)").fill("1000");
+  await editingCard.getByRole("button", { name: "Save" }).click();
+  // the fee row shows the new amount (the latest price above it is the fee
+  // plus the agreed add-on, so it is not RM1,000 itself)
+  await expect(termCard("RM1,000")).toBeVisible({ timeout: 10_000 });
+
+  // the Money tab: the Received box and the Received donut's total show the
+  // SAME amount — what was actually paid, not the re-priced fee. Without 0011
+  // there is no stored paid amount, so the fee is the fallback both places
+  const expected = MIGRATIONS.paidAmount ? price : MIGRATIONS.termAddon ? "RM1,150" : "RM1,000";
+  await openMoney(page);
+  const box = page.getByRole("button", { name: new RegExp(`Received\\s*${THIS_MONTH}`) });
+  await expect(box).toBeVisible({ timeout: 30_000 });
+  await expect(box.locator("span").last()).toHaveText(expected, { timeout: 30_000 });
+  await box.click();
+  // the donut: Total in the middle, the campaign's slice amount in the legend
+  const donut = page.locator("div.rounded-xl", { has: page.getByText(`Received · ${THIS_MONTH} · by campaign`) });
+  await expect(donut.getByText("Total")).toBeVisible({ timeout: 30_000 });
+  await expect(donut.locator("span", { hasText: /^RM/ }).first()).toHaveText(expected);
+  await expect(donut.getByText(expected).last()).toBeVisible();
+
+  // put the ledger back the way the story left it, for the tests after this
+  await page.goto(`/deal/${dealId}`);
+  const back = termCard("RM1,000");
+  await back.getByRole("button", { name: "Edit" }).click();
+  const backCard = page.locator("div.rounded-lg.border").filter({
+    has: page.getByRole("button", { name: "Save" }),
+  });
+  await backCard.getByPlaceholder("RM (blank = none)").fill("450");
+  await backCard.getByRole("button", { name: "Save" }).click();
+  await expect(page.locator('div[class*="border-l-[3px]"]', { hasText: "RM1,000" })).toHaveCount(0, { timeout: 10_000 });
 });
 
 test("g. a second campaign with no chat and no fee shows no Mark-as-paid button", async ({ page }) => {

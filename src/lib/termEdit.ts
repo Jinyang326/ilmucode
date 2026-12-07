@@ -29,7 +29,12 @@ export function isTermId(termId: string): boolean {
 export function parseTermEdit(body: unknown): { ok: true; patch: TermEdit } | { ok: false; error: string } {
   const parsed = TermEditSchema.safeParse(body);
   if (parsed.success) return { ok: true, patch: parsed.data };
-  return { ok: false, error: parsed.error.issues[0]?.message ?? "invalid term edit" };
+  // validator wording stays in the code: the issue a creator can actually fix
+  // gets a plain sentence, everything else keeps zod's message
+  const issue = parsed.error.issues[0];
+  if (issue?.path[0] === "amount") return { ok: false, error: "Amount must be a number, 0 or more." };
+  if (issue?.path[0] === "description") return { ok: false, error: "Write what was agreed." };
+  return { ok: false, error: issue?.message ?? "invalid term edit" };
 }
 
 /** The row update for Supabase, with the column names from supabase/schema.sql. */

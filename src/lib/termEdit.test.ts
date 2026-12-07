@@ -41,8 +41,22 @@ describe("parseTermEdit", () => {
     expect(parseTermEdit({ description: "" }).ok).toBe(false);
   });
 
+  it("an empty description says to write what was agreed", () => {
+    const r = parseTermEdit({ description: "" });
+    expect(r.ok).toBe(false);
+    if (!r.ok) expect(r.error).toBe("Write what was agreed.");
+  });
+
   it("rejects a negative amount", () => {
     expect(parseTermEdit({ amount: -1 }).ok).toBe(false);
+  });
+
+  it("a bad amount says it must be a number, 0 or more", () => {
+    for (const body of [{ amount: -50 }, { amount: "abc" }]) {
+      const r = parseTermEdit(body);
+      expect(r.ok).toBe(false);
+      if (!r.ok) expect(r.error).toBe("Amount must be a number, 0 or more.");
+    }
   });
 
   it("allows amount null, to clear a price", () => {

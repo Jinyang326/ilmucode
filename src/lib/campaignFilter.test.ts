@@ -4,6 +4,7 @@ import {
   appsOf,
   DEFAULT_CAMPAIGN_FILTER,
   filterCampaigns,
+  shownApp,
   type CampaignFilter,
   type FilterCard,
 } from "./campaignFilter";
@@ -67,6 +68,16 @@ describe("filterCampaigns", () => {
     expect(ids(filterCampaigns(cards, f({ app: "WeChat" }), NOW))).toEqual(["bloom"]);
   });
 
+  it("app \"other\" matches paste, screenshots and Xiaohongshu, not the three named apps", () => {
+    const more = [
+      ...cards,
+      { ...base, id: "paste", app_source: "paste" },
+      { ...base, id: "shots", app_source: "screenshots" },
+      { ...base, id: "xhs", app_source: "xiaohongshu" },
+    ];
+    expect(ids(filterCampaigns(more, f({ app: "other" }), NOW)).sort()).toEqual(["paste", "shots", "xhs"]);
+  });
+
   it("filters combine", () => {
     expect(ids(filterCampaigns(cards, f({ q: "glow", status: "open", time: "this_month" }), NOW))).toEqual(["glowx"]);
   });
@@ -95,5 +106,15 @@ describe("activeFilterCount / appsOf", () => {
 
   it("lists each app once, in first-seen order", () => {
     expect(appsOf([...cards, { app_source: "Instagram" }])).toEqual(["instagram", "whatsapp", "wechat"]);
+  });
+});
+
+describe("shownApp", () => {
+  it("reads screenshots when every message came from screenshots", () => {
+    expect(shownApp("paste", ["screenshots", "screenshots"])).toBe("screenshots");
+  });
+  it("keeps the stored app otherwise", () => {
+    expect(shownApp("paste", ["screenshots", "import"])).toBe("paste");
+    expect(shownApp("whatsapp", [])).toBe("whatsapp");
   });
 });

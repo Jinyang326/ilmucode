@@ -3,7 +3,8 @@
 import SummaryBox, { type SummaryMentions } from "../../components/SummaryBox";
 import TermHint, { TERM_MEANING } from "../../components/TermHint";
 import { LangToggle, useLang } from "@/lib/i18n";
-import { formatRM } from "@/lib/money";
+import { shownApp } from "@/lib/campaignFilter";
+import { formatRM, parseAmountInput } from "@/lib/money";
 import { MAX_SCREENSHOTS, MAX_TOTAL_BASE64 } from "@/lib/screenshot";
 import { shrinkImage } from "@/lib/shrinkImage";
 import { useCallback, useEffect, useState } from "react";
@@ -61,7 +62,7 @@ type DealPayload = {
   } | null;
   /** what was added to this campaign, as deletable items */
   sources?: { kind: string; ref: string | null; count: number; first: string; last: string; label: string }[];
-  coverage: { app: string; dates: string[]; gaps: string[] };
+  coverage: { app: string; dates: string[]; gaps: string[]; gapList?: { from: string; to: string; days: number }[] };
 };
 
 type DealSummary = { summary: string | null; mentions?: SummaryMentions; agreed?: string[]; open?: string[] };
@@ -90,12 +91,8 @@ const STATUS_STYLE: Record<string, string> = {
   unclear: "bg-neutral-200 text-neutral-700",
 };
 
-function rm(n: number) {
-  return "RM" + (Number.isInteger(n) ? n.toFixed(0) : n.toFixed(2));
-}
-
 export default function DealPage() {
-  const { t } = useLang();
+  const { t, date } = useLang();
   /** "Instagram chat with Glow" from the API, in the chosen language */
   const srcLabel = (label: string) => {
     const m = label.match(/^(\w+) chat with (.+)$/);
@@ -106,6 +103,9 @@ export default function DealPage() {
   const [data, setData] = useState<DealPayload | null>(null);
 
   const [loadError, setLoadError] = useState<string | null>(null);
+  // bumped on every successful load, so the summary's Agreed / Still open
+  // lists (built from the ledger) follow an edit, an outcome or a delete
+  const [loadVersion, setLoadVersion] = useState(0);
 
   const load = useCallback(() => {
     fetch(`/api/deals/${id}`)
@@ -113,12 +113,13 @@ export default function DealPage() {
         const d = await r.json();
         if (!r.ok) {
           // someone else's deal, or a deal that no longer exists
-          setLoadError(r.status === 404 ? "This deal was not found, or it belongs to another account." : d.error);
+          setLoadError(r.status === 404 ? "This campaign was not found, or it belongs to another account." : d.error);
           return;
         }
         setData(d);
+        setLoadVersion((v) => v + 1);
       })
-      .catch(() => setLoadError("Could not load this deal."));
+      .catch(() => setLoadError("Could not load this campaign."));
   }, [id]);
 
   useEffect(load, [load]);
@@ -143,13 +144,22 @@ export default function DealPage() {
     return () => {
       cancelled = true;
     };
-  }, [id, messageCount]);
+  }, [id, messageCount, loadVersion]);
 
-  /** Show the server's message (e.g. "the demo deal is read-only") instead of failing silently. */
+  /**
+   * Show the server's message (e.g. "the demo deal is read-only") on the
+   * page instead of in alert(): in-app browsers and embedded views can block
+   * alert(), and then a failed action would show nothing at all. A successful
+   * action clears the previous error.
+   */
+  const [actionError, setActionError] = useState<string | null>(null);
   async function reportError(res: Response): Promise<boolean> {
-    if (res.ok) return false;
+    if (res.ok) {
+      setActionError(null);
+      return false;
+    }
     const d = await res.json().catch(() => ({}));
-    alert(d.error ?? `Request failed (${res.status})`);
+    setActionError(d.error ?? t("Request failed ({n})", { n: res.status }));
     return true;
   }
 
@@ -192,7 +202,7 @@ export default function DealPage() {
         newPrice,
       }),
     });
-    if (await reportError(res)) return;
+    if (await reportError(res)) return false;
     const d = await res.json().catch(() => ({}));
     setOutcomeNote(
       d.settled > 0
@@ -200,6 +210,21 @@ export default function DealPage() {
         : t("Recorded.")
     );
     load();
+    return true;
+  }
+
+  // Re-priced asks for the new price first, inline under that ask
+  const [repricing, setRepricing] = useState<string | null>(null);
+  const [priceDraft, setPriceDraft] = useState("");
+  const [priceErr, setPriceErr] = useState<string | null>(null);
+  async function saveRepriced(a: OpenAlert) {
+    const parsed = parseAmountInput(priceDraft);
+    if (!parsed.ok || parsed.amount == null) {
+      setPriceErr(t("Enter the amount in numbers, e.g. 700"));
+      return;
+    }
+    setPriceErr(null);
+    if (await resolveAlert(a, "re_priced", parsed.amount)) setRepricing(null);
   }
 
   // screenshots (e.g. Xiaohongshu): read them, keep only what is new here
@@ -209,6 +234,12 @@ export default function DealPage() {
     if (!files || files.length === 0) return;
     setScanNote(null);
     const list = Array.from(files).filter((f) => f.type.startsWith("image/"));
+    // files were chosen but none is an image (a PDF or a .zip): no request,
+    // a plain sentence instead of the validator's array wording
+    if (list.length === 0) {
+      setScanNote({ ok: false, text: t("Choose image files (PNG or JPG).") });
+      return;
+    }
     if (list.length > MAX_SCREENSHOTS) {
       setScanNote({ ok: false, text: t("Add at most {n} screenshots at a time.", { n: MAX_SCREENSHOTS }) });
       return;
@@ -253,32 +284,41 @@ export default function DealPage() {
     }
   }
 
+  // the three deletes ask on the page (Confirm / Cancel), like Mark as paid:
+  // in-app browsers can suppress confirm(), and then Delete did nothing
+  /** the item whose "Delete all" question is open */
+  const [askRemove, setAskRemove] = useState<string | null>(null);
   async function removeSource(src: { kind: string; ref: string | null; label: string; count: number }) {
-    const extra = src.kind === "chat" ? t(" New messages from this chat won't be added any more.") : "";
-    if (!confirm(t("Remove “{label}” ({n} messages) and the terms taken from it? This cannot be undone.", { label: srcLabel(src.label), n: src.count }) + extra)) return;
     const res = await fetch(`/api/deals/${id}/sources`, {
       method: "DELETE",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ kind: src.kind, ref: src.ref }),
     });
     if (await reportError(res)) return;
+    setAskRemove(null);
+    // the notes spoke about messages that are gone now
+    setOutcomeNote(null);
+    setScanNote(null);
     load();
   }
 
   // picking single messages to delete, inside one "In this campaign" item
   const [choosing, setChoosing] = useState<string | null>(null);
   const [picked, setPicked] = useState<Set<string>>(new Set());
+  const [askPicked, setAskPicked] = useState(false);
   async function deletePicked() {
     if (picked.size === 0) return;
-    if (!confirm(t("Delete {n} message(s) and the terms taken from them? This cannot be undone.", { n: picked.size }))) return;
     const res = await fetch(`/api/deals/${id}/messages`, {
       method: "DELETE",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ ids: [...picked] }),
     });
     if (await reportError(res)) return;
+    setAskPicked(false);
     setPicked(new Set());
     setChoosing(null);
+    setOutcomeNote(null);
+    setScanNote(null);
     load();
   }
 
@@ -300,8 +340,8 @@ export default function DealPage() {
     load();
   }
 
+  const [askDeal, setAskDeal] = useState(false);
   async function removeDeal() {
-    if (!confirm(t("Delete this deal and its chat? This cannot be undone."))) return;
     const res = await fetch(`/api/deals/${id}/delete`, { method: "DELETE" });
     if (await reportError(res)) return;
     router.push("/");
@@ -310,11 +350,11 @@ export default function DealPage() {
   if (loadError)
     return (
       <main className="mx-auto max-w-md p-6 text-sm text-neutral-700">
-        <Link href="/" className="text-neutral-600">{t("← All deals")}</Link>
+        <Link href="/" className="text-neutral-600">{t("← All campaigns")}</Link>
         <p className="mt-4">{t(loadError)}</p>
       </main>
     );
-  if (!data) return <main className="mx-auto max-w-md p-6 text-neutral-600">{t("Loading deal…")}</main>;
+  if (!data) return <main className="mx-auto max-w-md p-6 text-neutral-600">{t("Loading campaign…")}</main>;
 
   const price = data.latestPrice;
   const priceAddons = price?.addons ?? [];
@@ -340,13 +380,15 @@ export default function DealPage() {
 
   return (
     <main className="mx-auto min-h-dvh max-w-md bg-[#FBFAF8] px-4 pb-24">
-      <header className="sticky top-0 z-10 -mx-4 flex items-center gap-2.5 border-b border-neutral-200 bg-white px-4 py-3">
-        <Link href="/" aria-label={t("Back to all deals")} className="shrink-0 text-neutral-900">
+      {/* below 480 px the name gets its own row (it may wrap), with Back, the
+          app badge, Delete and the language switch on the row above it */}
+      <header className="sticky top-0 z-10 -mx-4 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 border-b border-neutral-200 bg-white px-4 py-1.5">
+        <Link href="/" aria-label={t("Back to all campaigns")} className="-ml-3 inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center text-neutral-900">
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
             <path d="M15 18l-6-6 6-6" />
           </svg>
         </Link>
-        <span className="min-w-0 flex-grow">
+        <span className="order-last w-full min-w-0 pb-1.5 min-[480px]:order-none min-[480px]:w-auto min-[480px]:flex-1 min-[480px]:pb-0">
           {renaming ? (
             <form
               className="flex items-center gap-1.5"
@@ -369,7 +411,7 @@ export default function DealPage() {
             </form>
           ) : (
             <span className="flex items-center gap-1.5">
-              <span className="truncate text-[15px] font-semibold leading-tight">{data.deal.client_name}</span>
+              <h1 className="min-w-0 break-words text-[15px] font-semibold leading-tight min-[480px]:truncate">{data.deal.client_name}</h1>
               {!data.deal.is_demo && (
                 <button
                   onClick={() => {
@@ -377,7 +419,7 @@ export default function DealPage() {
                     setRenaming(true);
                   }}
                   aria-label={t("Rename campaign")}
-                  className="shrink-0 rounded p-0.5 text-neutral-700 hover:bg-neutral-100"
+                  className="-my-3 inline-flex h-11 w-11 shrink-0 items-center justify-center rounded text-neutral-700 hover:bg-neutral-100"
                 >
                   <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
                     <path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z" />
@@ -388,20 +430,52 @@ export default function DealPage() {
           )}
           <span className="block truncate text-[11px] text-neutral-700">{t("{n} messages", { n: data.messages.length })}</span>
         </span>
-        <span className="shrink-0 rounded bg-neutral-800 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wide text-white">
-          {data.deal.app_source}
+        <span className="ml-auto shrink-0 rounded bg-neutral-800 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wide text-white">
+          {(() => {
+            const app = shownApp(data.deal.app_source, data.messages.map((m) => m.source));
+            return app === "screenshots" ? t("Screenshots") : app;
+          })()}
         </span>
         {!data.deal.is_demo && (
-          <button onClick={removeDeal} className="shrink-0 rounded border border-red-200 px-2 py-1 text-[11px] text-red-600">
+          <button
+            onClick={() => setAskDeal(true)}
+            aria-expanded={askDeal}
+            className="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded border border-red-200 px-3 text-[11px] text-red-600"
+          >
             {t("Delete")}
           </button>
         )}
         <LangToggle />
       </header>
 
+      {askDeal && (
+        <div role="group" aria-label={t("Delete")} className="mt-3 rounded-xl border border-red-200 bg-red-50 px-3 py-2.5">
+          <p className="text-[12px] font-medium leading-snug text-red-900">
+            {t("Delete this campaign and its chat? This cannot be undone.")}
+          </p>
+          <div className="mt-2 flex gap-2">
+            <button onClick={removeDeal} className="rounded-lg bg-red-600 px-3 py-1.5 text-[12px] font-semibold text-white">
+              {t("Confirm")}
+            </button>
+            <button
+              onClick={() => setAskDeal(false)}
+              className="rounded-lg border border-neutral-300 bg-white px-3 py-1.5 text-[12px] font-medium text-neutral-700"
+            >
+              {t("Cancel")}
+            </button>
+          </div>
+        </div>
+      )}
+
       {data.deal.is_demo && (
         <p className="mt-3 rounded bg-blue-50 px-2.5 py-1.5 text-[11px] leading-snug text-blue-800">
-          {t("Sample data — this demo deal is labelled as sample and needs no login.")}
+          {t("Sample data — this demo campaign is labelled as sample and needs no login.")}
+        </p>
+      )}
+
+      {actionError && (
+        <p role="alert" className="mt-3 rounded bg-red-50 px-2.5 py-1.5 text-[11px] leading-snug text-red-800">
+          {t(actionError)}
         </p>
       )}
 
@@ -413,25 +487,74 @@ export default function DealPage() {
               <li key={a.termId} className="text-[11px] leading-snug text-red-900">
                 <span className="font-semibold">
                   {a.description}
-                  {a.amount != null ? `, ${rm(a.amount)} unpaid` : ""}
+                  {a.amount != null ? `, ${formatRM(a.amount)} unpaid` : ""}
                 </span>
                 {a.previous && (
                   <span className="block text-red-700">
                     (current: {a.previous.description}
-                    {a.previous.amount != null ? ` ${rm(a.previous.amount)}` : ""})
+                    {a.previous.amount != null ? ` ${formatRM(a.previous.amount)}` : ""})
                   </span>
                 )}
-                <div className="mt-1 flex flex-wrap gap-1.5">
-                  {(["pushed_back", "re_priced", "accepted"] as const).map((o) => (
-                    <button
-                      key={o}
-                      onClick={() => resolveAlert(a, o)}
-                      className="rounded-lg border border-red-300 bg-white px-2 py-1 text-[10px] font-medium text-red-800"
+                {/* the demo deal is read-only: no decision buttons to tap */}
+                {!data.deal.is_demo &&
+                  (repricing === a.termId ? (
+                    <form
+                      className="mt-1 flex flex-wrap items-center gap-1.5"
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        saveRepriced(a);
+                      }}
                     >
-                      {o === "pushed_back" ? t("Pushed back") : o === "re_priced" ? t("Re-priced") : t("Accepted")}
-                    </button>
+                      <label htmlFor={`reprice-${a.termId}`} className="text-[10px] font-medium text-red-800">
+                        {t("New price (RM)")}
+                      </label>
+                      <input
+                        id={`reprice-${a.termId}`}
+                        autoFocus
+                        inputMode="decimal"
+                        value={priceDraft}
+                        onChange={(e) => setPriceDraft(e.target.value)}
+                        className="w-24 rounded-lg border border-red-300 bg-white px-2 py-1 text-[11px] text-neutral-900"
+                      />
+                      <button
+                        type="submit"
+                        className="rounded-lg bg-red-700 px-2 py-1 text-[10px] font-semibold text-white"
+                      >
+                        {t("Save")}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setRepricing(null);
+                          setPriceErr(null);
+                        }}
+                        className="rounded-lg border border-red-300 bg-white px-2 py-1 text-[10px] font-medium text-red-800"
+                      >
+                        {t("Cancel")}
+                      </button>
+                      {priceErr && <span className="w-full text-[10px] text-red-700">{priceErr}</span>}
+                    </form>
+                  ) : (
+                    <div className="mt-1 flex flex-wrap gap-1.5">
+                      {(["pushed_back", "re_priced", "accepted"] as const).map((o) => (
+                        <button
+                          key={o}
+                          onClick={() => {
+                            if (o === "re_priced") {
+                              setRepricing(a.termId);
+                              setPriceDraft("");
+                              setPriceErr(null);
+                              return;
+                            }
+                            resolveAlert(a, o);
+                          }}
+                          className="rounded-lg border border-red-300 bg-white px-2 py-1 text-[10px] font-medium text-red-800"
+                        >
+                          {o === "pushed_back" ? t("Pushed back") : o === "re_priced" ? t("Re-priced") : t("Accepted")}
+                        </button>
+                      ))}
+                    </div>
                   ))}
-                </div>
               </li>
             ))}
           </ul>
@@ -449,7 +572,7 @@ export default function DealPage() {
             <div className="mt-1 flex items-center gap-2">
               {/* with add-ons the big number is the total (main fee + agreed add-ons) */}
               <p className="text-[28px] font-bold leading-none tracking-tight">
-                {price.total != null ? rm(price.total) : price.amount != null ? rm(price.amount) : t("No amount")}
+                {price.total != null ? formatRM(price.total) : price.amount != null ? formatRM(price.amount) : t("No amount")}
               </p>
               {priceStatus.label && (
                 <span className={`rounded px-2 py-0.5 text-[11px] font-bold uppercase tracking-wide ${priceStatus.cls}`}>
@@ -461,7 +584,7 @@ export default function DealPage() {
               <ul className="mt-1 space-y-0.5">
                 {priceAddons.map((a) => (
                   <li key={a.termId} className="text-[12px] leading-snug text-neutral-700">
-                    + {a.amount != null ? rm(a.amount) : t("No amount")} {a.description} ·{" "}
+                    + {a.amount != null ? formatRM(a.amount) : t("No amount")} {a.description} ·{" "}
                     {t(a.status === "agreed" ? "Agreed" : "Pending")}
                   </li>
                 ))}
@@ -475,13 +598,13 @@ export default function DealPage() {
             {price.quote && (
               <p className="mt-1 text-[11px] leading-snug text-neutral-700">
                 &ldquo;{price.quote}&rdquo; ·{" "}
-                {new Date(price.sentAt).toLocaleDateString(undefined, { day: "numeric", month: "short" })}
+                {date(price.sentAt)}
               </p>
             )}
             {price.earlier.length > 0 && (
               <p className="mt-1 text-[11px] text-neutral-700">
-                {t("Earlier:")} {price.earlier.map((e) => (e.amount != null ? rm(e.amount) : e.description)).join(" → ")} →{" "}
-                <span className="font-semibold text-neutral-900">{price.amount != null ? rm(price.amount) : price.description}</span>
+                {t("Earlier:")} {price.earlier.map((e) => (e.amount != null ? formatRM(e.amount) : e.description)).join(" → ")} →{" "}
+                <span className="font-semibold text-neutral-900">{price.amount != null ? formatRM(price.amount) : price.description}</span>
               </p>
             )}
             {priceStatus.label === "Pending" && (
@@ -522,14 +645,14 @@ export default function DealPage() {
               {recordedPaidAmount != null
                 ? t("Paid {amount} · {date}", {
                     amount: formatRM(recordedPaidAmount),
-                    date: new Date(data.deal.paid_at).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" }),
+                    date: date(data.deal.paid_at, "long"),
                   })
                 : t("Paid · no amount recorded")}
             </span>
             <button
               onClick={() => setPaid(false)}
               disabled={savingPaid}
-              className="text-[11px] text-neutral-700 underline disabled:opacity-50"
+              className="-my-3 inline-flex min-h-11 min-w-11 items-center justify-center text-[11px] text-neutral-700 underline disabled:opacity-50"
             >
               {t("Undo")}
             </button>
@@ -638,9 +761,9 @@ export default function DealPage() {
                       <span className="block truncate text-[12px] font-medium text-neutral-900">{srcLabel(src.label)}</span>
                       <span className="block text-[11px] text-neutral-700">
                         {t(src.count === 1 ? "{n} message" : "{n} messages", { n: src.count })} ·{" "}
-                        {new Date(src.first).toLocaleDateString(undefined, { day: "numeric", month: "short" })}
+                        {date(src.first)}
                         {src.first.slice(0, 10) !== src.last.slice(0, 10)
-                          ? ` – ${new Date(src.last).toLocaleDateString(undefined, { day: "numeric", month: "short" })}`
+                          ? ` – ${date(src.last)}`
                           : ""}
                       </span>
                     </span>
@@ -648,26 +771,54 @@ export default function DealPage() {
                       onClick={() => {
                         setChoosing(isOpen ? null : key);
                         setPicked(new Set());
+                        setAskPicked(false);
                       }}
                       aria-expanded={isOpen}
-                      className="shrink-0 rounded-md border border-neutral-300 px-2 py-1 text-[11px] font-medium text-neutral-800"
+                      className="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-md border border-neutral-300 px-3 text-[11px] font-medium text-neutral-800"
                     >
                       {isOpen ? t("Close") : t("Choose")}
                     </button>
                     <button
-                      onClick={() => removeSource(src)}
+                      onClick={() => setAskRemove(key)}
+                      aria-expanded={askRemove === key}
                       aria-label={t("Delete all of {label}", { label: srcLabel(src.label) })}
-                      className="shrink-0 rounded-md border border-red-200 px-2 py-1 text-[11px] font-medium text-red-700"
+                      className="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-md border border-red-200 px-3 text-[11px] font-medium text-red-700"
                     >
                       {t("Delete all")}
                     </button>
                   </div>
+                  {askRemove === key && (
+                    <div className="mt-2 rounded-lg border border-red-200 bg-red-50 p-2">
+                      <p className="text-[11px] font-medium leading-snug text-red-900">
+                        {t("Remove “{label}” ({n} messages) and the terms taken from it? This cannot be undone.", {
+                          label: srcLabel(src.label),
+                          n: src.count,
+                        })}
+                        {src.kind === "chat" ? t(" New messages from this chat won't be added any more.") : ""}
+                      </p>
+                      <div className="mt-1.5 flex gap-2">
+                        <button
+                          onClick={() => removeSource(src)}
+                          className="rounded-md bg-red-600 px-2.5 py-1 text-[11px] font-semibold text-white"
+                        >
+                          {t("Confirm")}
+                        </button>
+                        <button
+                          onClick={() => setAskRemove(null)}
+                          className="rounded-md border border-neutral-300 bg-white px-2.5 py-1 text-[11px] font-medium text-neutral-700"
+                        >
+                          {t("Cancel")}
+                        </button>
+                      </div>
+                    </div>
+                  )}
                   {isOpen && (
                     <div className="mt-2 rounded-lg border border-neutral-200 bg-[#FBFAF8] p-2">
                       <div className="flex items-center gap-2 pb-1.5">
                         <label className="flex items-center gap-1.5 text-[11px] font-medium text-neutral-800">
                           <input
                             type="checkbox"
+                            aria-label={t("Select all messages")}
                             className="accent-neutral-900"
                             checked={inItem.length > 0 && inItem.every((m) => picked.has(m.id))}
                             onChange={(e) => setPicked(e.target.checked ? new Set(inItem.map((m) => m.id)) : new Set())}
@@ -676,19 +827,45 @@ export default function DealPage() {
                         </label>
                         <span className="flex-grow" />
                         <button
-                          onClick={deletePicked}
+                          onClick={() => setAskPicked(true)}
                           disabled={picked.size === 0}
+                          aria-expanded={askPicked}
                           className="rounded-md bg-red-600 px-2.5 py-1 text-[11px] font-semibold text-white disabled:opacity-40"
                         >
                           {t("Delete {n} selected", { n: picked.size > 0 ? picked.size : "" })}
                         </button>
                       </div>
+                      {askPicked && picked.size > 0 && (
+                        <div className="mb-1.5 rounded-md border border-red-200 bg-red-50 p-2">
+                          <p className="text-[11px] font-medium leading-snug text-red-900">
+                            {t("Delete {n} message(s) and the terms taken from them? This cannot be undone.", { n: picked.size })}
+                          </p>
+                          <div className="mt-1.5 flex gap-2">
+                            <button
+                              onClick={deletePicked}
+                              className="rounded-md bg-red-600 px-2.5 py-1 text-[11px] font-semibold text-white"
+                            >
+                              {t("Confirm")}
+                            </button>
+                            <button
+                              onClick={() => setAskPicked(false)}
+                              className="rounded-md border border-neutral-300 bg-white px-2.5 py-1 text-[11px] font-medium text-neutral-700"
+                            >
+                              {t("Cancel")}
+                            </button>
+                          </div>
+                        </div>
+                      )}
                       <ul className="max-h-72 space-y-1 overflow-y-auto">
                         {inItem.map((m) => (
                           <li key={m.id}>
                             <label className="flex cursor-pointer gap-2 rounded-md bg-white px-2 py-1.5">
                               <input
                                 type="checkbox"
+                                aria-label={t("Select message from {sender}, {time}", {
+                                  sender: m.sender === "creator" ? t("Me") : t("Client"),
+                                  time: date(m.sent_at, "dateTime"),
+                                })}
                                 className="mt-0.5 shrink-0 accent-neutral-900"
                                 checked={picked.has(m.id)}
                                 onChange={(e) => {
@@ -701,12 +878,7 @@ export default function DealPage() {
                               <span className="min-w-0">
                                 <span className="block text-[10px] font-semibold uppercase tracking-wide text-neutral-700">
                                   {m.sender === "creator" ? t("Me") : t("Client")} ·{" "}
-                                  {new Date(m.sent_at).toLocaleString(undefined, {
-                                    day: "numeric",
-                                    month: "short",
-                                    hour: "2-digit",
-                                    minute: "2-digit",
-                                  })}
+                                  {date(m.sent_at, "dateTime")}
                                 </span>
                                 <span className="block whitespace-pre-wrap break-words text-[12px] leading-snug text-neutral-900">
                                   {m.body}
@@ -732,8 +904,12 @@ export default function DealPage() {
             <path d="M12 8v5M12 16.5v.01" />
           </svg>
           <span className="text-[11px] leading-snug text-amber-900">
-            {data.coverage.gaps.map((g) => <span key={g} className="block font-semibold">{g}</span>)}
-            <span className="mt-0.5 block">{t("Part of this deal may be on another app.")}</span>
+            {(data.coverage.gapList ?? []).map((g) => (
+              <span key={`${g.from}|${g.to}`} className="block font-semibold">
+                {t("{from} → {to} ({n} days with no messages)", { from: date(g.from, "long"), to: date(g.to, "long"), n: g.days })}
+              </span>
+            ))}
+            <span className="mt-0.5 block">{t("Part of this campaign may be on another app.")}</span>
           </span>
         </div>
       )}
@@ -744,9 +920,13 @@ export default function DealPage() {
             const agreed = data.terms.filter((t) => t.status === "agreed");
             const pending = data.terms.filter((t) => t.status === "proposed" || t.status === "unclear");
             const rejected = data.terms.filter((t) => t.status === "rejected");
-            const Group = ({ title, items, tone }: { title: string; items: Term[]; tone: string }) => (
+            // a plain function call, not a component: a component defined
+            // in here is a new type on every render, so React would remount
+            // every TermCard (and close an open Edit form) whenever the page
+            // re-renders, e.g. when the summary arrives
+            const group = (key: string, title: string, items: Term[], tone: string) =>
               items.length === 0 ? null : (
-                <div>
+                <div key={key}>
                   <h3 className={`text-[11px] font-bold uppercase tracking-wide ${tone}`}>
                     {title} · {items.length}
                   </h3>
@@ -754,13 +934,12 @@ export default function DealPage() {
                     {items.map((t) => <TermCard key={t.id} term={t} dealId={id} onSaved={load} demo={data.deal.is_demo} history={data.termHistory?.[t.id] ?? []} />)}
                   </div>
                 </div>
-              )
-            );
+              );
             return (
               <>
-                <Group title={t("Agreed")} items={agreed} tone="text-green-700" />
-                <Group title={t("Pending")} items={pending} tone="text-amber-700" />
-                <Group title={t("Declined")} items={rejected} tone="text-neutral-700" />
+                {group("agreed", t("Agreed"), agreed, "text-green-700")}
+                {group("pending", t("Pending"), pending, "text-amber-700")}
+                {group("declined", t("Declined"), rejected, "text-neutral-700")}
                 {data.terms.length === 0 && (
                   <p className="rounded-xl border border-dashed p-6 text-center text-sm text-neutral-600">
                     {t("No terms extracted yet.")}
@@ -806,7 +985,7 @@ function TermCard({
   demo: boolean;
   history: { id: string; description: string; amount: number | null }[];
 }) {
-  const { t } = useLang();
+  const { t, date } = useLang();
   const [editing, setEditing] = useState(false);
   const [kind, setKind] = useState(term.kind);
   const [description, setDescription] = useState(term.description);
@@ -816,10 +995,17 @@ function TermCard({
   const [err, setErr] = useState<string | null>(null);
 
   async function save() {
-    setSaving(true);
     setErr(null);
     const patch: Record<string, unknown> = { kind, status, description };
-    patch.amount = amount === "" ? null : Number(amount);
+    // "RM700" and "1,200" read; text like "abc" is refused here instead of
+    // turning into NaN, which JSON would silently store as no amount
+    const amountParsed = parseAmountInput(amount);
+    if (!amountParsed.ok) {
+      setErr(t("Enter the amount in numbers, e.g. 700"));
+      return;
+    }
+    patch.amount = amountParsed.amount;
+    setSaving(true);
     try {
       const res = await fetch(`/api/deals/${dealId}/terms/${term.id}`, {
         method: "PATCH",
@@ -850,10 +1036,15 @@ function TermCard({
         )}
         <span className="flex-grow" />
         {term.amount != null && !editing && (
-          <span className="text-sm font-bold tabular-nums">{rm(Number(term.amount))}</span>
+          <span className="text-sm font-bold tabular-nums">{formatRM(Number(term.amount))}</span>
         )}
         {!demo && !editing && (
-          <button onClick={() => setEditing(true)} className="text-[11px] font-medium text-neutral-700 underline">{t("Edit")}</button>
+          <button
+            onClick={() => setEditing(true)}
+            className="-my-3 -mr-2 inline-flex min-h-11 min-w-11 items-center justify-center text-[11px] font-medium text-neutral-700 underline"
+          >
+            {t("Edit")}
+          </button>
         )}
       </div>
       {!editing ? (
@@ -862,7 +1053,7 @@ function TermCard({
           {history.length > 0 && (
             <details className="mt-1">
               <summary className="cursor-pointer text-[11px] text-neutral-600">
-                {t("earlier:")} {history.map((h) => (h.amount != null ? rm(Number(h.amount)) : h.description)).join(" → ")}
+                {t("earlier:")} {history.map((h) => (h.amount != null ? formatRM(Number(h.amount)) : h.description)).join(" → ")}
               </summary>
               <ol className="mt-1 space-y-0.5 pl-4 text-[11px] text-neutral-600">
                 {history.map((h) => (
@@ -878,7 +1069,7 @@ function TermCard({
                 “{term.quote}”
                 <br />
                 <span className="text-neutral-600">
-                  {term.messages.sender} · {new Date(term.messages.sent_at).toLocaleString()}
+                  {term.messages.sender} · {date(term.messages.sent_at, "dateTime")}
                 </span>
               </blockquote>
             </details>
@@ -886,23 +1077,25 @@ function TermCard({
         </>
       ) : (
         <div className="mt-3 space-y-2">
-          <select value={kind} onChange={(e) => setKind(e.target.value)} className="w-full rounded-lg border p-2 text-sm">
+          <select value={kind} onChange={(e) => setKind(e.target.value)} aria-label={t("Term type")} className="w-full rounded-lg border p-2 text-sm">
             {KINDS.map((k) => <option key={k} value={k}>{TERM_MEANING[k] ? t(TERM_MEANING[k].label) : k}</option>)}
           </select>
           <input
             value={description}
             onChange={(e) => setDescription(e.target.value)}
+            aria-label={t("What was agreed")}
             className="w-full rounded-lg border p-2 text-sm"
             placeholder={t("what was agreed")}
           />
           <div className="flex gap-2">
-            <select value={status} onChange={(e) => setStatus(e.target.value as Term["status"])} className="flex-1 rounded-lg border p-2 text-sm">
+            <select value={status} onChange={(e) => setStatus(e.target.value as Term["status"])} aria-label={t("Status")} className="flex-1 rounded-lg border p-2 text-sm">
               {STATUSES.map((s) => <option key={s} value={s}>{t(STATUS_LABEL[s])}</option>)}
             </select>
             <input
               value={amount}
               onChange={(e) => setAmount(e.target.value)}
               inputMode="decimal"
+              aria-label={t("Amount in RM")}
               className="w-32 rounded-lg border p-2 text-sm"
               placeholder={t("RM (blank = none)")}
             />

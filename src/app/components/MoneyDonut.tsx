@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { useLang } from "@/lib/i18n";
+import { formatRM } from "@/lib/money";
 
 /**
  * One donut: how a money total splits across campaigns. Each campaign keeps
@@ -19,10 +20,6 @@ const STROKE = 26;
 const R = (SIZE - STROKE) / 2;
 const C = 2 * Math.PI * R;
 const GAP = 2;
-
-function rm(n: number) {
-  return "RM" + (Number.isInteger(n) ? n.toLocaleString() : n.toFixed(2));
-}
 
 export default function MoneyDonut({
   title,
@@ -80,7 +77,7 @@ export default function MoneyDonut({
                   onBlur={() => setActive(null)}
                   className="cursor-pointer outline-none transition-[stroke-width,opacity] duration-150"
                 >
-                  <title>{`${a.label}: ${rm(a.amount)}`}</title>
+                  <title>{`${a.label}: ${formatRM(a.amount)}`}</title>
                 </circle>
               ))}
             </svg>
@@ -89,7 +86,7 @@ export default function MoneyDonut({
                 {activeSlice ? activeSlice.label : t("Total")}
               </span>
               <span className="mt-0.5 text-[18px] font-bold tabular-nums text-neutral-900">
-                {rm(activeSlice ? activeSlice.amount : total)}
+                {formatRM(activeSlice ? activeSlice.amount : total)}
               </span>
               {activeSlice && (
                 <span className="text-[10px] tabular-nums text-neutral-700">
@@ -115,7 +112,7 @@ export default function MoneyDonut({
                 <span className="shrink-0 text-[11px] tabular-nums text-neutral-700">
                   {Math.round((s.amount / total) * 100)}%
                 </span>
-                <span className="w-20 shrink-0 text-right font-semibold tabular-nums text-neutral-900">{rm(s.amount)}</span>
+                <span className="w-20 shrink-0 text-right font-semibold tabular-nums text-neutral-900">{formatRM(s.amount)}</span>
               </li>
             ))}
           </ul>

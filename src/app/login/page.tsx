@@ -76,7 +76,7 @@ export default function LoginPage() {
         <LangToggle />
       </div>
       <h1 className="mt-2 text-2xl font-bold">{t("Sign in")}</h1>
-      <p className="mt-1 text-sm text-neutral-700">{t("Your deals are private to your account.")}</p>
+      <p className="mt-1 text-sm text-neutral-700">{t("Your campaigns are private to your account.")}</p>
 
       <div className="mt-6 space-y-3">
         <button
@@ -98,6 +98,9 @@ export default function LoginPage() {
           {t("Continue with Instagram")}
         </button>
       </div>
+      <p className="mt-3 text-[12px] leading-snug text-neutral-600">
+        {t("Instagram sign-in works only for invited accounts for now. Use Google to try BriefCheck.")}
+      </p>
 
       {error && <p className="mt-4 rounded-lg bg-red-50 p-3 text-sm text-red-700">{t(error)}</p>}
 

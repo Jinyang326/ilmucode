@@ -70,6 +70,41 @@ export function formatRM(n: number): string {
   return `RM${grouped}${dec ? `.${dec}` : ""}`;
 }
 
+/**
+ * One donut's slice amounts, the same maths as its box: received follows the
+ * stored paid amount (a fee edited after payment must not change what came
+ * in), agreed and expected follow the fee. Pure, so the donut total always
+ * equals moneyTotals' figure for the same cards.
+ */
+export function donutAmounts(
+  cards: MoneyCard[],
+  metric: "received" | "agreed" | "expected"
+): { id: string; amount: number }[] {
+  return cards.map((c) => ({
+    id: c.id,
+    amount: metric === "received" ? (c.paidAmount ?? c.fee ?? 0) : (c.fee ?? 0),
+  }));
+}
+
+/**
+ * Read the amount box on a term card: an optional RM in any case, optional
+ * spaces, thousands commas, at most 2 decimals. Blank means no amount (null);
+ * anything a Malaysian creator would not mean as a price ("abc", "-50",
+ * "1e3", a stray space inside the digits) is refused rather than turned into
+ * NaN, which JSON would silently store as no amount.
+ */
+export function parseAmountInput(
+  text: string
+): { ok: true; amount: number | null } | { ok: false } {
+  const trimmed = text.trim();
+  if (trimmed === "") return { ok: true, amount: null };
+  const m = trimmed.match(/^RM\s*/i);
+  const digits = m ? trimmed.slice(m[0].length) : trimmed;
+  if (!/^\d{1,3}(,\d{3})*(\.\d{1,2})?$|^\d+(\.\d{1,2})?$/.test(digits)) return { ok: false };
+  const amount = Number(digits.replace(/,/g, ""));
+  return Number.isFinite(amount) ? { ok: true, amount } : { ok: false };
+}
+
 /** The few figures the Money tab shows, computed from the home page's cards. */
 export type MoneyCard = {
   id: string;

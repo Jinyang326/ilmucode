@@ -26,6 +26,12 @@ describe("ScreenshotBodySchema", () => {
     expect(ScreenshotBodySchema.safeParse({ images: [] }).success).toBe(false);
   });
 
+  it("an empty images list says to choose image files", () => {
+    const parsed = ScreenshotBodySchema.safeParse({ images: [] });
+    expect(parsed.success).toBe(false);
+    if (!parsed.success) expect(parsed.error.issues[0].message).toBe("Choose image files (PNG or JPG).");
+  });
+
   it("rejects nine images", () => {
     expect(
       ScreenshotBodySchema.safeParse({ images: Array.from({ length: MAX_SCREENSHOTS + 1 }, () => img()) }).success

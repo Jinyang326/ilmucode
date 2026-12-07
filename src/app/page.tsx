@@ -8,6 +8,8 @@ import Tutorial, { markTourSeen, shouldAutoOpenTour } from "./components/Tutoria
 import MoneyDonut, { type DonutSlice } from "./components/MoneyDonut";
 import {
   moneyTotals,
+  donutAmounts,
+  formatRM,
   parseMoneyHash,
   rangeOf,
   MONEY_PRESETS,
@@ -16,6 +18,7 @@ import {
   type MoneyQuery,
 } from "@/lib/money";
 import { LangToggle, useLang } from "@/lib/i18n";
+import { SAMPLE_CREATOR, samplesToAdd } from "@/lib/sampleCampaigns";
 import {
   activeFilterCount,
   filterCampaigns,
@@ -26,6 +29,7 @@ import {
   type CampaignSort,
   type CampaignStatus,
   type CampaignTime,
+  shownApp,
 } from "@/lib/campaignFilter";
 
 type Deal = {
@@ -47,6 +51,8 @@ type Card = Deal & {
   /** the latest price's sentAt (the message that named the price); null = none */
   agreedAt: string | null;
   messages: number;
+  /** the badge: "screenshots" when every message came from screenshots */
+  shownApp: string;
   from: string | null;
   to: string | null;
   missing: number;
@@ -62,19 +68,13 @@ const asMoneyCard = (c: Card): MoneyCard => c;
 /** The term kinds a complete deal covers; what is absent is what costs creators. */
 const EXPECTED_KINDS = ["deliverable", "fee", "deadline", "revisions", "usage_rights", "payment_date"];
 
-function rm(n: number) {
-  return "RM" + (Number.isInteger(n) ? n.toFixed(0) : n.toFixed(2));
-}
-
-function shortDate(iso: string) {
-  return new Date(iso).toLocaleDateString(undefined, { day: "numeric", month: "short" });
-}
-
 export default function Home() {
-  const { t } = useLang();
+  const { t, lang, date: shortDate } = useLang();
   const [cards, setCards] = useState<Card[]>([]);
   // the campaigns list has loaded (also when she has none) — the tour waits for it
   const [dealsLoaded, setDealsLoaded] = useState(false);
+  const [samplesBusy, setSamplesBusy] = useState(false);
+  const [samplesNote, setSamplesNote] = useState<{ ok: boolean; text: string } | null>(null);
   // "How BriefCheck works": opens once for a new account, and from Get started
   const [tourOpen, setTourOpen] = useState(false);
   const [userId, setUserId] = useState<string | null>(null);
@@ -149,6 +149,56 @@ export default function Home() {
     if (hash === "#apps" || connectReturn) setView("apps");
   }, []);
 
+  // the tab also follows a hash change on an open page (a link to /#apps, the
+  // browser's Back); go() writes the hash with replaceState, which fires no
+  // hashchange, so this never loops
+  useEffect(() => {
+    function onHashChange() {
+      const hash = window.location.hash;
+      if (hash === "#money" || hash.startsWith("#money?")) {
+        setView("money");
+        setMoneyQuery({ ...parseMoneyHash(hash), q: "" });
+      } else {
+        setView(hash === "#apps" ? "apps" : "campaigns");
+      }
+    }
+    window.addEventListener("hashchange", onHashChange);
+    return () => window.removeEventListener("hashchange", onHashChange);
+  }, []);
+
+  // Sample campaigns for anyone trying BriefCheck (judges included): each
+  // made-up chat goes through the normal import route, so the AI reads it and
+  // every feature has content. Only the ones the account lacks are added.
+  async function addSamples() {
+    const todo = samplesToAdd(cards.map((c) => c.client_name));
+    if (todo.length === 0) return;
+    setSamplesBusy(true);
+    setSamplesNote(null);
+    let added = 0;
+    try {
+      for (const s of todo) {
+        setSamplesNote({ ok: true, text: t("Adding sample campaign {n} of {total}…", { n: added + 1, total: todo.length }) });
+        const res = await fetch("/api/import", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ clientName: s.name, appSource: "whatsapp", creatorName: SAMPLE_CREATOR, chatText: s.chat }),
+        });
+        if (!res.ok) {
+          const d = await res.json().catch(() => ({}));
+          setSamplesNote({ ok: false, text: d.error ? t(d.error) : t("Request failed ({n})", { n: res.status }) });
+          return;
+        }
+        added += 1;
+      }
+      setSamplesNote({ ok: true, text: t("{n} sample campaigns added. Open them from the Campaigns tab.", { n: added }) });
+    } catch {
+      setSamplesNote({ ok: false, text: t("Couldn't add the sample campaigns. Try again.") });
+    } finally {
+      setSamplesBusy(false);
+      if (added > 0) setReloadKey((k) => k + 1);
+    }
+  }
+
   function go(next: "campaigns" | "apps" | "money") {
     setView(next);
     if (next === "money") {
@@ -185,6 +235,7 @@ export default function Home() {
               feeAgreed: false,
               agreedAt: null as string | null,
               messages: 0,
+              shownApp: deal.app_source,
               from: null,
               to: null,
               missing: 0,
@@ -216,6 +267,7 @@ export default function Home() {
               // inside moneyTotals
               agreedAt: latest?.sentAt ? latest.sentAt : null,
                 messages: (j.messages ?? []).length,
+                shownApp: shownApp(deal.app_source, ((j.messages ?? []) as { source?: string | null }[]).map((m) => m.source)),
                 from: dates[0] ?? null,
                 to: dates.length ? dates[dates.length - 1] : null,
                 missing: EXPECTED_KINDS.filter((k) => !terms.some((t) => t.kind === k)).length,
@@ -329,10 +381,10 @@ export default function Home() {
   // the chip labels a box or the donut title carries, e.g. "Received · Dec 2026"
   const rangeLabel =
     preset === "this_month"
-      ? t("{month} {year}", { month: now.toLocaleDateString(undefined, { month: "short" }), year: String(now.getFullYear()) })
+      ? t("{month} {year}", { month: now.toLocaleDateString(lang === "zh" ? "zh-CN" : "en-MY", { month: "short" }), year: String(now.getFullYear()) })
       : preset === "last_month"
         ? t("{month} {year}", {
-            month: new Date(now.getFullYear(), now.getMonth() - 1, 1).toLocaleDateString(undefined, { month: "short" }),
+            month: new Date(now.getFullYear(), now.getMonth() - 1, 1).toLocaleDateString(lang === "zh" ? "zh-CN" : "en-MY", { month: "short" }),
             year: String(new Date(now.getFullYear(), now.getMonth() - 1, 1).getFullYear()),
           })
         : preset === "last3"
@@ -367,13 +419,20 @@ export default function Home() {
       .slice(0, SERIES.length)
       .map((c, i) => [c.id, SERIES[i]])
   );
-  const toSlices = (list: MoneyCard[], note?: (c: MoneyCard) => string | undefined): DonutSlice[] => {
+  // the donut slices come from donutAmounts, the same maths as the metric
+  // boxes — a paid campaign's slice follows the stored paid amount
+  const toSlices = (
+    list: MoneyCard[],
+    metric: "received" | "agreed" | "expected",
+    note?: (c: MoneyCard) => string | undefined
+  ): DonutSlice[] => {
+    const amounts = new Map(donutAmounts(list, metric).map((x) => [x.id, x.amount]));
     const own = list.filter((c) => colourOf.has(c.id));
     const rest = list.filter((c) => !colourOf.has(c.id));
     const slices: DonutSlice[] = own.map((c) => ({
       key: c.id,
       label: c.client_name,
-      amount: c.fee ?? 0,
+      amount: amounts.get(c.id) ?? 0,
       colour: colourOf.get(c.id) as string,
       note: note?.(c),
     }));
@@ -381,7 +440,7 @@ export default function Home() {
       slices.push({
         key: "other",
         label: t("Other ({n})", { n: rest.length }),
-        amount: rest.reduce((s, c) => s + (c.fee ?? 0), 0),
+        amount: donutAmounts(rest, metric).reduce((s, x) => s + x.amount, 0),
         colour: "#a3a3a3",
       });
     }
@@ -391,7 +450,7 @@ export default function Home() {
     metric === "received"
       ? {
           title: t("Received · {range} · by campaign", { range: rangeLabel }),
-          slices: toSlices(totals.receivedCards, (c) =>
+          slices: toSlices(totals.receivedCards, "received", (c) =>
             t("Paid {date}", { date: shortDate((c.paidAt ?? c.created_at) as string) })
           ),
           empty: t("Nothing marked as paid in this range. Open a campaign and tap “Mark as paid” when the brand pays."),
@@ -399,12 +458,12 @@ export default function Home() {
       : metric === "agreed"
         ? {
             title: t("Agreed · {range} · by campaign", { range: rangeLabel }),
-            slices: toSlices(totals.agreedCards),
+            slices: toSlices(totals.agreedCards, "agreed"),
             empty: t("Nothing agreed in this range."),
           }
         : {
             title: t("Expected later · by campaign"),
-            slices: toSlices(totals.expectedLaterCards, (c) =>
+            slices: toSlices(totals.expectedLaterCards, "expected", (c) =>
               c.feeAgreed ? t("Agreed — not paid yet") : t("Still negotiating")
             ),
             empty: t("No fee is waiting to come in. A campaign shows here once its chat names a fee."),
@@ -412,13 +471,23 @@ export default function Home() {
 
   return (
     <main className="mx-auto min-h-dvh max-w-md bg-[#FBFAF8] px-4 pb-24">
-      <header className="sticky top-0 z-10 -mx-4 flex items-center gap-2 border-b border-neutral-200 bg-white px-4 py-3">
+      <header className="sticky top-0 z-10 -mx-4 flex items-center gap-2 border-b border-neutral-200 bg-white px-4 py-1.5">
         <h1 className="flex-grow text-[17px] font-bold">BriefCheck</h1>
         {signedIn === true && (
-          <button onClick={signOut} className="text-[11px] text-neutral-700 underline">{t("Sign out")}</button>
+          <button
+            onClick={signOut}
+            className="-my-3 inline-flex min-h-11 min-w-11 items-center justify-center text-[11px] text-neutral-700 underline"
+          >
+            {t("Sign out")}
+          </button>
         )}
         {signedIn === false && (
-          <Link href="/login" className="text-[11px] font-medium text-neutral-900 underline">{t("Sign in")}</Link>
+          <Link
+            href="/login"
+            className="-my-3 inline-flex min-h-11 min-w-11 items-center justify-center text-[11px] font-medium text-neutral-900 underline"
+          >
+            {t("Sign in")}
+          </Link>
         )}
         <Link
           href="/inbox"
@@ -455,7 +524,37 @@ export default function Home() {
                 </span>
                 <span className="shrink-0 text-[12px] font-semibold underline">{t("Start the tour")}</span>
               </button>
+              <div className="mt-3 rounded-xl border border-neutral-200 bg-white px-3 py-3">
+                <p className="text-[14px] font-semibold">{t("Try it with sample campaigns")}</p>
+                <p className="mt-0.5 text-[12px] leading-snug text-neutral-600">
+                  {t("Adds 3 made-up campaigns, labelled (sample), to your account: a price that changed, a deal to mark as paid, and a chat with gaps. Edit or delete them like your own.")}
+                </p>
+                {dealsLoaded && samplesToAdd(cards.map((c) => c.client_name)).length === 0 ? (
+                  <p className="mt-2 text-[12px] font-medium text-green-700">{t("The sample campaigns are in your account.")}</p>
+                ) : (
+                  <button
+                    onClick={addSamples}
+                    disabled={samplesBusy || !dealsLoaded}
+                    className="mt-2 inline-flex min-h-11 items-center rounded-lg bg-neutral-900 px-3 text-[12px] font-semibold text-white disabled:opacity-50"
+                  >
+                    {samplesBusy ? t("Adding…") : t("Add sample campaigns")}
+                  </button>
+                )}
+                {samplesNote && (
+                  <p role="status" className={`mt-2 text-[12px] leading-snug ${samplesNote.ok ? "text-neutral-700" : "text-red-700"}`}>
+                    {samplesNote.text}
+                  </p>
+                )}
+              </div>
+              <p className="mt-3 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2.5 text-[12px] leading-snug text-amber-900">
+                {t("Right now, Instagram and WhatsApp Business connect only for invited accounts. Anyone can paste a chat, upload a WhatsApp export or add chat screenshots to a campaign.")}
+              </p>
               <Inbox signedIn={signedIn === true} view="apps" onConnections={(n) => setConnectedCount(n)} />
+              <p className="mt-4 text-center text-[12px] text-neutral-600">
+                <Link href="/import" className="font-semibold text-neutral-900 underline">
+                  {t("No app to connect? Paste a chat or upload a WhatsApp export.")}
+                </Link>
+              </p>
             </>
           )}
         </>
@@ -528,9 +627,9 @@ export default function Home() {
           <section className="mt-3 grid grid-cols-3 gap-1.5">
             {(
               [
-                { key: "received", label: [t("Received"), rangeLabel], value: canShowReceived ? rm(received) : "—" },
-                { key: "agreed", label: [t("Agreed"), rangeLabel], value: rm(agreed) },
-                { key: "expected", label: [t("Expected"), t("later")], value: rm(expectedLater) },
+                { key: "received", label: [t("Received"), rangeLabel], value: canShowReceived ? formatRM(received) : "—" },
+                { key: "agreed", label: [t("Agreed"), rangeLabel], value: formatRM(agreed) },
+                { key: "expected", label: [t("Expected"), t("later")], value: formatRM(expectedLater) },
               ] as const
             ).map((m) => (
               <button
@@ -572,11 +671,11 @@ export default function Home() {
             <div className="mt-2 grid grid-cols-2 gap-1.5">
               <div className="rounded-xl border border-neutral-200 bg-white px-3 py-2">
                 <p className="text-[10px] font-semibold uppercase tracking-wide text-neutral-700">{t("Agreed, not paid")}</p>
-                <p className="mt-0.5 text-[15px] font-bold tabular-nums text-neutral-900">{rm(expectedSure)}</p>
+                <p className="mt-0.5 text-[15px] font-bold tabular-nums text-neutral-900">{formatRM(expectedSure)}</p>
               </div>
               <div className="rounded-xl border border-amber-300 bg-amber-50 px-3 py-2">
                 <p className="text-[10px] font-semibold uppercase tracking-wide text-amber-800">{t("Still negotiating")}</p>
-                <p className="mt-0.5 text-[15px] font-bold tabular-nums text-amber-900">{rm(expectedMaybe)}</p>
+                <p className="mt-0.5 text-[15px] font-bold tabular-nums text-amber-900">{formatRM(expectedMaybe)}</p>
               </div>
             </div>
           )}
@@ -618,7 +717,7 @@ export default function Home() {
               aria-label={t("Search")}
               aria-expanded={searchOpen}
               title={t("Search")}
-              className={`relative flex h-7 w-7 items-center justify-center rounded-lg border ${
+              className={`relative flex h-11 w-11 items-center justify-center rounded-lg border ${
                 searchOpen || searching ? "border-neutral-900 bg-neutral-900 text-white" : "border-neutral-300 bg-white text-neutral-800"
               }`}
             >
@@ -636,7 +735,7 @@ export default function Home() {
               aria-label={t("Filter campaigns")}
               aria-expanded={filtersOpen}
               title={t("Filter campaigns")}
-              className={`relative flex h-7 w-7 items-center justify-center rounded-lg border ${
+              className={`relative flex h-11 w-11 items-center justify-center rounded-lg border ${
                 filtersOpen || filterChipsOn > 0 ? "border-neutral-900 bg-neutral-900 text-white" : "border-neutral-300 bg-white text-neutral-800"
               }`}
             >
@@ -652,7 +751,7 @@ export default function Home() {
           </>
         )}
         {signedIn === false ? (
-          <Link href="/login" className="rounded-lg bg-neutral-900 px-2.5 py-1 text-[11px] font-semibold text-white">
+          <Link href="/login" className="inline-flex min-h-11 items-center rounded-lg bg-neutral-900 px-3 text-[11px] font-semibold text-white">
             {t("+ Create campaign")}
           </Link>
         ) : (
@@ -661,7 +760,7 @@ export default function Home() {
               setCreating((v) => !v);
               setCreateError(null);
             }}
-            className="rounded-lg bg-neutral-900 px-2.5 py-1 text-[11px] font-semibold text-white"
+            className="inline-flex min-h-11 items-center rounded-lg bg-neutral-900 px-3 text-[11px] font-semibold text-white"
           >
             {t("+ Create campaign")}
           </button>
@@ -750,7 +849,7 @@ export default function Home() {
             </Chip>
             {FILTER_APPS.map((a) => (
               <Chip key={a.value} on={filter.app === a.value} onClick={() => setFilter({ ...filter, app: a.value })}>
-                {a.label}
+                {a.value === "other" ? t(a.label) : a.label}
               </Chip>
             ))}
           </FilterRow>
@@ -800,11 +899,11 @@ export default function Home() {
               <div className="flex items-baseline gap-2">
                 <span className="min-w-0 flex-grow truncate text-[14px] font-semibold">{c.client_name}</span>
                 {c.fee != null && (
-                  <span className="shrink-0 text-[14px] font-bold tabular-nums">{rm(c.fee)}</span>
+                  <span className="shrink-0 text-[14px] font-bold tabular-nums">{formatRM(c.fee)}</span>
                 )}
                 {c.paidAt != null ? (
                   <span className="shrink-0 rounded bg-green-100 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wide text-green-800">
-                    {t("Paid {amount}", { amount: rm(c.paidAmount ?? c.fee ?? 0) })}
+                    {t("Paid {amount}", { amount: formatRM(c.paidAmount ?? c.fee ?? 0) })}
                   </span>
                 ) : (
                   <span
@@ -818,7 +917,7 @@ export default function Home() {
               </div>
               <div className="mt-1.5 flex items-center gap-1.5 text-[11px] text-neutral-700">
                 <span className="rounded bg-neutral-800 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wide text-white">
-                  {c.app_source}
+                  {c.shownApp === "screenshots" ? t("Screenshots") : c.app_source}
                 </span>
                 <span className="flex-grow truncate">
                   {t("{n} messages", { n: c.messages })}
@@ -889,11 +988,13 @@ export default function Home() {
   );
 }
 
-/** The app filter's chips, always these three; value is the stored app_source. */
+/** The app filter's chips: the three apps by their stored app_source, and
+ *  "other" for paste, screenshots and Xiaohongshu (see campaignFilter). */
 const FILTER_APPS = [
   { value: "instagram", label: "Instagram" },
   { value: "whatsapp", label: "WhatsApp" },
   { value: "wechat", label: "WeChat" },
+  { value: "other", label: "Other" },
 ] as const;
 
 function FilterRow({ label, children }: { label: string; children: React.ReactNode }) {

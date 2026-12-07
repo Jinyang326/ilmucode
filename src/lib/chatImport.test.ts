@@ -1,5 +1,16 @@
 import { describe, it, expect } from "vitest";
-import { parseWhatsApp, parsePlainText, coverageGaps } from "./chatImport";
+import {
+  parseWhatsApp,
+  parseWeChatRecord,
+  parsePlainText,
+  coverageGaps,
+  coverageGapList,
+  coverageSummary,
+  chatDate,
+} from "./chatImport";
+
+// All time assertions are on toISOString()/chatDate (UTC/zone-stable values),
+// never on local getters, so the suite passes under any TZ.
 
 const raw = `12/28/25, 9:14 PM - Sara Tan: ok can, one XHS video RM500
 12/28/25, 9:15 PM - Brand Manager: great! can you also do a Douyin version?
@@ -13,7 +24,8 @@ describe("parseWhatsApp — formats", () => {
     expect(messages[0].sender).toBe("creator");
     expect(messages[1].sender).toBe("client");
     expect(messages[1].body).toBe("great! can you also do a Douyin version?");
-    expect(messages[0].sentAt.getHours()).toBe(21);
+    // 9:14 PM Malaysia wall-clock = 13:14 UTC
+    expect(messages[0].sentAt.toISOString()).toBe("2025-12-28T13:14:00.000Z");
     expect(senders).toEqual(["Sara Tan", "Brand Manager"]);
   });
 
@@ -26,7 +38,7 @@ describe("parseWhatsApp — formats", () => {
     const chat = "17/11/2026, 5:50\u202fPM - 客户B: hello";
     const { messages } = parseWhatsApp(chat, "Me");
     expect(messages).toHaveLength(1);
-    expect(messages[0].sentAt.getHours()).toBe(17);
+    expect(messages[0].sentAt.toISOString()).toBe("2026-11-17T09:50:00.000Z");
     expect(messages[0].sender).toBe("client");
   });
 
@@ -34,8 +46,7 @@ describe("parseWhatsApp — formats", () => {
     const chat = "17/11/2026, 17:04 - 客户B: hello";
     const { messages } = parseWhatsApp(chat, "Me");
     expect(messages).toHaveLength(1);
-    expect(messages[0].sentAt.getHours()).toBe(17);
-    expect(messages[0].sentAt.getFullYear()).toBe(2026);
+    expect(messages[0].sentAt.toISOString()).toBe("2026-11-17T09:04:00.000Z");
     expect(messages[0].body).toBe("hello");
   });
 
@@ -43,7 +54,7 @@ describe("parseWhatsApp — formats", () => {
     const chat = "04/11/2026, 5:04 pm - 客户B: hello";
     const { messages, senders } = parseWhatsApp(chat, "Me");
     expect(messages).toHaveLength(1);
-    expect(messages[0].sentAt.getHours()).toBe(17);
+    expect(messages[0].sentAt.toISOString()).toBe("2026-11-04T09:04:00.000Z");
     expect(messages[0].body).toBe("hello");
     expect(senders).toEqual(["客户B"]);
   });
@@ -51,8 +62,7 @@ describe("parseWhatsApp — formats", () => {
   it("parses a 2-digit year with the year hint", () => {
     const chat = "04/11/26, 9:14 am - 客户B: hello";
     const { messages } = parseWhatsApp(chat, "Me", 2026);
-    expect(messages[0].sentAt.getFullYear()).toBe(2026);
-    expect(messages[0].sentAt.getHours()).toBe(9);
+    expect(messages[0].sentAt.toISOString()).toBe("2026-11-04T01:14:00.000Z");
   });
 
   it("parses iPhone bracket format", () => {
@@ -61,8 +71,7 @@ describe("parseWhatsApp — formats", () => {
     expect(messages).toHaveLength(1);
     expect(messages[0].sender).toBe("client");
     expect(messages[0].body).toBe("hello there");
-    expect(messages[0].sentAt.getHours()).toBe(17);
-    expect(messages[0].sentAt.getSeconds()).toBe(12);
+    expect(messages[0].sentAt.toISOString()).toBe("2026-11-04T09:04:12.000Z");
     expect(senders).toEqual(["客户B"]);
   });
 
@@ -78,11 +87,7 @@ describe("parseWhatsApp — formats", () => {
   it("parses Chinese afternoon time, Android style", () => {
     const chat = "2026/11/4 下午5:04 - 客户B: hello";
     const { messages } = parseWhatsApp(chat, "Me");
-    expect(messages).toHaveLength(1);
-    expect(messages[0].sentAt.getFullYear()).toBe(2026);
-    expect(messages[0].sentAt.getMonth()).toBe(10);
-    expect(messages[0].sentAt.getDate()).toBe(4);
-    expect(messages[0].sentAt.getHours()).toBe(17);
+    expect(messages[0].sentAt.toISOString()).toBe("2026-11-04T09:04:00.000Z");
     expect(messages[0].body).toBe("hello");
   });
 
@@ -90,7 +95,7 @@ describe("parseWhatsApp — formats", () => {
     const chat = "[2026/11/4 下午5:04:12] 客户B：hello";
     const { messages, senders } = parseWhatsApp(chat, "Me");
     expect(messages).toHaveLength(1);
-    expect(messages[0].sentAt.getHours()).toBe(17);
+    expect(messages[0].sentAt.toISOString()).toBe("2026-11-04T09:04:12.000Z");
     expect(messages[0].body).toBe("hello");
     expect(senders).toEqual(["客户B"]);
   });
@@ -98,9 +103,7 @@ describe("parseWhatsApp — formats", () => {
   it("parses year-first dates as YYYY/MM/DD", () => {
     const chat = "2026/11/4 17:04 - 客户B: hello";
     const { messages } = parseWhatsApp(chat, "Me");
-    expect(messages[0].sentAt.getFullYear()).toBe(2026);
-    expect(messages[0].sentAt.getMonth()).toBe(10);
-    expect(messages[0].sentAt.getDate()).toBe(4);
+    expect(messages[0].sentAt.toISOString()).toBe("2026-11-04T09:04:00.000Z");
   });
 });
 
@@ -238,6 +241,82 @@ describe("parseWhatsApp — synthetic agency chat", () => {
   });
 });
 
+describe("parseWhatsApp — one date order and Malaysia times", () => {
+  // the live-site chat: month-first lines and a 12/05 that must still be
+  // 5 December, so the timeline stays in the order it was written
+  const chat = [
+    "10/20/26, 10:02 AM - Aina Lumi: Would you do 1 Instagram reel? Budget RM500.",
+    "10/20/26, 10:15 AM - Mei: For 1 reel my rate is RM800.",
+    "11/15/26, 3:25 PM - Aina Lumi: Payment within 14 days after posting.",
+    "12/05/26, 9:10 AM - Aina Lumi: Can we also get the raw files?",
+  ].join("\n");
+
+  it("keeps the written order with Malaysia wall-clock times as UTC-8 instants", () => {
+    const { messages } = parseWhatsApp(chat, "Mei");
+    expect(messages).toHaveLength(4);
+    expect(messages.map((m) => m.sentAt.toISOString())).toEqual([
+      "2026-10-20T02:02:00.000Z",
+      "2026-10-20T02:15:00.000Z",
+      "2026-11-15T07:25:00.000Z",
+      "2026-12-05T01:10:00.000Z",
+    ]);
+  });
+
+  it("reports the coverage gaps of that chat exactly", () => {
+    const { messages } = parseWhatsApp(chat, "Mei");
+    expect(coverageGaps(coverageSummary(messages, "whatsapp").dates)).toEqual([
+      "2026-10-20 → 2026-11-15 (26 days with no messages)",
+      "2026-11-15 → 2026-12-05 (20 days with no messages)",
+    ]);
+  });
+
+  it("gives the same holes as data, for the page to word in either language", () => {
+    const { messages } = parseWhatsApp(chat, "Mei");
+    expect(coverageGapList(coverageSummary(messages, "whatsapp").dates)).toEqual([
+      { from: "2026-10-20", to: "2026-11-15", days: 26 },
+      { from: "2026-11-15", to: "2026-12-05", days: 20 },
+    ]);
+  });
+
+  it("reads a day-first chat in one order", () => {
+    const dayFirst = "20/10/26, 10:02 AM - A: hi\n05/12/26, 9:10 AM - A: hi";
+    const { messages } = parseWhatsApp(dayFirst, "Me");
+    expect(messages[1].sentAt.toISOString()).toBe("2026-12-05T01:10:00.000Z");
+  });
+
+  it("reads an all-ambiguous chat as day-first (Malaysian exports)", () => {
+    const ambiguous = "05/12/26, 9:10 AM - A: hi\n06/12/26, 9:10 AM - A: hi";
+    const { messages } = parseWhatsApp(ambiguous, "Me");
+    expect(messages.map((m) => m.sentAt.toISOString())).toEqual([
+      "2026-12-05T01:10:00.000Z",
+      "2026-12-06T01:10:00.000Z",
+    ]);
+  });
+
+  it("keeps the per-line rule for a chat with evidence for both orders", () => {
+    // 20/10 proves day-first, 10/21 is ambiguous under it — the second line
+    // must not be month-swapped into an invalid October 21 → month 21
+    const chat = "20/10/26, 10:02 AM - A: x\n10/21/26, 10:02 AM - A: y";
+    const { messages } = parseWhatsApp(chat, "Me");
+    expect(messages.map((m) => m.sentAt.toISOString())).toEqual([
+      "2026-10-20T02:02:00.000Z",
+      "2026-10-21T02:02:00.000Z",
+    ]);
+  });
+
+  it("chatDate is the calendar date in Malaysia, not the UTC date", () => {
+    const { messages } = parseWhatsApp("11/15/26, 11:30 PM - A: hi", "Me");
+    expect(chatDate(messages[0].sentAt)).toBe("2026-11-15");
+  });
+
+  it("a WeChat record time is a Malaysia wall-clock time", () => {
+    // a record needs two headers to be one
+    const record = ["Brand Rep", "2026年06月05日 17:42", "hi", "Mei", "2026年06月05日 17:50", "ok"].join("\n");
+    const { messages } = parseWeChatRecord(record, "Mei");
+    expect(messages[0].sentAt.toISOString()).toBe("2026-06-05T09:42:00.000Z");
+  });
+});
+
 describe("coverageGaps", () => {
   it("flags holes longer than 14 days", () => {
     const gaps = coverageGaps(["2026-11-20", "2026-12-10"]);
@@ -299,14 +378,12 @@ describe("parseWhatsApp — Chinese locale export", () => {
 
   it("converts 下午 to 24-hour (下午2:08 = 14:08)", () => {
     const { messages } = parseWhatsApp(zhChat, "Yoyooo");
-    expect(messages[3].sentAt.getHours()).toBe(14);
-    expect(messages[3].sentAt.getMinutes()).toBe(8);
+    expect(messages[3].sentAt.toISOString()).toBe("2026-11-30T06:08:14.000Z");
   });
 
   it("keeps 下午12:38 as 12:38 (noon)", () => {
     const { messages } = parseWhatsApp(zhChat, "Yoyooo");
-    expect(messages[2].sentAt.getHours()).toBe(12);
-    expect(messages[2].sentAt.getMinutes()).toBe(38);
+    expect(messages[2].sentAt.toISOString()).toBe("2026-11-30T04:38:18.000Z");
   });
 
   it("reads the message body after the sender colon", () => {
@@ -324,8 +401,7 @@ describe("parseWhatsApp — Chinese locale export", () => {
     const { messages, senders } = parseWhatsApp(chat, "Yoyooo");
     expect(messages).toHaveLength(1);
     expect(messages[0].sender).toBe("client");
-    expect(messages[0].sentAt.getHours()).toBe(14);
-    expect(messages[0].sentAt.getMinutes()).toBe(8);
+    expect(messages[0].sentAt.toISOString()).toBe("2026-11-30T06:08:00.000Z");
     expect(messages[0].body).toBe("380能吗？");
     expect(senders).toContain("品牌方");
   });
@@ -334,7 +410,6 @@ describe("parseWhatsApp — Chinese locale export", () => {
     const chat = "[2026/11/30 傍晚6:05:00] 品牌方: ok";
     const { messages } = parseWhatsApp(chat, "Yoyooo");
     expect(messages).toHaveLength(1);
-    expect(messages[0].sentAt.getHours()).toBe(18);
-    expect(messages[0].sentAt.getMinutes()).toBe(5);
+    expect(messages[0].sentAt.toISOString()).toBe("2026-11-30T10:05:00.000Z");
   });
 });

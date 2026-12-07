@@ -47,20 +47,24 @@ const PEER_YES = "17800000000000011";
 const PEER_NO = "17800000000000012";
 const CONV_YES = "t-17900000000000001";
 const CONV_NO = "t-17900000000000002";
+// the default conversations are dated today, not a fixed day: the inbox
+// deletes a pending card nobody answered within 5 days, so a fixed past date
+// would make the cards vanish whenever the suite runs later than that
+const IG_TODAY = new Date().toISOString().slice(0, 10);
 
 const GRAPH = {
   conversations: [
-    { id: CONV_YES, updated_time: "2026-12-01T10:00:00+0000" },
-    { id: CONV_NO, updated_time: "2026-12-01T09:00:00+0000" },
+    { id: CONV_YES, updated_time: `${IG_TODAY}T10:00:00+0000` },
+    { id: CONV_NO, updated_time: `${IG_TODAY}T09:00:00+0000` },
   ],
   messages: {
     [CONV_YES]: [
-      { id: "ig-mid-1", from: PEER_YES, to: IG_ACCOUNT, created_time: "2026-12-01T09:30:00+0000", message: "Hi! Can you do 1 XHS video for RM500?" },
-      { id: "ig-mid-2", from: IG_ACCOUNT, to: PEER_YES, created_time: "2026-12-01T09:35:00+0000", message: "Ok can! Post by 5 Dec ya" },
-      { id: "ig-mid-3", from: PEER_YES, to: IG_ACCOUNT, created_time: "2026-12-01T10:00:00+0000", message: "可以加一个抖音视频吗？" },
+      { id: "ig-mid-1", from: PEER_YES, to: IG_ACCOUNT, created_time: `${IG_TODAY}T09:30:00+0000`, message: "Hi! Can you do 1 XHS video for RM500?" },
+      { id: "ig-mid-2", from: IG_ACCOUNT, to: PEER_YES, created_time: `${IG_TODAY}T09:35:00+0000`, message: "Ok can! Post by 5 Dec ya" },
+      { id: "ig-mid-3", from: PEER_YES, to: IG_ACCOUNT, created_time: `${IG_TODAY}T10:00:00+0000`, message: "可以加一个抖音视频吗？" },
     ],
     [CONV_NO]: [
-      { id: "ig-mid-9", from: PEER_NO, to: IG_ACCOUNT, created_time: "2026-12-01T09:00:00+0000", message: "never read this" },
+      { id: "ig-mid-9", from: PEER_NO, to: IG_ACCOUNT, created_time: `${IG_TODAY}T09:00:00+0000`, message: "never read this" },
     ],
   },
   profiles: {

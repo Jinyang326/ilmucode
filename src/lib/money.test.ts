@@ -4,11 +4,85 @@ import {
   computeMoneyAtRisk,
   formatRM,
   moneyTotals,
+  donutAmounts,
   rangeOf,
   parseMoneyHash,
+  parseAmountInput,
   DEFAULT_MONEY_QUERY,
   type MoneyCard,
 } from "./money";
+
+describe("formatRM", () => {
+  it("groups thousands, keeps up to two decimals", () => {
+    expect(formatRM(1000)).toBe("RM1,000");
+    expect(formatRM(800)).toBe("RM800");
+    expect(formatRM(1200.5)).toBe("RM1,200.50");
+  });
+});
+
+describe("donutAmounts", () => {
+  const card = {
+    id: "d1",
+    client_name: "Glow",
+    fee: 1000,
+    feeAgreed: true,
+    agreedAt: "2026-12-01T00:00:00Z",
+    created_at: "2026-11-01T00:00:00Z",
+    paidAt: "2026-12-07T06:00:00Z",
+    paidAmount: 800,
+  } satisfies MoneyCard;
+
+  it("received uses the stored paid amount, agreed the fee", () => {
+    expect(donutAmounts([card], "received")).toEqual([{ id: "d1", amount: 800 }]);
+    expect(donutAmounts([card], "agreed")).toEqual([{ id: "d1", amount: 1000 }]);
+    expect(donutAmounts([card], "expected")).toEqual([{ id: "d1", amount: 1000 }]);
+  });
+
+  it("the received slices sum to moneyTotals' received for the same cards", () => {
+    const sum = donutAmounts([card], "received").reduce((s, x) => s + x.amount, 0);
+    expect(sum).toBe(moneyTotals([card], { from: null, to: null }).received);
+  });
+
+  it("a paid card with no stored amount falls back to its fee", () => {
+    const paidNoAmount = { ...card, paidAmount: null, fee: 500 } satisfies MoneyCard;
+    expect(donutAmounts([paidNoAmount], "received")).toEqual([{ id: "d1", amount: 500 }]);
+  });
+});
+
+describe("parseAmountInput", () => {
+  it.each([
+    ["700", 700],
+    ["700.5", 700.5],
+    ["700.50", 700.5],
+    ["RM700", 700],
+    ["rm 700", 700],
+    ["RM 1,200", 1200],
+    ["1,200.50", 1200.5],
+    ["0", 0],
+    [" 700 ", 700],
+  ] as const)("accepts %j", (text, amount) => {
+    expect(parseAmountInput(text)).toEqual({ ok: true, amount });
+  });
+
+  it.each([
+    ["abc"],
+    ["RM"],
+    ["7 00"],
+    ["1.2.3"],
+    ["-50"],
+    ["700 MYR"],
+    ["1e3"],
+    ["1,2"],
+    ["700.123"],
+  ] as const)("refuses %j", (text) => {
+    expect(parseAmountInput(text)).toEqual({ ok: false });
+  });
+
+  it("empty (or spaces only) means no amount", () => {
+    expect(parseAmountInput("")).toEqual({ ok: true, amount: null });
+    expect(parseAmountInput("   ")).toEqual({ ok: true, amount: null });
+  });
+});
 
 const card = [
   { item: "XHS video", amount: 500 },

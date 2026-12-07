@@ -17,7 +17,8 @@ import { shortSender } from "@/lib/wechatGroups";
  * the connect buttons, the apps she synced and sync now; the Campaigns view
  * keeps only the inbox bar (channel chips and how many items are waiting).
  * The yes/no cards and the WeChat notes live on /inbox, not here. It calls
- * POST /api/sync once on load, then shows what /api/inbox returns.
+ * POST /api/sync once per visit (shared across tab switches for a minute),
+ * then shows what /api/inbox returns.
  */
 
 type InboxData = {
@@ -67,7 +68,7 @@ function activityAgo(iso: string | null | undefined, t: (en: string, vars?: Reco
   if (min < 60) return ` · ${t("last message {n} min ago", { n: min })}`;
   const h = Math.round(min / 60);
   if (h < 24) return ` · ${t("last message {n} h ago", { n: h })}`;
-  return ` · ${t("last message {date}", { date: new Date(iso).toLocaleDateString(undefined, { day: "numeric", month: "short" }) })}`;
+  return ` · ${t("last message {date}", { date: new Date(iso).toLocaleDateString("en-MY", { day: "numeric", month: "short" }) })}`;
 }
 
 /** Channel chips on the home inbox bar: shown only when that channel has
@@ -86,7 +87,51 @@ function syncedAgo(iso: string | null, t: (en: string, vars?: Record<string, str
   if (min < 60) return t("Synced {n} min ago", { n: min });
   const h = Math.round(min / 60);
   if (h < 24) return t("Synced {n} h ago", { n: h });
-  return t("Synced {date}", { date: new Date(iso).toLocaleDateString(undefined, { day: "numeric", month: "short" }) });
+  return t("Synced {date}", { date: new Date(iso).toLocaleDateString("en-MY", { day: "numeric", month: "short" }) });
+}
+
+/**
+ * One background sync per home visit. The home page mounts this component
+ * again on every tab switch, so a sync started in the last minute is shared
+ * instead of starting another. Sync now, connect and disconnect still make
+ * their own requests.
+ */
+type SyncDone = { message: string | null; doneAt: number };
+let sharedSync: { at: number; promise: Promise<SyncDone> } | null = null;
+function backgroundSync(): Promise<SyncDone> {
+  if (sharedSync && Date.now() - sharedSync.at < 60_000) return sharedSync.promise;
+  const promise = fetch("/api/sync", { method: "POST" })
+    .then((res) => syncErrorMessage(res))
+    .catch(() => null)
+    // doneAt: the inbox read after this sync must start after it, and the
+    // mounts that wait on the same sync share that one read
+    .then((message) => ({ message, doneAt: Date.now() }));
+  sharedSync = { at: Date.now(), promise };
+  return promise;
+}
+
+type InboxRead = { status: number; body: unknown };
+/**
+ * GET /api/inbox requests in flight at the same moment are shared, but only
+ * one that started at or after `notBefore`: after a sync, a connect or a
+ * disconnect the inbox is read again, never answered by a read that started
+ * before the change.
+ */
+let inboxInFlight: { at: number; promise: Promise<InboxRead> } | null = null;
+function getInbox(notBefore = 0): Promise<InboxRead> {
+  if (!inboxInFlight || inboxInFlight.at < notBefore) {
+    const entry: { at: number; promise: Promise<InboxRead> } = {
+      at: Date.now(),
+      promise: fetch("/api/inbox")
+        .then(async (res) => ({ status: res.status, body: await res.json().catch(() => ({})) }))
+        .catch(() => ({ status: 0, body: {} })),
+    };
+    inboxInFlight = entry;
+    entry.promise.then(() => {
+      if (inboxInFlight === entry) inboxInFlight = null;
+    });
+  }
+  return inboxInFlight.promise;
 }
 
 const PROVIDERS = [
@@ -129,18 +174,30 @@ export default function Inbox({
   const [skippedNote, setSkippedNote] = useState<string | null>(null);
   const [skippedCount, setSkippedCount] = useState(0);
 
-  const load = useCallback(async () => {
-    const res = await fetch("/api/inbox");
-    if (res.status === 401) return; // signed out: nothing to show
-    if (!res.ok) {
-      setError((await res.json().catch(() => ({}))).error ?? "could not load the inbox");
+  // the parent passes a new function on every render; keeping it in a ref
+  // keeps load (and the first-load effect below) from re-running each time
+  const onConnectionsRef = useRef(onConnections);
+  useEffect(() => {
+    onConnectionsRef.current = onConnections;
+  });
+
+  // only the newest read is shown: an older one that lands later is stale
+  const loadSeq = useRef(0);
+  /** Read the inbox; pass Date.now() after a change so the read is a new one. */
+  const load = useCallback(async (notBefore = 0) => {
+    const seq = ++loadSeq.current;
+    const { status, body } = await getInbox(notBefore);
+    if (seq !== loadSeq.current) return;
+    if (status === 401) return; // signed out: nothing to show
+    if (status < 200 || status >= 300) {
+      setError((body as { error?: string }).error ?? "could not load the inbox");
       return;
     }
-    const body = (await res.json()) as InboxData;
-    setData(body);
+    const inbox = body as InboxData;
+    setData(inbox);
     // revoked rows (her disconnects) do not count as connected
-    onConnections?.(connectedCount(body.connections));
-  }, [onConnections]);
+    onConnectionsRef.current?.(connectedCount(inbox.connections));
+  }, []);
 
   useEffect(() => {
     if (!signedIn) return;
@@ -163,15 +220,12 @@ export default function Inbox({
     } else if (params.get("connect_failed") === "whatsapp") {
       setConnectError("WhatsApp Business didn't connect. Try again.");
     }
-    // show the inbox at once; sync in the background and refresh after
+    // show the inbox at once; sync in the background (once per visit) and refresh after
     load();
-    fetch("/api/sync", { method: "POST" })
-      .then(async (res) => {
-        const message = await syncErrorMessage(res);
-        if (message) setError(message);
-      })
-      .catch(() => {})
-      .finally(() => load());
+    backgroundSync().then(({ message, doneAt }) => {
+      if (message) setError(message);
+      return load(doneAt);
+    });
   }, [signedIn, load]);
 
   useEffect(() => {
@@ -188,7 +242,7 @@ export default function Inbox({
       const res = await fetch("/api/sync", { method: "POST" });
       const message = await syncErrorMessage(res);
       if (message) setError(message);
-      await load();
+      await load(Date.now());
     } finally {
       setBusy(false);
     }
@@ -213,7 +267,7 @@ export default function Inbox({
       }
       setConfirmDisconnect(null);
       setDisconnectedNote(provider);
-      await load();
+      await load(Date.now());
     } finally {
       setBusy(false);
     }
@@ -254,7 +308,7 @@ export default function Inbox({
       if (r.connected) {
         // a number already connected in Kapso was picked up right away
         setConnectedNote("WhatsApp Business connected. New chats show up in your Inbox.");
-        await load();
+        await load(Date.now());
         return;
       }
       if (r.linkUrl) {
@@ -318,7 +372,7 @@ export default function Inbox({
         setWechatStatus("WeChat connected. Messages you send to your ClawBot will show up in your notes.");
         setWechatQr(null);
         setWechatVerifyCode(null);
-        await load();
+        await load(Date.now());
         return;
       }
       if (r?.status === "scaned_but_redirect" && r.redirectHost) {

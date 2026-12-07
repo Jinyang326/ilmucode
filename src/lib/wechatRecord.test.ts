@@ -57,8 +57,9 @@ describe("parseWeChatRecord", () => {
 
   it("keeps the original times, not the forward time", () => {
     const { messages } = parseWeChatRecord(RECORD, "Me");
-    expect(messages[0].sentAt).toEqual(new Date(2026, 5, 5, 17, 42));
-    expect(messages[4].sentAt).toEqual(new Date(2026, 5, 11, 18, 28));
+    // WeChat record times are Malaysia wall-clock times: 17:42 MYT = 09:42 UTC
+    expect(messages[0].sentAt.toISOString()).toBe("2026-06-05T09:42:00.000Z");
+    expect(messages[4].sentAt.toISOString()).toBe("2026-06-11T10:28:00.000Z");
   });
 
   it("a record without the forward layer: the name given marks her", () => {

@@ -22,7 +22,7 @@ test("a. import a pasted chat and land on the deal ledger", async ({ page }) => 
   await page.getByLabel("Where is this chat from?").selectOption("paste");
   await page.getByLabel("Your name in this chat").fill("Me");
   await page.getByLabel("Or paste the chat text").fill(chatText);
-  await page.getByRole("button", { name: "Build the deal ledger" }).click();
+  await page.getByRole("button", { name: "Build the campaign ledger" }).click();
 
   await expect(page).toHaveURL(/\/deal\/.+/, { timeout: 30_000 });
   dealPath = new URL(page.url()).pathname;
@@ -62,12 +62,39 @@ test("b. edit a term, reload, the change is still there", async ({ page }) => {
   ).toBeVisible();
 });
 
+test("b2. a failed action shows the server's message on the page, not in a dialog", async ({ page }) => {
+  await signIn(page);
+  await page.goto(dealPath);
+  await expect(page.getByText("SampleBrand").first()).toBeVisible({ timeout: 30_000 });
+
+  // the rename request fails on the server; nothing is written
+  await page.route(/\/api\/deals\/[0-9a-f-]+$/, (route) =>
+    route.request().method() === "PATCH"
+      ? route.fulfill({ status: 500, contentType: "application/json", body: JSON.stringify({ error: "boom" }) })
+      : route.continue()
+  );
+  let dialogs = 0;
+  page.on("dialog", (d) => {
+    dialogs += 1;
+    d.dismiss();
+  });
+  await page.getByRole("button", { name: "Rename campaign" }).click();
+  await page.getByLabel("Campaign name").fill("SampleBrand renamed");
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+
+  await expect(page.getByRole("alert").filter({ hasText: "boom" })).toBeVisible();
+  expect(dialogs).toBe(0);
+  await page.unroute(/\/api\/deals\/[0-9a-f-]+$/);
+});
+
 test("c. delete the deal; it is gone from the home page list", async ({ page }) => {
   await signIn(page);
   await page.goto(dealPath);
 
-  page.once("dialog", (d) => d.accept());
+  // the question is asked on the page (Confirm / Cancel), not in a dialog
   await page.getByRole("button", { name: "Delete", exact: true }).click();
+  await expect(page.getByText("Delete this campaign and its chat? This cannot be undone.")).toBeVisible();
+  await page.getByRole("button", { name: "Confirm", exact: true }).click();
   await expect(page).toHaveURL(/\/$/);
   await expect(page.getByRole("heading", { name: "BriefCheck" })).toBeVisible();
   await expect(page.getByRole("link", { name: /SampleBrand/ })).toHaveCount(0);
