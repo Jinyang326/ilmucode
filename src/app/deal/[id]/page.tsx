@@ -197,7 +197,7 @@ export default function DealPage() {
         newPrice,
       }),
     });
-    if (await reportError(res)) return;
+    if (await reportError(res)) return false;
     const d = await res.json().catch(() => ({}));
     setOutcomeNote(
       d.settled > 0
@@ -205,6 +205,21 @@ export default function DealPage() {
         : t("Recorded.")
     );
     load();
+    return true;
+  }
+
+  // Re-priced asks for the new price first, inline under that ask
+  const [repricing, setRepricing] = useState<string | null>(null);
+  const [priceDraft, setPriceDraft] = useState("");
+  const [priceErr, setPriceErr] = useState<string | null>(null);
+  async function saveRepriced(a: OpenAlert) {
+    const parsed = parseAmountInput(priceDraft);
+    if (!parsed.ok || parsed.amount == null) {
+      setPriceErr(t("Enter the amount in numbers, e.g. 700"));
+      return;
+    }
+    setPriceErr(null);
+    if (await resolveAlert(a, "re_priced", parsed.amount)) setRepricing(null);
   }
 
   // screenshots (e.g. Xiaohongshu): read them, keep only what is new here
@@ -444,19 +459,65 @@ export default function DealPage() {
                   </span>
                 )}
                 {/* the demo deal is read-only: no decision buttons to tap */}
-                {!data.deal.is_demo && (
-                  <div className="mt-1 flex flex-wrap gap-1.5">
-                    {(["pushed_back", "re_priced", "accepted"] as const).map((o) => (
+                {!data.deal.is_demo &&
+                  (repricing === a.termId ? (
+                    <form
+                      className="mt-1 flex flex-wrap items-center gap-1.5"
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        saveRepriced(a);
+                      }}
+                    >
+                      <label htmlFor={`reprice-${a.termId}`} className="text-[10px] font-medium text-red-800">
+                        {t("New price (RM)")}
+                      </label>
+                      <input
+                        id={`reprice-${a.termId}`}
+                        autoFocus
+                        inputMode="decimal"
+                        value={priceDraft}
+                        onChange={(e) => setPriceDraft(e.target.value)}
+                        className="w-24 rounded-lg border border-red-300 bg-white px-2 py-1 text-[11px] text-neutral-900"
+                      />
                       <button
-                        key={o}
-                        onClick={() => resolveAlert(a, o)}
+                        type="submit"
+                        className="rounded-lg bg-red-700 px-2 py-1 text-[10px] font-semibold text-white"
+                      >
+                        {t("Save")}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setRepricing(null);
+                          setPriceErr(null);
+                        }}
                         className="rounded-lg border border-red-300 bg-white px-2 py-1 text-[10px] font-medium text-red-800"
                       >
-                        {o === "pushed_back" ? t("Pushed back") : o === "re_priced" ? t("Re-priced") : t("Accepted")}
+                        {t("Cancel")}
                       </button>
-                    ))}
-                  </div>
-                )}
+                      {priceErr && <span className="w-full text-[10px] text-red-700">{priceErr}</span>}
+                    </form>
+                  ) : (
+                    <div className="mt-1 flex flex-wrap gap-1.5">
+                      {(["pushed_back", "re_priced", "accepted"] as const).map((o) => (
+                        <button
+                          key={o}
+                          onClick={() => {
+                            if (o === "re_priced") {
+                              setRepricing(a.termId);
+                              setPriceDraft("");
+                              setPriceErr(null);
+                              return;
+                            }
+                            resolveAlert(a, o);
+                          }}
+                          className="rounded-lg border border-red-300 bg-white px-2 py-1 text-[10px] font-medium text-red-800"
+                        >
+                          {o === "pushed_back" ? t("Pushed back") : o === "re_priced" ? t("Re-priced") : t("Accepted")}
+                        </button>
+                      ))}
+                    </div>
+                  ))}
               </li>
             ))}
           </ul>

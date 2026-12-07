@@ -126,6 +126,7 @@ export const ZH: Record<string, string> = {
   "New ask from the brand": "品牌提出新的要求",
   "New campaign name": "新合作名字",
   "New chat": "新聊天",
+  "New price (RM)": "新价钱（RM）",
   "New chats show up in your Inbox first. Nothing is read until you say yes to that chat.": "新聊天会先出现在收件箱。你对那个聊天点“是”之前，不会读取任何内容。",
   "New people from the apps you synced land here. Answer each one once: yes starts recording the deal, no and you won't see them again.": "你同步的 app 里有新的人联系你，会出现在这里。每个人只需回答一次：点“是”开始记录这个合作，点“否”之后不会再看到。",
   "No": "否",

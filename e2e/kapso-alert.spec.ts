@@ -155,3 +155,36 @@ test("c. a second signed event with a new ask shows the alert banner and the hom
     await expect(kapsoCard.getByText("1 open ask")).toBeVisible({ timeout: 5_000 });
   }).toPass({ timeout: 60_000 });
 });
+
+test("d. Re-priced asks for the new price; the ask is agreed and the latest price rises by it", async ({ page }) => {
+  await signIn(page);
+  await page.getByRole("link", { name: /Kapso Test Brand/ }).click();
+  await expect(page).toHaveURL(/\/deal\/.+/, { timeout: 30_000 });
+  const dealId = new URL(page.url()).pathname.split("/").pop() as string;
+  // c left the Douyin ask open
+  await expect(page.getByText("New ask from the brand")).toBeVisible({ timeout: 30_000 });
+
+  type Payload = {
+    latestPrice: { amount: number | null; total?: number | null } | null;
+    terms: Record<string, unknown>[];
+  };
+  const read = async () => (await (await page.request.get(`/api/deals/${dealId}`)).json()) as Payload;
+  const priceOf = (d: Payload) => Number(d.latestPrice?.total ?? d.latestPrice?.amount ?? 0);
+  const before = await read();
+  // without migration 0009 there is no addon column, so no add-on row is added
+  const hasAddonColumn = before.terms.length > 0 && "addon" in before.terms[0];
+
+  await page.getByRole("button", { name: "Re-priced" }).click();
+  const box = page.getByLabel("New price (RM)");
+  await expect(box).toBeVisible();
+  // an empty box is refused on the page
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(page.getByText("Enter the amount in numbers, e.g. 700")).toBeVisible();
+
+  await box.fill("150");
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(page.getByText("New ask from the brand")).toHaveCount(0, { timeout: 10_000 });
+
+  const after = await read();
+  expect(priceOf(after)).toBe(priceOf(before) + (hasAddonColumn ? 150 : 0));
+});

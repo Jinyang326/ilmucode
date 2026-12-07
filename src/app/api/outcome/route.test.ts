@@ -19,7 +19,9 @@ function fakeDb(termRows: Record<string, unknown>[], outcomeRows: Record<string,
   const seen = {
     updatedIds: null as string[] | null,
     update: null as Record<string, unknown> | null,
+    updates: [] as { update: Record<string, unknown>; ids: string[] }[],
     insertedOutcomes: [] as Record<string, unknown>[],
+    insertedTerms: [] as Record<string, unknown>[],
   };
   const db = {
     from: (table: string) => {
@@ -44,9 +46,14 @@ function fakeDb(termRows: Record<string, unknown>[], outcomeRows: Record<string,
           return {
             in: (_col: string, ids: string[]) => {
               seen.updatedIds = ids;
+              seen.updates.push({ update: u, ids });
               return { error: null };
             },
           };
+        },
+        insert: (rows: Record<string, unknown>[]) => {
+          seen.insertedTerms.push(...rows);
+          return Promise.resolve({ error: null });
         },
       };
     },
@@ -143,6 +150,91 @@ describe("POST /api/outcome", () => {
     mockLoadDeal.mockResolvedValue(access(db));
     const res = await POST(req({ dealId }) as never);
     expect(res.status).toBe(400);
+  });
+
+  it("re_priced without a new price is refused before anything is written", async () => {
+    const terms = [
+      { id: "t-story", kind: "deliverable", description: "1 extra story", status: "proposed", created_at: "2026-12-01T10:00:00Z" },
+    ];
+    const { db, seen } = fakeDb(terms);
+    mockLoadDeal.mockResolvedValue(access(db));
+    const res = await POST(
+      req({ dealId, flagKind: "new_deliverable", amountAtRisk: 0, outcome: "re_priced", termIds: ["t-story"] })
+    );
+    expect(res.status).toBe(400);
+    expect(((await res.json()) as { error: string }).error).toBe("A new price is required.");
+    expect(seen.insertedOutcomes).toHaveLength(0);
+    expect(seen.updates).toHaveLength(0);
+    expect(seen.insertedTerms).toHaveLength(0);
+  });
+
+  it("re_priced on an open fee ask sets its amount and agrees it, with no extra row", async () => {
+    const terms = [
+      { id: "t-fee", kind: "fee", description: "RM800 for 1 reel", status: "proposed", created_at: "2026-12-01T10:00:00Z" },
+    ];
+    const { db, seen } = fakeDb(terms);
+    mockLoadDeal.mockResolvedValue(access(db));
+    const res = await POST(
+      req({ dealId, flagKind: "fee_change", amountAtRisk: 900, outcome: "re_priced", newPrice: 900, termIds: ["t-fee"] })
+    );
+    expect(res.status).toBe(200);
+    expect(seen.updates).toHaveLength(1);
+    expect(seen.updates[0].ids).toEqual(["t-fee"]);
+    expect(seen.updates[0].update).toMatchObject({ status: "agreed", amount: 900, updated_by: "creator" });
+    expect(seen.insertedTerms).toHaveLength(0);
+  });
+
+  it("re_priced on another kind of ask agrees it and adds one agreed add-on fee row at the new price", async () => {
+    const terms = [
+      {
+        id: "t-story",
+        kind: "deliverable",
+        description: "1 extra story added for free",
+        status: "proposed",
+        created_at: "2026-12-01T10:00:00Z",
+        quote: "Can you also add 1 extra story for free?",
+        source_message_id: "m-5",
+      },
+    ];
+    const { db, seen } = fakeDb(terms);
+    mockLoadDeal.mockResolvedValue(access(db));
+    const res = await POST(
+      req({ dealId, flagKind: "new_deliverable", amountAtRisk: 150, outcome: "re_priced", newPrice: 150, termIds: ["t-story"] })
+    );
+    expect(res.status).toBe(200);
+    expect(seen.updates).toHaveLength(1);
+    expect(seen.updates[0].ids).toEqual(["t-story"]);
+    expect(seen.updates[0].update).toMatchObject({ status: "agreed" });
+    expect(seen.updates[0].update).not.toHaveProperty("amount");
+    expect(seen.insertedTerms).toEqual([
+      {
+        deal_id: dealId,
+        kind: "fee",
+        addon: true,
+        status: "agreed",
+        amount: 150,
+        description: "1 extra story added for free (re-priced)",
+        quote: "Can you also add 1 extra story for free?",
+        source_message_id: "m-5",
+        updated_by: "creator",
+      },
+    ]);
+    expect(((await res.json()) as { settled: number }).settled).toBe(1);
+  });
+
+  it("re_priced a second time on the same (now agreed) ask settles nothing and adds no row", async () => {
+    const terms = [
+      { id: "t-story", kind: "deliverable", description: "1 extra story added for free", status: "agreed", created_at: "2026-12-01T10:00:00Z" },
+    ];
+    const { db, seen } = fakeDb(terms);
+    mockLoadDeal.mockResolvedValue(access(db));
+    const res = await POST(
+      req({ dealId, flagKind: "new_deliverable", amountAtRisk: 150, outcome: "re_priced", newPrice: 150, termIds: ["t-story"] })
+    );
+    expect(res.status).toBe(200);
+    expect(((await res.json()) as { settled: number }).settled).toBe(0);
+    expect(seen.updates).toHaveLength(0);
+    expect(seen.insertedTerms).toHaveLength(0);
   });
 
   it("returns the loadDeal error response as is", async () => {
