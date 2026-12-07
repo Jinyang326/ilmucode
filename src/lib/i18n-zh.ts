@@ -203,6 +203,7 @@ export const ZH: Record<string, string> = {
   "reconnect it on the home page": "请到首页重新连接",
   "Recorded — {n} term(s) in your ledger now show this decision.": "已记录 — 账本里 {n} 个条款已更新为这个决定。",
   "Recorded.": "已记录。",
+  "Request failed ({n})": "请求失败（{n}）",
   "Recording into {name}.": "正在记录到 {name}。",
   "Recording…": "记录中…",
   "Remove “{label}” ({n} messages) and the terms taken from it? This cannot be undone.": "要删除“{label}”（{n} 条信息）和从中提取的条款吗？删除后无法恢复。",

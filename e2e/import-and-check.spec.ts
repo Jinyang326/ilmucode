@@ -62,6 +62,31 @@ test("b. edit a term, reload, the change is still there", async ({ page }) => {
   ).toBeVisible();
 });
 
+test("b2. a failed action shows the server's message on the page, not in a dialog", async ({ page }) => {
+  await signIn(page);
+  await page.goto(dealPath);
+  await expect(page.getByText("SampleBrand").first()).toBeVisible({ timeout: 30_000 });
+
+  // the rename request fails on the server; nothing is written
+  await page.route(/\/api\/deals\/[0-9a-f-]+$/, (route) =>
+    route.request().method() === "PATCH"
+      ? route.fulfill({ status: 500, contentType: "application/json", body: JSON.stringify({ error: "boom" }) })
+      : route.continue()
+  );
+  let dialogs = 0;
+  page.on("dialog", (d) => {
+    dialogs += 1;
+    d.dismiss();
+  });
+  await page.getByRole("button", { name: "Rename campaign" }).click();
+  await page.getByLabel("Campaign name").fill("SampleBrand renamed");
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+
+  await expect(page.getByRole("alert").filter({ hasText: "boom" })).toBeVisible();
+  expect(dialogs).toBe(0);
+  await page.unroute(/\/api\/deals\/[0-9a-f-]+$/);
+});
+
 test("c. delete the deal; it is gone from the home page list", async ({ page }) => {
   await signIn(page);
   await page.goto(dealPath);

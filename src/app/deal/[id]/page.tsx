@@ -141,11 +141,20 @@ export default function DealPage() {
     };
   }, [id, messageCount]);
 
-  /** Show the server's message (e.g. "the demo deal is read-only") instead of failing silently. */
+  /**
+   * Show the server's message (e.g. "the demo deal is read-only") on the
+   * page instead of in alert(): in-app browsers and embedded views can block
+   * alert(), and then a failed action would show nothing at all. A successful
+   * action clears the previous error.
+   */
+  const [actionError, setActionError] = useState<string | null>(null);
   async function reportError(res: Response): Promise<boolean> {
-    if (res.ok) return false;
+    if (res.ok) {
+      setActionError(null);
+      return false;
+    }
     const d = await res.json().catch(() => ({}));
-    alert(d.error ?? `Request failed (${res.status})`);
+    setActionError(d.error ?? t("Request failed ({n})", { n: res.status }));
     return true;
   }
 
@@ -264,6 +273,9 @@ export default function DealPage() {
       body: JSON.stringify({ kind: src.kind, ref: src.ref }),
     });
     if (await reportError(res)) return;
+    // the notes spoke about messages that are gone now
+    setOutcomeNote(null);
+    setScanNote(null);
     load();
   }
 
@@ -281,6 +293,8 @@ export default function DealPage() {
     if (await reportError(res)) return;
     setPicked(new Set());
     setChoosing(null);
+    setOutcomeNote(null);
+    setScanNote(null);
     load();
   }
 
@@ -407,6 +421,12 @@ export default function DealPage() {
         </p>
       )}
 
+      {actionError && (
+        <p role="alert" className="mt-3 rounded bg-red-50 px-2.5 py-1.5 text-[11px] leading-snug text-red-800">
+          {t(actionError)}
+        </p>
+      )}
+
       {data.alerts?.length > 0 && (
         <div className="mt-3 rounded-xl border-2 border-red-400 bg-red-50 px-3 py-2.5">
           <p className="text-[13px] font-semibold text-red-800">{t("New ask from the brand")}</p>
@@ -423,17 +443,20 @@ export default function DealPage() {
                     {a.previous.amount != null ? ` ${formatRM(a.previous.amount)}` : ""})
                   </span>
                 )}
-                <div className="mt-1 flex flex-wrap gap-1.5">
-                  {(["pushed_back", "re_priced", "accepted"] as const).map((o) => (
-                    <button
-                      key={o}
-                      onClick={() => resolveAlert(a, o)}
-                      className="rounded-lg border border-red-300 bg-white px-2 py-1 text-[10px] font-medium text-red-800"
-                    >
-                      {o === "pushed_back" ? t("Pushed back") : o === "re_priced" ? t("Re-priced") : t("Accepted")}
-                    </button>
-                  ))}
-                </div>
+                {/* the demo deal is read-only: no decision buttons to tap */}
+                {!data.deal.is_demo && (
+                  <div className="mt-1 flex flex-wrap gap-1.5">
+                    {(["pushed_back", "re_priced", "accepted"] as const).map((o) => (
+                      <button
+                        key={o}
+                        onClick={() => resolveAlert(a, o)}
+                        className="rounded-lg border border-red-300 bg-white px-2 py-1 text-[10px] font-medium text-red-800"
+                      >
+                        {o === "pushed_back" ? t("Pushed back") : o === "re_priced" ? t("Re-priced") : t("Accepted")}
+                      </button>
+                    ))}
+                  </div>
+                )}
               </li>
             ))}
           </ul>
