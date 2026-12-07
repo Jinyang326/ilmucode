@@ -10,7 +10,8 @@ import { rangeOf, type MoneyPreset } from "./money";
  *   campaign was created — inside a preset range from money.ts.
  * - Status: open / agreed / paid / needs attention (an open brand ask or a
  *   missing term).
- * - App: one app_source, or all.
+ * - App: one app_source, "other" (paste, screenshots, Xiaohongshu: every
+ *   source without its own chip), or all.
  */
 
 export type FilterCard = {
@@ -97,12 +98,32 @@ function matchesStatus(c: FilterCard, status: CampaignStatus): boolean {
   }
 }
 
+/** The apps with a chip of their own; "other" is every other source. */
+export const NAMED_APPS = ["instagram", "whatsapp", "wechat"] as const;
+
+function matchesApp(source: string, app: string): boolean {
+  const s = source.toLowerCase();
+  const a = app.toLowerCase();
+  if (a === "all") return true;
+  if (a === "other") return !(NAMED_APPS as readonly string[]).includes(s);
+  return s === a;
+}
+
+/**
+ * The app a campaign's badge shows: "screenshots" when every message came
+ * from screenshots (those campaigns are stored as "paste"), else its
+ * app_source.
+ */
+export function shownApp(appSource: string, messageSources: (string | null | undefined)[]): string {
+  return messageSources.length > 0 && messageSources.every((s) => s === "screenshots") ? "screenshots" : appSource;
+}
+
 export function filterCampaigns<T extends FilterCard>(cards: T[], f: CampaignFilter, now: Date = new Date()): T[] {
   const range = rangeOf(f.time as MoneyPreset, now);
   const out = cards.filter((c) => {
     if (!matchesSearch(c, f.q)) return false;
     if (!matchesStatus(c, f.status)) return false;
-    if (f.app !== "all" && c.app_source.toLowerCase() !== f.app.toLowerCase()) return false;
+    if (!matchesApp(c.app_source, f.app)) return false;
     if (range.from || range.to) {
       const at = lastActivity(c).getTime();
       if (range.from && at < range.from.getTime()) return false;

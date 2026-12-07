@@ -28,6 +28,7 @@ import {
   type CampaignSort,
   type CampaignStatus,
   type CampaignTime,
+  shownApp,
 } from "@/lib/campaignFilter";
 
 type Deal = {
@@ -49,6 +50,8 @@ type Card = Deal & {
   /** the latest price's sentAt (the message that named the price); null = none */
   agreedAt: string | null;
   messages: number;
+  /** the badge: "screenshots" when every message came from screenshots */
+  shownApp: string;
   from: string | null;
   to: string | null;
   missing: number;
@@ -196,6 +199,7 @@ export default function Home() {
               feeAgreed: false,
               agreedAt: null as string | null,
               messages: 0,
+              shownApp: deal.app_source,
               from: null,
               to: null,
               missing: 0,
@@ -227,6 +231,7 @@ export default function Home() {
               // inside moneyTotals
               agreedAt: latest?.sentAt ? latest.sentAt : null,
                 messages: (j.messages ?? []).length,
+                shownApp: shownApp(deal.app_source, ((j.messages ?? []) as { source?: string | null }[]).map((m) => m.source)),
                 from: dates[0] ?? null,
                 to: dates.length ? dates[dates.length - 1] : null,
                 missing: EXPECTED_KINDS.filter((k) => !terms.some((t) => t.kind === k)).length,
@@ -430,13 +435,23 @@ export default function Home() {
 
   return (
     <main className="mx-auto min-h-dvh max-w-md bg-[#FBFAF8] px-4 pb-24">
-      <header className="sticky top-0 z-10 -mx-4 flex items-center gap-2 border-b border-neutral-200 bg-white px-4 py-3">
+      <header className="sticky top-0 z-10 -mx-4 flex items-center gap-2 border-b border-neutral-200 bg-white px-4 py-1.5">
         <h1 className="flex-grow text-[17px] font-bold">BriefCheck</h1>
         {signedIn === true && (
-          <button onClick={signOut} className="text-[11px] text-neutral-700 underline">{t("Sign out")}</button>
+          <button
+            onClick={signOut}
+            className="-my-3 inline-flex min-h-11 min-w-11 items-center justify-center text-[11px] text-neutral-700 underline"
+          >
+            {t("Sign out")}
+          </button>
         )}
         {signedIn === false && (
-          <Link href="/login" className="text-[11px] font-medium text-neutral-900 underline">{t("Sign in")}</Link>
+          <Link
+            href="/login"
+            className="-my-3 inline-flex min-h-11 min-w-11 items-center justify-center text-[11px] font-medium text-neutral-900 underline"
+          >
+            {t("Sign in")}
+          </Link>
         )}
         <Link
           href="/inbox"
@@ -641,7 +656,7 @@ export default function Home() {
               aria-label={t("Search")}
               aria-expanded={searchOpen}
               title={t("Search")}
-              className={`relative flex h-7 w-7 items-center justify-center rounded-lg border ${
+              className={`relative flex h-11 w-11 items-center justify-center rounded-lg border ${
                 searchOpen || searching ? "border-neutral-900 bg-neutral-900 text-white" : "border-neutral-300 bg-white text-neutral-800"
               }`}
             >
@@ -659,7 +674,7 @@ export default function Home() {
               aria-label={t("Filter campaigns")}
               aria-expanded={filtersOpen}
               title={t("Filter campaigns")}
-              className={`relative flex h-7 w-7 items-center justify-center rounded-lg border ${
+              className={`relative flex h-11 w-11 items-center justify-center rounded-lg border ${
                 filtersOpen || filterChipsOn > 0 ? "border-neutral-900 bg-neutral-900 text-white" : "border-neutral-300 bg-white text-neutral-800"
               }`}
             >
@@ -675,7 +690,7 @@ export default function Home() {
           </>
         )}
         {signedIn === false ? (
-          <Link href="/login" className="rounded-lg bg-neutral-900 px-2.5 py-1 text-[11px] font-semibold text-white">
+          <Link href="/login" className="inline-flex min-h-11 items-center rounded-lg bg-neutral-900 px-3 text-[11px] font-semibold text-white">
             {t("+ Create campaign")}
           </Link>
         ) : (
@@ -684,7 +699,7 @@ export default function Home() {
               setCreating((v) => !v);
               setCreateError(null);
             }}
-            className="rounded-lg bg-neutral-900 px-2.5 py-1 text-[11px] font-semibold text-white"
+            className="inline-flex min-h-11 items-center rounded-lg bg-neutral-900 px-3 text-[11px] font-semibold text-white"
           >
             {t("+ Create campaign")}
           </button>
@@ -773,7 +788,7 @@ export default function Home() {
             </Chip>
             {FILTER_APPS.map((a) => (
               <Chip key={a.value} on={filter.app === a.value} onClick={() => setFilter({ ...filter, app: a.value })}>
-                {a.label}
+                {a.value === "other" ? t(a.label) : a.label}
               </Chip>
             ))}
           </FilterRow>
@@ -841,7 +856,7 @@ export default function Home() {
               </div>
               <div className="mt-1.5 flex items-center gap-1.5 text-[11px] text-neutral-700">
                 <span className="rounded bg-neutral-800 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wide text-white">
-                  {c.app_source}
+                  {c.shownApp === "screenshots" ? t("Screenshots") : c.app_source}
                 </span>
                 <span className="flex-grow truncate">
                   {t("{n} messages", { n: c.messages })}
@@ -912,11 +927,13 @@ export default function Home() {
   );
 }
 
-/** The app filter's chips, always these three; value is the stored app_source. */
+/** The app filter's chips: the three apps by their stored app_source, and
+ *  "other" for paste, screenshots and Xiaohongshu (see campaignFilter). */
 const FILTER_APPS = [
   { value: "instagram", label: "Instagram" },
   { value: "whatsapp", label: "WhatsApp" },
   { value: "wechat", label: "WeChat" },
+  { value: "other", label: "Other" },
 ] as const;
 
 function FilterRow({ label, children }: { label: string; children: React.ReactNode }) {

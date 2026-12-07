@@ -109,7 +109,7 @@ export function LangToggle() {
           key={l}
           onClick={() => setLang(l)}
           aria-pressed={lang === l}
-          className={`px-2 py-1 ${lang === l ? "bg-neutral-900 text-white" : "bg-white text-neutral-700"}`}
+          className={`inline-flex min-h-11 min-w-11 items-center justify-center px-2 ${lang === l ? "bg-neutral-900 text-white" : "bg-white text-neutral-700"}`}
         >
           {l === "en" ? "EN" : "中文"}
         </button>

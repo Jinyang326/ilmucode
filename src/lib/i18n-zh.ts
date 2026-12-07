@@ -301,6 +301,12 @@ export const ZH: Record<string, string> = {
   "{n} followers": "{n} 粉丝",
   "{n} gaps": "{n} 项缺漏",
   "{from} → {to} ({n} days with no messages)": "{from} → {to}（{n} 天没有信息）",
+  // labels for screen readers on the deal page (message picker, edit form)
+  "Select all messages": "选择全部信息",
+  "Select message from {sender}, {time}": "选择{sender}的信息，{time}",
+  "Term type": "条款类型",
+  "What was agreed": "谈好的内容",
+  "Amount in RM": "金额（RM）",
   "{n} message": "{n} 条信息",
   "{n} messages": "{n} 条信息",
   "{n} open ask": "{n} 个未回应要求",

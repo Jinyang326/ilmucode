@@ -3,6 +3,7 @@
 import SummaryBox, { type SummaryMentions } from "../../components/SummaryBox";
 import TermHint, { TERM_MEANING } from "../../components/TermHint";
 import { LangToggle, useLang } from "@/lib/i18n";
+import { shownApp } from "@/lib/campaignFilter";
 import { formatRM, parseAmountInput } from "@/lib/money";
 import { MAX_SCREENSHOTS, MAX_TOTAL_BASE64 } from "@/lib/screenshot";
 import { shrinkImage } from "@/lib/shrinkImage";
@@ -379,13 +380,15 @@ export default function DealPage() {
 
   return (
     <main className="mx-auto min-h-dvh max-w-md bg-[#FBFAF8] px-4 pb-24">
-      <header className="sticky top-0 z-10 -mx-4 flex items-center gap-2.5 border-b border-neutral-200 bg-white px-4 py-3">
-        <Link href="/" aria-label={t("Back to all campaigns")} className="shrink-0 text-neutral-900">
+      {/* below 480 px the name gets its own row (it may wrap), with Back, the
+          app badge, Delete and the language switch on the row above it */}
+      <header className="sticky top-0 z-10 -mx-4 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 border-b border-neutral-200 bg-white px-4 py-1.5">
+        <Link href="/" aria-label={t("Back to all campaigns")} className="-ml-3 inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center text-neutral-900">
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
             <path d="M15 18l-6-6 6-6" />
           </svg>
         </Link>
-        <span className="min-w-0 flex-grow">
+        <span className="order-last w-full min-w-0 pb-1.5 min-[480px]:order-none min-[480px]:w-auto min-[480px]:flex-1 min-[480px]:pb-0">
           {renaming ? (
             <form
               className="flex items-center gap-1.5"
@@ -408,7 +411,7 @@ export default function DealPage() {
             </form>
           ) : (
             <span className="flex items-center gap-1.5">
-              <span className="truncate text-[15px] font-semibold leading-tight">{data.deal.client_name}</span>
+              <h1 className="min-w-0 break-words text-[15px] font-semibold leading-tight min-[480px]:truncate">{data.deal.client_name}</h1>
               {!data.deal.is_demo && (
                 <button
                   onClick={() => {
@@ -416,7 +419,7 @@ export default function DealPage() {
                     setRenaming(true);
                   }}
                   aria-label={t("Rename campaign")}
-                  className="shrink-0 rounded p-0.5 text-neutral-700 hover:bg-neutral-100"
+                  className="-my-3 inline-flex h-11 w-11 shrink-0 items-center justify-center rounded text-neutral-700 hover:bg-neutral-100"
                 >
                   <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
                     <path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z" />
@@ -427,14 +430,17 @@ export default function DealPage() {
           )}
           <span className="block truncate text-[11px] text-neutral-700">{t("{n} messages", { n: data.messages.length })}</span>
         </span>
-        <span className="shrink-0 rounded bg-neutral-800 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wide text-white">
-          {data.deal.app_source}
+        <span className="ml-auto shrink-0 rounded bg-neutral-800 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wide text-white">
+          {(() => {
+            const app = shownApp(data.deal.app_source, data.messages.map((m) => m.source));
+            return app === "screenshots" ? t("Screenshots") : app;
+          })()}
         </span>
         {!data.deal.is_demo && (
           <button
             onClick={() => setAskDeal(true)}
             aria-expanded={askDeal}
-            className="shrink-0 rounded border border-red-200 px-2 py-1 text-[11px] text-red-600"
+            className="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded border border-red-200 px-3 text-[11px] text-red-600"
           >
             {t("Delete")}
           </button>
@@ -646,7 +652,7 @@ export default function DealPage() {
             <button
               onClick={() => setPaid(false)}
               disabled={savingPaid}
-              className="text-[11px] text-neutral-700 underline disabled:opacity-50"
+              className="-my-3 inline-flex min-h-11 min-w-11 items-center justify-center text-[11px] text-neutral-700 underline disabled:opacity-50"
             >
               {t("Undo")}
             </button>
@@ -768,7 +774,7 @@ export default function DealPage() {
                         setAskPicked(false);
                       }}
                       aria-expanded={isOpen}
-                      className="shrink-0 rounded-md border border-neutral-300 px-2 py-1 text-[11px] font-medium text-neutral-800"
+                      className="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-md border border-neutral-300 px-3 text-[11px] font-medium text-neutral-800"
                     >
                       {isOpen ? t("Close") : t("Choose")}
                     </button>
@@ -776,7 +782,7 @@ export default function DealPage() {
                       onClick={() => setAskRemove(key)}
                       aria-expanded={askRemove === key}
                       aria-label={t("Delete all of {label}", { label: srcLabel(src.label) })}
-                      className="shrink-0 rounded-md border border-red-200 px-2 py-1 text-[11px] font-medium text-red-700"
+                      className="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-md border border-red-200 px-3 text-[11px] font-medium text-red-700"
                     >
                       {t("Delete all")}
                     </button>
@@ -812,6 +818,7 @@ export default function DealPage() {
                         <label className="flex items-center gap-1.5 text-[11px] font-medium text-neutral-800">
                           <input
                             type="checkbox"
+                            aria-label={t("Select all messages")}
                             className="accent-neutral-900"
                             checked={inItem.length > 0 && inItem.every((m) => picked.has(m.id))}
                             onChange={(e) => setPicked(e.target.checked ? new Set(inItem.map((m) => m.id)) : new Set())}
@@ -855,6 +862,10 @@ export default function DealPage() {
                             <label className="flex cursor-pointer gap-2 rounded-md bg-white px-2 py-1.5">
                               <input
                                 type="checkbox"
+                                aria-label={t("Select message from {sender}, {time}", {
+                                  sender: m.sender === "creator" ? t("Me") : t("Client"),
+                                  time: date(m.sent_at, "dateTime"),
+                                })}
                                 className="mt-0.5 shrink-0 accent-neutral-900"
                                 checked={picked.has(m.id)}
                                 onChange={(e) => {
@@ -1028,7 +1039,12 @@ function TermCard({
           <span className="text-sm font-bold tabular-nums">{formatRM(Number(term.amount))}</span>
         )}
         {!demo && !editing && (
-          <button onClick={() => setEditing(true)} className="text-[11px] font-medium text-neutral-700 underline">{t("Edit")}</button>
+          <button
+            onClick={() => setEditing(true)}
+            className="-my-3 -mr-2 inline-flex min-h-11 min-w-11 items-center justify-center text-[11px] font-medium text-neutral-700 underline"
+          >
+            {t("Edit")}
+          </button>
         )}
       </div>
       {!editing ? (
@@ -1061,23 +1077,25 @@ function TermCard({
         </>
       ) : (
         <div className="mt-3 space-y-2">
-          <select value={kind} onChange={(e) => setKind(e.target.value)} className="w-full rounded-lg border p-2 text-sm">
+          <select value={kind} onChange={(e) => setKind(e.target.value)} aria-label={t("Term type")} className="w-full rounded-lg border p-2 text-sm">
             {KINDS.map((k) => <option key={k} value={k}>{TERM_MEANING[k] ? t(TERM_MEANING[k].label) : k}</option>)}
           </select>
           <input
             value={description}
             onChange={(e) => setDescription(e.target.value)}
+            aria-label={t("What was agreed")}
             className="w-full rounded-lg border p-2 text-sm"
             placeholder={t("what was agreed")}
           />
           <div className="flex gap-2">
-            <select value={status} onChange={(e) => setStatus(e.target.value as Term["status"])} className="flex-1 rounded-lg border p-2 text-sm">
+            <select value={status} onChange={(e) => setStatus(e.target.value as Term["status"])} aria-label={t("Status")} className="flex-1 rounded-lg border p-2 text-sm">
               {STATUSES.map((s) => <option key={s} value={s}>{t(STATUS_LABEL[s])}</option>)}
             </select>
             <input
               value={amount}
               onChange={(e) => setAmount(e.target.value)}
               inputMode="decimal"
+              aria-label={t("Amount in RM")}
               className="w-32 rounded-lg border p-2 text-sm"
               placeholder={t("RM (blank = none)")}
             />
