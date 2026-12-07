@@ -303,7 +303,7 @@ export default function ImportPage() {
           disabled={busy || !clientName || !chatText}
           className="w-full rounded-xl bg-neutral-900 p-4 font-semibold text-white disabled:opacity-40"
         >
-          {busy ? t("Reading the chat and building the ledger…") : t("Build the deal ledger")}
+          {busy ? t("Reading the chat and building the ledger…") : t("Build the campaign ledger")}
         </button>
       </div>
     </main>

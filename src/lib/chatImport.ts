@@ -331,18 +331,27 @@ export function coverageSummary(
   return { app, dates, count: messages.length };
 }
 
-/** Find month-scale holes in a deal's timeline (no messages for > 14 days inside an active deal). */
-export function coverageGaps(dates: string[]): string[] {
-  const gaps: string[] = [];
+export type CoverageGap = { from: string; to: string; days: number };
+
+/**
+ * Find month-scale holes in a deal's timeline (no messages for > 14 days
+ * inside an active deal), as data: the page words and dates them in the
+ * chosen language.
+ */
+export function coverageGapList(dates: string[]): CoverageGap[] {
+  const gaps: CoverageGap[] = [];
   for (let i = 1; i < dates.length; i++) {
     const prev = new Date(dates[i - 1]);
     const curr = new Date(dates[i]);
     const days = (curr.getTime() - prev.getTime()) / 86400000;
-    if (days > 14) {
-      gaps.push(`${dates[i - 1]} → ${dates[i]} (${Math.round(days)} days with no messages)`);
-    }
+    if (days > 14) gaps.push({ from: dates[i - 1], to: dates[i], days: Math.round(days) });
   }
   return gaps;
+}
+
+/** The same holes as English lines (kept for API callers that read `gaps`). */
+export function coverageGaps(dates: string[]): string[] {
+  return coverageGapList(dates).map((g) => `${g.from} → ${g.to} (${g.days} days with no messages)`);
 }
 
 /**

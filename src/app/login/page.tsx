@@ -76,7 +76,7 @@ export default function LoginPage() {
         <LangToggle />
       </div>
       <h1 className="mt-2 text-2xl font-bold">{t("Sign in")}</h1>
-      <p className="mt-1 text-sm text-neutral-700">{t("Your deals are private to your account.")}</p>
+      <p className="mt-1 text-sm text-neutral-700">{t("Your campaigns are private to your account.")}</p>
 
       <div className="mt-6 space-y-3">
         <button

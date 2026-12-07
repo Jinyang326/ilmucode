@@ -68,7 +68,7 @@ function activityAgo(iso: string | null | undefined, t: (en: string, vars?: Reco
   if (min < 60) return ` · ${t("last message {n} min ago", { n: min })}`;
   const h = Math.round(min / 60);
   if (h < 24) return ` · ${t("last message {n} h ago", { n: h })}`;
-  return ` · ${t("last message {date}", { date: new Date(iso).toLocaleDateString(undefined, { day: "numeric", month: "short" }) })}`;
+  return ` · ${t("last message {date}", { date: new Date(iso).toLocaleDateString("en-MY", { day: "numeric", month: "short" }) })}`;
 }
 
 /** Channel chips on the home inbox bar: shown only when that channel has
@@ -87,7 +87,7 @@ function syncedAgo(iso: string | null, t: (en: string, vars?: Record<string, str
   if (min < 60) return t("Synced {n} min ago", { n: min });
   const h = Math.round(min / 60);
   if (h < 24) return t("Synced {n} h ago", { n: h });
-  return t("Synced {date}", { date: new Date(iso).toLocaleDateString(undefined, { day: "numeric", month: "short" }) });
+  return t("Synced {date}", { date: new Date(iso).toLocaleDateString("en-MY", { day: "numeric", month: "short" }) });
 }
 
 /**

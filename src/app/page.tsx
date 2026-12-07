@@ -64,12 +64,8 @@ const asMoneyCard = (c: Card): MoneyCard => c;
 /** The term kinds a complete deal covers; what is absent is what costs creators. */
 const EXPECTED_KINDS = ["deliverable", "fee", "deadline", "revisions", "usage_rights", "payment_date"];
 
-function shortDate(iso: string) {
-  return new Date(iso).toLocaleDateString(undefined, { day: "numeric", month: "short" });
-}
-
 export default function Home() {
-  const { t } = useLang();
+  const { t, lang, date: shortDate } = useLang();
   const [cards, setCards] = useState<Card[]>([]);
   // the campaigns list has loaded (also when she has none) — the tour waits for it
   const [dealsLoaded, setDealsLoaded] = useState(false);
@@ -344,10 +340,10 @@ export default function Home() {
   // the chip labels a box or the donut title carries, e.g. "Received · Dec 2026"
   const rangeLabel =
     preset === "this_month"
-      ? t("{month} {year}", { month: now.toLocaleDateString(undefined, { month: "short" }), year: String(now.getFullYear()) })
+      ? t("{month} {year}", { month: now.toLocaleDateString(lang === "zh" ? "zh-CN" : "en-MY", { month: "short" }), year: String(now.getFullYear()) })
       : preset === "last_month"
         ? t("{month} {year}", {
-            month: new Date(now.getFullYear(), now.getMonth() - 1, 1).toLocaleDateString(undefined, { month: "short" }),
+            month: new Date(now.getFullYear(), now.getMonth() - 1, 1).toLocaleDateString(lang === "zh" ? "zh-CN" : "en-MY", { month: "short" }),
             year: String(new Date(now.getFullYear(), now.getMonth() - 1, 1).getFullYear()),
           })
         : preset === "last3"

@@ -16,7 +16,7 @@ test("demo deal: readable signed out by direct link, and read-only through the A
 
   await page.goto(`/deal/${demoId}`);
   await expect(page.getByText("GlowSkincare MY (SAMPLE)")).toBeVisible();
-  await expect(page.getByText("Sample data — this demo deal is labelled as sample and needs no login.")).toBeVisible();
+  await expect(page.getByText("Sample data — this demo campaign is labelled as sample and needs no login.")).toBeVisible();
 
   // the open ask is shown, but the demo is read-only: no decision buttons
   await expect(page.getByText("New ask from the brand")).toBeVisible();

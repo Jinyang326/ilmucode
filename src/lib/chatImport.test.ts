@@ -4,6 +4,7 @@ import {
   parseWeChatRecord,
   parsePlainText,
   coverageGaps,
+  coverageGapList,
   coverageSummary,
   chatDate,
 } from "./chatImport";
@@ -266,6 +267,14 @@ describe("parseWhatsApp — one date order and Malaysia times", () => {
     expect(coverageGaps(coverageSummary(messages, "whatsapp").dates)).toEqual([
       "2026-10-20 → 2026-11-15 (26 days with no messages)",
       "2026-11-15 → 2026-12-05 (20 days with no messages)",
+    ]);
+  });
+
+  it("gives the same holes as data, for the page to word in either language", () => {
+    const { messages } = parseWhatsApp(chat, "Mei");
+    expect(coverageGapList(coverageSummary(messages, "whatsapp").dates)).toEqual([
+      { from: "2026-10-20", to: "2026-11-15", days: 26 },
+      { from: "2026-11-15", to: "2026-12-05", days: 20 },
     ]);
   });
 

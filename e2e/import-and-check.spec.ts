@@ -22,7 +22,7 @@ test("a. import a pasted chat and land on the deal ledger", async ({ page }) => 
   await page.getByLabel("Where is this chat from?").selectOption("paste");
   await page.getByLabel("Your name in this chat").fill("Me");
   await page.getByLabel("Or paste the chat text").fill(chatText);
-  await page.getByRole("button", { name: "Build the deal ledger" }).click();
+  await page.getByRole("button", { name: "Build the campaign ledger" }).click();
 
   await expect(page).toHaveURL(/\/deal\/.+/, { timeout: 30_000 });
   dealPath = new URL(page.url()).pathname;
@@ -91,8 +91,10 @@ test("c. delete the deal; it is gone from the home page list", async ({ page }) 
   await signIn(page);
   await page.goto(dealPath);
 
-  page.once("dialog", (d) => d.accept());
+  // the question is asked on the page (Confirm / Cancel), not in a dialog
   await page.getByRole("button", { name: "Delete", exact: true }).click();
+  await expect(page.getByText("Delete this campaign and its chat? This cannot be undone.")).toBeVisible();
+  await page.getByRole("button", { name: "Confirm", exact: true }).click();
   await expect(page).toHaveURL(/\/$/);
   await expect(page.getByRole("heading", { name: "BriefCheck" })).toBeVisible();
   await expect(page.getByRole("link", { name: /SampleBrand/ })).toHaveCount(0);

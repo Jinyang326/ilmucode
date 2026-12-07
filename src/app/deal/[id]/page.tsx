@@ -61,7 +61,7 @@ type DealPayload = {
   } | null;
   /** what was added to this campaign, as deletable items */
   sources?: { kind: string; ref: string | null; count: number; first: string; last: string; label: string }[];
-  coverage: { app: string; dates: string[]; gaps: string[] };
+  coverage: { app: string; dates: string[]; gaps: string[]; gapList?: { from: string; to: string; days: number }[] };
 };
 
 type DealSummary = { summary: string | null; mentions?: SummaryMentions; agreed?: string[]; open?: string[] };
@@ -91,7 +91,7 @@ const STATUS_STYLE: Record<string, string> = {
 };
 
 export default function DealPage() {
-  const { t } = useLang();
+  const { t, date } = useLang();
   /** "Instagram chat with Glow" from the API, in the chosen language */
   const srcLabel = (label: string) => {
     const m = label.match(/^(\w+) chat with (.+)$/);
@@ -112,13 +112,13 @@ export default function DealPage() {
         const d = await r.json();
         if (!r.ok) {
           // someone else's deal, or a deal that no longer exists
-          setLoadError(r.status === 404 ? "This deal was not found, or it belongs to another account." : d.error);
+          setLoadError(r.status === 404 ? "This campaign was not found, or it belongs to another account." : d.error);
           return;
         }
         setData(d);
         setLoadVersion((v) => v + 1);
       })
-      .catch(() => setLoadError("Could not load this deal."));
+      .catch(() => setLoadError("Could not load this campaign."));
   }, [id]);
 
   useEffect(load, [load]);
@@ -283,15 +283,18 @@ export default function DealPage() {
     }
   }
 
+  // the three deletes ask on the page (Confirm / Cancel), like Mark as paid:
+  // in-app browsers can suppress confirm(), and then Delete did nothing
+  /** the item whose "Delete all" question is open */
+  const [askRemove, setAskRemove] = useState<string | null>(null);
   async function removeSource(src: { kind: string; ref: string | null; label: string; count: number }) {
-    const extra = src.kind === "chat" ? t(" New messages from this chat won't be added any more.") : "";
-    if (!confirm(t("Remove “{label}” ({n} messages) and the terms taken from it? This cannot be undone.", { label: srcLabel(src.label), n: src.count }) + extra)) return;
     const res = await fetch(`/api/deals/${id}/sources`, {
       method: "DELETE",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ kind: src.kind, ref: src.ref }),
     });
     if (await reportError(res)) return;
+    setAskRemove(null);
     // the notes spoke about messages that are gone now
     setOutcomeNote(null);
     setScanNote(null);
@@ -301,15 +304,16 @@ export default function DealPage() {
   // picking single messages to delete, inside one "In this campaign" item
   const [choosing, setChoosing] = useState<string | null>(null);
   const [picked, setPicked] = useState<Set<string>>(new Set());
+  const [askPicked, setAskPicked] = useState(false);
   async function deletePicked() {
     if (picked.size === 0) return;
-    if (!confirm(t("Delete {n} message(s) and the terms taken from them? This cannot be undone.", { n: picked.size }))) return;
     const res = await fetch(`/api/deals/${id}/messages`, {
       method: "DELETE",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ ids: [...picked] }),
     });
     if (await reportError(res)) return;
+    setAskPicked(false);
     setPicked(new Set());
     setChoosing(null);
     setOutcomeNote(null);
@@ -335,8 +339,8 @@ export default function DealPage() {
     load();
   }
 
+  const [askDeal, setAskDeal] = useState(false);
   async function removeDeal() {
-    if (!confirm(t("Delete this deal and its chat? This cannot be undone."))) return;
     const res = await fetch(`/api/deals/${id}/delete`, { method: "DELETE" });
     if (await reportError(res)) return;
     router.push("/");
@@ -345,11 +349,11 @@ export default function DealPage() {
   if (loadError)
     return (
       <main className="mx-auto max-w-md p-6 text-sm text-neutral-700">
-        <Link href="/" className="text-neutral-600">{t("← All deals")}</Link>
+        <Link href="/" className="text-neutral-600">{t("← All campaigns")}</Link>
         <p className="mt-4">{t(loadError)}</p>
       </main>
     );
-  if (!data) return <main className="mx-auto max-w-md p-6 text-neutral-600">{t("Loading deal…")}</main>;
+  if (!data) return <main className="mx-auto max-w-md p-6 text-neutral-600">{t("Loading campaign…")}</main>;
 
   const price = data.latestPrice;
   const priceAddons = price?.addons ?? [];
@@ -376,7 +380,7 @@ export default function DealPage() {
   return (
     <main className="mx-auto min-h-dvh max-w-md bg-[#FBFAF8] px-4 pb-24">
       <header className="sticky top-0 z-10 -mx-4 flex items-center gap-2.5 border-b border-neutral-200 bg-white px-4 py-3">
-        <Link href="/" aria-label={t("Back to all deals")} className="shrink-0 text-neutral-900">
+        <Link href="/" aria-label={t("Back to all campaigns")} className="shrink-0 text-neutral-900">
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
             <path d="M15 18l-6-6 6-6" />
           </svg>
@@ -427,16 +431,39 @@ export default function DealPage() {
           {data.deal.app_source}
         </span>
         {!data.deal.is_demo && (
-          <button onClick={removeDeal} className="shrink-0 rounded border border-red-200 px-2 py-1 text-[11px] text-red-600">
+          <button
+            onClick={() => setAskDeal(true)}
+            aria-expanded={askDeal}
+            className="shrink-0 rounded border border-red-200 px-2 py-1 text-[11px] text-red-600"
+          >
             {t("Delete")}
           </button>
         )}
         <LangToggle />
       </header>
 
+      {askDeal && (
+        <div role="group" aria-label={t("Delete")} className="mt-3 rounded-xl border border-red-200 bg-red-50 px-3 py-2.5">
+          <p className="text-[12px] font-medium leading-snug text-red-900">
+            {t("Delete this campaign and its chat? This cannot be undone.")}
+          </p>
+          <div className="mt-2 flex gap-2">
+            <button onClick={removeDeal} className="rounded-lg bg-red-600 px-3 py-1.5 text-[12px] font-semibold text-white">
+              {t("Confirm")}
+            </button>
+            <button
+              onClick={() => setAskDeal(false)}
+              className="rounded-lg border border-neutral-300 bg-white px-3 py-1.5 text-[12px] font-medium text-neutral-700"
+            >
+              {t("Cancel")}
+            </button>
+          </div>
+        </div>
+      )}
+
       {data.deal.is_demo && (
         <p className="mt-3 rounded bg-blue-50 px-2.5 py-1.5 text-[11px] leading-snug text-blue-800">
-          {t("Sample data — this demo deal is labelled as sample and needs no login.")}
+          {t("Sample data — this demo campaign is labelled as sample and needs no login.")}
         </p>
       )}
 
@@ -565,7 +592,7 @@ export default function DealPage() {
             {price.quote && (
               <p className="mt-1 text-[11px] leading-snug text-neutral-700">
                 &ldquo;{price.quote}&rdquo; ·{" "}
-                {new Date(price.sentAt).toLocaleDateString(undefined, { day: "numeric", month: "short" })}
+                {date(price.sentAt)}
               </p>
             )}
             {price.earlier.length > 0 && (
@@ -612,7 +639,7 @@ export default function DealPage() {
               {recordedPaidAmount != null
                 ? t("Paid {amount} · {date}", {
                     amount: formatRM(recordedPaidAmount),
-                    date: new Date(data.deal.paid_at).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" }),
+                    date: date(data.deal.paid_at, "long"),
                   })
                 : t("Paid · no amount recorded")}
             </span>
@@ -728,9 +755,9 @@ export default function DealPage() {
                       <span className="block truncate text-[12px] font-medium text-neutral-900">{srcLabel(src.label)}</span>
                       <span className="block text-[11px] text-neutral-700">
                         {t(src.count === 1 ? "{n} message" : "{n} messages", { n: src.count })} ·{" "}
-                        {new Date(src.first).toLocaleDateString(undefined, { day: "numeric", month: "short" })}
+                        {date(src.first)}
                         {src.first.slice(0, 10) !== src.last.slice(0, 10)
-                          ? ` – ${new Date(src.last).toLocaleDateString(undefined, { day: "numeric", month: "short" })}`
+                          ? ` – ${date(src.last)}`
                           : ""}
                       </span>
                     </span>
@@ -738,6 +765,7 @@ export default function DealPage() {
                       onClick={() => {
                         setChoosing(isOpen ? null : key);
                         setPicked(new Set());
+                        setAskPicked(false);
                       }}
                       aria-expanded={isOpen}
                       className="shrink-0 rounded-md border border-neutral-300 px-2 py-1 text-[11px] font-medium text-neutral-800"
@@ -745,13 +773,39 @@ export default function DealPage() {
                       {isOpen ? t("Close") : t("Choose")}
                     </button>
                     <button
-                      onClick={() => removeSource(src)}
+                      onClick={() => setAskRemove(key)}
+                      aria-expanded={askRemove === key}
                       aria-label={t("Delete all of {label}", { label: srcLabel(src.label) })}
                       className="shrink-0 rounded-md border border-red-200 px-2 py-1 text-[11px] font-medium text-red-700"
                     >
                       {t("Delete all")}
                     </button>
                   </div>
+                  {askRemove === key && (
+                    <div className="mt-2 rounded-lg border border-red-200 bg-red-50 p-2">
+                      <p className="text-[11px] font-medium leading-snug text-red-900">
+                        {t("Remove “{label}” ({n} messages) and the terms taken from it? This cannot be undone.", {
+                          label: srcLabel(src.label),
+                          n: src.count,
+                        })}
+                        {src.kind === "chat" ? t(" New messages from this chat won't be added any more.") : ""}
+                      </p>
+                      <div className="mt-1.5 flex gap-2">
+                        <button
+                          onClick={() => removeSource(src)}
+                          className="rounded-md bg-red-600 px-2.5 py-1 text-[11px] font-semibold text-white"
+                        >
+                          {t("Confirm")}
+                        </button>
+                        <button
+                          onClick={() => setAskRemove(null)}
+                          className="rounded-md border border-neutral-300 bg-white px-2.5 py-1 text-[11px] font-medium text-neutral-700"
+                        >
+                          {t("Cancel")}
+                        </button>
+                      </div>
+                    </div>
+                  )}
                   {isOpen && (
                     <div className="mt-2 rounded-lg border border-neutral-200 bg-[#FBFAF8] p-2">
                       <div className="flex items-center gap-2 pb-1.5">
@@ -766,13 +820,35 @@ export default function DealPage() {
                         </label>
                         <span className="flex-grow" />
                         <button
-                          onClick={deletePicked}
+                          onClick={() => setAskPicked(true)}
                           disabled={picked.size === 0}
+                          aria-expanded={askPicked}
                           className="rounded-md bg-red-600 px-2.5 py-1 text-[11px] font-semibold text-white disabled:opacity-40"
                         >
                           {t("Delete {n} selected", { n: picked.size > 0 ? picked.size : "" })}
                         </button>
                       </div>
+                      {askPicked && picked.size > 0 && (
+                        <div className="mb-1.5 rounded-md border border-red-200 bg-red-50 p-2">
+                          <p className="text-[11px] font-medium leading-snug text-red-900">
+                            {t("Delete {n} message(s) and the terms taken from them? This cannot be undone.", { n: picked.size })}
+                          </p>
+                          <div className="mt-1.5 flex gap-2">
+                            <button
+                              onClick={deletePicked}
+                              className="rounded-md bg-red-600 px-2.5 py-1 text-[11px] font-semibold text-white"
+                            >
+                              {t("Confirm")}
+                            </button>
+                            <button
+                              onClick={() => setAskPicked(false)}
+                              className="rounded-md border border-neutral-300 bg-white px-2.5 py-1 text-[11px] font-medium text-neutral-700"
+                            >
+                              {t("Cancel")}
+                            </button>
+                          </div>
+                        </div>
+                      )}
                       <ul className="max-h-72 space-y-1 overflow-y-auto">
                         {inItem.map((m) => (
                           <li key={m.id}>
@@ -791,12 +867,7 @@ export default function DealPage() {
                               <span className="min-w-0">
                                 <span className="block text-[10px] font-semibold uppercase tracking-wide text-neutral-700">
                                   {m.sender === "creator" ? t("Me") : t("Client")} ·{" "}
-                                  {new Date(m.sent_at).toLocaleString(undefined, {
-                                    day: "numeric",
-                                    month: "short",
-                                    hour: "2-digit",
-                                    minute: "2-digit",
-                                  })}
+                                  {date(m.sent_at, "dateTime")}
                                 </span>
                                 <span className="block whitespace-pre-wrap break-words text-[12px] leading-snug text-neutral-900">
                                   {m.body}
@@ -822,8 +893,12 @@ export default function DealPage() {
             <path d="M12 8v5M12 16.5v.01" />
           </svg>
           <span className="text-[11px] leading-snug text-amber-900">
-            {data.coverage.gaps.map((g) => <span key={g} className="block font-semibold">{g}</span>)}
-            <span className="mt-0.5 block">{t("Part of this deal may be on another app.")}</span>
+            {(data.coverage.gapList ?? []).map((g) => (
+              <span key={`${g.from}|${g.to}`} className="block font-semibold">
+                {t("{from} → {to} ({n} days with no messages)", { from: date(g.from, "long"), to: date(g.to, "long"), n: g.days })}
+              </span>
+            ))}
+            <span className="mt-0.5 block">{t("Part of this campaign may be on another app.")}</span>
           </span>
         </div>
       )}
@@ -899,7 +974,7 @@ function TermCard({
   demo: boolean;
   history: { id: string; description: string; amount: number | null }[];
 }) {
-  const { t } = useLang();
+  const { t, date } = useLang();
   const [editing, setEditing] = useState(false);
   const [kind, setKind] = useState(term.kind);
   const [description, setDescription] = useState(term.description);
@@ -978,7 +1053,7 @@ function TermCard({
                 “{term.quote}”
                 <br />
                 <span className="text-neutral-600">
-                  {term.messages.sender} · {new Date(term.messages.sent_at).toLocaleString()}
+                  {term.messages.sender} · {date(term.messages.sent_at, "dateTime")}
                 </span>
               </blockquote>
             </details>

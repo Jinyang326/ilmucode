@@ -373,8 +373,10 @@ function InboxBody() {
   const otherItems = consentItems.filter((i) => !i.likely);
   const noteItems = items.filter((i) => i.kind === "assign");
 
+  // asked on the page, not with confirm(): in-app browsers can suppress it
+  const [askNoAll, setAskNoAll] = useState(false);
   async function noToAll() {
-    if (!confirm(t("Say no to all {n} other chats? You won't see them again.", { n: otherItems.length }))) return;
+    setAskNoAll(false);
     setError(null);
     setBusyId("all");
     try {
@@ -658,7 +660,7 @@ function InboxBody() {
       </header>
 
       <p className="mt-3 text-[11px] leading-snug text-neutral-700">
-        {t("New people from the apps you synced land here. Answer each one once: yes starts recording the deal, no and you won't see them again.")}
+        {t("New people from the apps you synced land here. Answer each one once: yes starts recording the campaign, no and you won't see them again.")}
       </p>
 
       {!sample && prescreen !== null && (
@@ -807,15 +809,37 @@ function InboxBody() {
               {t("No brand signs on these. Brands sometimes write from a personal account or through an agent, so check before you say no.")}
             </p>
             <div className="space-y-1.5">{renderGrouped(otherItems)}</div>
-            {!sample && (
-              <button
-                onClick={noToAll}
-                disabled={busyId !== null}
-                className="mt-2 rounded-lg border border-neutral-300 bg-white px-3 py-1.5 text-[12px] font-semibold text-neutral-800 disabled:opacity-50"
-              >
-                {t("No to all {n}", { n: otherItems.length })}
-              </button>
-            )}
+            {!sample &&
+              (askNoAll ? (
+                <div className="mt-2 rounded-lg border border-neutral-300 bg-[#FBFAF8] p-2">
+                  <p className="text-[12px] font-medium leading-snug text-neutral-900">
+                    {t("Say no to all {n} other chats? You won't see them again.", { n: otherItems.length })}
+                  </p>
+                  <div className="mt-1.5 flex gap-2">
+                    <button
+                      onClick={noToAll}
+                      disabled={busyId !== null}
+                      className="rounded-lg bg-neutral-900 px-3 py-1.5 text-[12px] font-semibold text-white disabled:opacity-50"
+                    >
+                      {t("Confirm")}
+                    </button>
+                    <button
+                      onClick={() => setAskNoAll(false)}
+                      className="rounded-lg border border-neutral-300 bg-white px-3 py-1.5 text-[12px] font-medium text-neutral-700"
+                    >
+                      {t("Cancel")}
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <button
+                  onClick={() => setAskNoAll(true)}
+                  disabled={busyId !== null}
+                  className="mt-2 rounded-lg border border-neutral-300 bg-white px-3 py-1.5 text-[12px] font-semibold text-neutral-800 disabled:opacity-50"
+                >
+                  {t("No to all {n}", { n: otherItems.length })}
+                </button>
+              ))}
           </details>
         )}
 

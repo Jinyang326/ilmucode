@@ -15,7 +15,36 @@ export type Lang = "en" | "zh";
 const KEY = "briefcheck.lang";
 
 type Vars = Record<string, string | number>;
-type Ctx = { lang: Lang; setLang: (l: Lang) => void; t: (en: string, vars?: Vars) => string };
+/** short "20 Oct", long "7 Dec 2026", dateTime "15 Nov 2026, 3:25 pm" */
+export type DateStyle = "short" | "long" | "dateTime";
+type Ctx = {
+  lang: Lang;
+  setLang: (l: Lang) => void;
+  t: (en: string, vars?: Vars) => string;
+  date: (value: string | number | Date, style?: DateStyle) => string;
+};
+
+const DATE_OPTS: Record<DateStyle, Intl.DateTimeFormatOptions> = {
+  short: { day: "numeric", month: "short" },
+  long: { day: "numeric", month: "short", year: "numeric" },
+  dateTime: { day: "numeric", month: "short", year: "numeric", hour: "numeric", minute: "2-digit" },
+};
+
+/**
+ * The one date format of the app: day before month in English (en-MY) and
+ * the Chinese order in 中文 (zh-CN), never the US month/day/year. Times are
+ * shown in Malaysia time, the zone the chats are read in. A bare calendar
+ * date ("2026-10-20", e.g. a coverage gap) is shown as that date.
+ */
+export function formatDate(lang: Lang, value: string | number | Date, style: DateStyle = "short"): string {
+  const dateOnly = typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value);
+  const d = dateOnly ? new Date(`${value}T00:00:00Z`) : new Date(value);
+  if (Number.isNaN(d.getTime())) return String(value);
+  return d.toLocaleString(lang === "zh" ? "zh-CN" : "en-MY", {
+    ...DATE_OPTS[style],
+    timeZone: dateOnly ? "UTC" : "Asia/Kuala_Lumpur",
+  });
+}
 
 function fill(text: string, vars?: Vars): string {
   if (!vars) return text;
@@ -30,6 +59,7 @@ const LangContext = createContext<Ctx>({
   lang: "en",
   setLang: () => {},
   t: (en, vars) => fill(en, vars),
+  date: (value, style) => formatDate("en", value, style),
 });
 
 export function LangProvider({ children }: { children: ReactNode }) {
@@ -60,8 +90,9 @@ export function LangProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const t = useCallback((en: string, vars?: Vars) => translate(lang, en, vars), [lang]);
+  const date = useCallback((value: string | number | Date, style?: DateStyle) => formatDate(lang, value, style), [lang]);
 
-  return <LangContext.Provider value={{ lang, setLang, t }}>{children}</LangContext.Provider>;
+  return <LangContext.Provider value={{ lang, setLang, t, date }}>{children}</LangContext.Provider>;
 }
 
 export function useLang(): Ctx {
