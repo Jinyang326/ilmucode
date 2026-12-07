@@ -96,27 +96,42 @@ function syncedAgo(iso: string | null, t: (en: string, vars?: Record<string, str
  * instead of starting another. Sync now, connect and disconnect still make
  * their own requests.
  */
-let sharedSync: { at: number; promise: Promise<string | null> } | null = null;
-function backgroundSync(): Promise<string | null> {
+type SyncDone = { message: string | null; doneAt: number };
+let sharedSync: { at: number; promise: Promise<SyncDone> } | null = null;
+function backgroundSync(): Promise<SyncDone> {
   if (sharedSync && Date.now() - sharedSync.at < 60_000) return sharedSync.promise;
   const promise = fetch("/api/sync", { method: "POST" })
     .then((res) => syncErrorMessage(res))
-    .catch(() => null);
+    .catch(() => null)
+    // doneAt: the inbox read after this sync must start after it, and the
+    // mounts that wait on the same sync share that one read
+    .then((message) => ({ message, doneAt: Date.now() }));
   sharedSync = { at: Date.now(), promise };
   return promise;
 }
 
-/** GET /api/inbox requests in flight at the same moment are shared. */
-let inboxInFlight: Promise<{ status: number; body: unknown }> | null = null;
-function getInbox(): Promise<{ status: number; body: unknown }> {
-  if (!inboxInFlight) {
-    inboxInFlight = fetch("/api/inbox")
-      .then(async (res) => ({ status: res.status, body: await res.json().catch(() => ({})) }))
-      .finally(() => {
-        inboxInFlight = null;
-      });
+type InboxRead = { status: number; body: unknown };
+/**
+ * GET /api/inbox requests in flight at the same moment are shared, but only
+ * one that started at or after `notBefore`: after a sync, a connect or a
+ * disconnect the inbox is read again, never answered by a read that started
+ * before the change.
+ */
+let inboxInFlight: { at: number; promise: Promise<InboxRead> } | null = null;
+function getInbox(notBefore = 0): Promise<InboxRead> {
+  if (!inboxInFlight || inboxInFlight.at < notBefore) {
+    const entry: { at: number; promise: Promise<InboxRead> } = {
+      at: Date.now(),
+      promise: fetch("/api/inbox")
+        .then(async (res) => ({ status: res.status, body: await res.json().catch(() => ({})) }))
+        .catch(() => ({ status: 0, body: {} })),
+    };
+    inboxInFlight = entry;
+    entry.promise.then(() => {
+      if (inboxInFlight === entry) inboxInFlight = null;
+    });
   }
-  return inboxInFlight;
+  return inboxInFlight.promise;
 }
 
 const PROVIDERS = [
@@ -166,8 +181,13 @@ export default function Inbox({
     onConnectionsRef.current = onConnections;
   });
 
-  const load = useCallback(async () => {
-    const { status, body } = await getInbox();
+  // only the newest read is shown: an older one that lands later is stale
+  const loadSeq = useRef(0);
+  /** Read the inbox; pass Date.now() after a change so the read is a new one. */
+  const load = useCallback(async (notBefore = 0) => {
+    const seq = ++loadSeq.current;
+    const { status, body } = await getInbox(notBefore);
+    if (seq !== loadSeq.current) return;
     if (status === 401) return; // signed out: nothing to show
     if (status < 200 || status >= 300) {
       setError((body as { error?: string }).error ?? "could not load the inbox");
@@ -202,11 +222,10 @@ export default function Inbox({
     }
     // show the inbox at once; sync in the background (once per visit) and refresh after
     load();
-    backgroundSync()
-      .then((message) => {
-        if (message) setError(message);
-      })
-      .finally(() => load());
+    backgroundSync().then(({ message, doneAt }) => {
+      if (message) setError(message);
+      return load(doneAt);
+    });
   }, [signedIn, load]);
 
   useEffect(() => {
@@ -223,7 +242,7 @@ export default function Inbox({
       const res = await fetch("/api/sync", { method: "POST" });
       const message = await syncErrorMessage(res);
       if (message) setError(message);
-      await load();
+      await load(Date.now());
     } finally {
       setBusy(false);
     }
@@ -248,7 +267,7 @@ export default function Inbox({
       }
       setConfirmDisconnect(null);
       setDisconnectedNote(provider);
-      await load();
+      await load(Date.now());
     } finally {
       setBusy(false);
     }
@@ -289,7 +308,7 @@ export default function Inbox({
       if (r.connected) {
         // a number already connected in Kapso was picked up right away
         setConnectedNote("WhatsApp Business connected. New chats show up in your Inbox.");
-        await load();
+        await load(Date.now());
         return;
       }
       if (r.linkUrl) {
@@ -353,7 +372,7 @@ export default function Inbox({
         setWechatStatus("WeChat connected. Messages you send to your ClawBot will show up in your notes.");
         setWechatQr(null);
         setWechatVerifyCode(null);
-        await load();
+        await load(Date.now());
         return;
       }
       if (r?.status === "scaned_but_redirect" && r.redirectHost) {
