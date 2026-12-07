@@ -17,7 +17,8 @@ import { shortSender } from "@/lib/wechatGroups";
  * the connect buttons, the apps she synced and sync now; the Campaigns view
  * keeps only the inbox bar (channel chips and how many items are waiting).
  * The yes/no cards and the WeChat notes live on /inbox, not here. It calls
- * POST /api/sync once on load, then shows what /api/inbox returns.
+ * POST /api/sync once per visit (shared across tab switches for a minute),
+ * then shows what /api/inbox returns.
  */
 
 type InboxData = {
@@ -89,6 +90,35 @@ function syncedAgo(iso: string | null, t: (en: string, vars?: Record<string, str
   return t("Synced {date}", { date: new Date(iso).toLocaleDateString(undefined, { day: "numeric", month: "short" }) });
 }
 
+/**
+ * One background sync per home visit. The home page mounts this component
+ * again on every tab switch, so a sync started in the last minute is shared
+ * instead of starting another. Sync now, connect and disconnect still make
+ * their own requests.
+ */
+let sharedSync: { at: number; promise: Promise<string | null> } | null = null;
+function backgroundSync(): Promise<string | null> {
+  if (sharedSync && Date.now() - sharedSync.at < 60_000) return sharedSync.promise;
+  const promise = fetch("/api/sync", { method: "POST" })
+    .then((res) => syncErrorMessage(res))
+    .catch(() => null);
+  sharedSync = { at: Date.now(), promise };
+  return promise;
+}
+
+/** GET /api/inbox requests in flight at the same moment are shared. */
+let inboxInFlight: Promise<{ status: number; body: unknown }> | null = null;
+function getInbox(): Promise<{ status: number; body: unknown }> {
+  if (!inboxInFlight) {
+    inboxInFlight = fetch("/api/inbox")
+      .then(async (res) => ({ status: res.status, body: await res.json().catch(() => ({})) }))
+      .finally(() => {
+        inboxInFlight = null;
+      });
+  }
+  return inboxInFlight;
+}
+
 const PROVIDERS = [
   { key: "instagram", label: "Instagram", connect: "/api/connect/instagram/start" },
   { key: "whatsapp_business", label: "WhatsApp Business", connect: null },
@@ -129,18 +159,25 @@ export default function Inbox({
   const [skippedNote, setSkippedNote] = useState<string | null>(null);
   const [skippedCount, setSkippedCount] = useState(0);
 
+  // the parent passes a new function on every render; keeping it in a ref
+  // keeps load (and the first-load effect below) from re-running each time
+  const onConnectionsRef = useRef(onConnections);
+  useEffect(() => {
+    onConnectionsRef.current = onConnections;
+  });
+
   const load = useCallback(async () => {
-    const res = await fetch("/api/inbox");
-    if (res.status === 401) return; // signed out: nothing to show
-    if (!res.ok) {
-      setError((await res.json().catch(() => ({}))).error ?? "could not load the inbox");
+    const { status, body } = await getInbox();
+    if (status === 401) return; // signed out: nothing to show
+    if (status < 200 || status >= 300) {
+      setError((body as { error?: string }).error ?? "could not load the inbox");
       return;
     }
-    const body = (await res.json()) as InboxData;
-    setData(body);
+    const inbox = body as InboxData;
+    setData(inbox);
     // revoked rows (her disconnects) do not count as connected
-    onConnections?.(connectedCount(body.connections));
-  }, [onConnections]);
+    onConnectionsRef.current?.(connectedCount(inbox.connections));
+  }, []);
 
   useEffect(() => {
     if (!signedIn) return;
@@ -163,14 +200,12 @@ export default function Inbox({
     } else if (params.get("connect_failed") === "whatsapp") {
       setConnectError("WhatsApp Business didn't connect. Try again.");
     }
-    // show the inbox at once; sync in the background and refresh after
+    // show the inbox at once; sync in the background (once per visit) and refresh after
     load();
-    fetch("/api/sync", { method: "POST" })
-      .then(async (res) => {
-        const message = await syncErrorMessage(res);
+    backgroundSync()
+      .then((message) => {
         if (message) setError(message);
       })
-      .catch(() => {})
       .finally(() => load());
   }, [signedIn, load]);
 

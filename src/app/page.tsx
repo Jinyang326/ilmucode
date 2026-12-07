@@ -147,6 +147,23 @@ export default function Home() {
     if (hash === "#apps" || connectReturn) setView("apps");
   }, []);
 
+  // the tab also follows a hash change on an open page (a link to /#apps, the
+  // browser's Back); go() writes the hash with replaceState, which fires no
+  // hashchange, so this never loops
+  useEffect(() => {
+    function onHashChange() {
+      const hash = window.location.hash;
+      if (hash === "#money" || hash.startsWith("#money?")) {
+        setView("money");
+        setMoneyQuery({ ...parseMoneyHash(hash), q: "" });
+      } else {
+        setView(hash === "#apps" ? "apps" : "campaigns");
+      }
+    }
+    window.addEventListener("hashchange", onHashChange);
+    return () => window.removeEventListener("hashchange", onHashChange);
+  }, []);
+
   function go(next: "campaigns" | "apps" | "money") {
     setView(next);
     if (next === "money") {
@@ -461,6 +478,11 @@ export default function Home() {
                 <span className="shrink-0 text-[12px] font-semibold underline">{t("Start the tour")}</span>
               </button>
               <Inbox signedIn={signedIn === true} view="apps" onConnections={(n) => setConnectedCount(n)} />
+              <p className="mt-4 text-center text-[12px] text-neutral-600">
+                <Link href="/import" className="font-semibold text-neutral-900 underline">
+                  {t("No app to connect? Paste a chat or upload a WhatsApp export.")}
+                </Link>
+              </p>
             </>
           )}
         </>

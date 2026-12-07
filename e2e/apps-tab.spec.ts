@@ -69,3 +69,61 @@ test("d. the Get started tab opens the tour; it pages through five steps and end
   await expect(page.getByRole("dialog")).toHaveCount(0);
   await expect(page.getByText("Instagram", { exact: true })).toBeVisible({ timeout: 30_000 });
 });
+
+test("e. one home load makes one sync and at most two inbox requests; tab switches add no sync", async ({ page }) => {
+  await signIn(page);
+  // let signIn's own home load finish before counting
+  await page.waitForLoadState("networkidle");
+  const counts = { sync: 0, inbox: 0 };
+  page.on("request", (r) => {
+    const path = new URL(r.url()).pathname;
+    if (path === "/api/sync" && r.method() === "POST") counts.sync += 1;
+    if (path === "/api/inbox" && r.method() === "GET") counts.inbox += 1;
+  });
+  await page.goto("/");
+  await expect(page.getByText("Inbox — nothing waiting").or(page.getByText(/waiting in your inbox/))).toBeVisible({
+    timeout: 30_000,
+  });
+  await page.waitForLoadState("networkidle");
+  expect(counts.sync).toBe(1);
+  expect(counts.inbox).toBeLessThanOrEqual(2);
+
+  // switching tabs remounts the inbox block, but the visit's sync is shared
+  await page.getByRole("navigation").getByRole("button", { name: "Get started" }).click();
+  await expect(page.getByText("Instagram", { exact: true })).toBeVisible({ timeout: 30_000 });
+  await page.getByRole("navigation").getByRole("button", { name: "Campaigns" }).click();
+  await page.waitForLoadState("networkidle");
+  expect(counts.sync).toBe(1);
+});
+
+test("f. a hash change on an open home page switches the tab", async ({ page }) => {
+  await signIn(page);
+  await page.evaluate(() => {
+    window.location.hash = "#apps";
+  });
+  await expect(page.getByText("Instagram", { exact: true })).toBeVisible({ timeout: 30_000 });
+  await page.evaluate(() => {
+    window.location.hash = "#money";
+  });
+  await expect(page.getByRole("button", { name: /^Received/ })).toBeVisible({ timeout: 30_000 });
+  await page.evaluate(() => {
+    window.location.hash = "";
+  });
+  await expect(page.getByRole("button", { name: "+ Create campaign" })).toBeVisible({ timeout: 30_000 });
+});
+
+test("g. Get started links to /import, which has a back link and the language switch", async ({ page }) => {
+  await signIn(page);
+  await page.getByRole("navigation").getByRole("button", { name: "Get started" }).click();
+  await page.getByRole("link", { name: "No app to connect? Paste a chat or upload a WhatsApp export." }).click();
+  await expect(page).toHaveURL(/\/import$/, { timeout: 30_000 });
+  await expect(page.getByRole("heading", { name: "Import a chat" })).toBeVisible();
+
+  await page.getByRole("button", { name: "中文" }).click();
+  await expect(page.getByRole("heading", { name: "导入聊天" })).toBeVisible();
+  await page.getByRole("button", { name: "EN" }).click();
+  await expect(page.getByRole("heading", { name: "Import a chat" })).toBeVisible();
+
+  await page.getByRole("link", { name: "Back to campaigns" }).click();
+  await expect(page).toHaveURL(/127\.0\.0\.1:3100\/$/, { timeout: 30_000 });
+});

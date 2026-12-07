@@ -824,7 +824,7 @@ function InboxBody() {
             <p className="text-[12px] text-neutral-600">{data || sample ? t("Nothing waiting.") : t("Loading…")}</p>
             {data && synced.length === 0 && (
               <p className="mt-1 text-[11px] leading-snug text-neutral-600">
-                {t("No apps synced yet.")} <Link href="/" className="font-medium text-neutral-900 underline">{t("Connect one on the home page")}</Link>.
+                {t("No apps synced yet.")} <Link href="/#apps" className="font-medium text-neutral-900 underline">{t("Connect one on the home page")}</Link>.
               </p>
             )}
             <Link href="/inbox?sample=1" className="mt-2 inline-block text-[11px] font-medium text-neutral-900 underline">

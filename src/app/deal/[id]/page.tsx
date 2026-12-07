@@ -102,6 +102,9 @@ export default function DealPage() {
   const [data, setData] = useState<DealPayload | null>(null);
 
   const [loadError, setLoadError] = useState<string | null>(null);
+  // bumped on every successful load, so the summary's Agreed / Still open
+  // lists (built from the ledger) follow an edit, an outcome or a delete
+  const [loadVersion, setLoadVersion] = useState(0);
 
   const load = useCallback(() => {
     fetch(`/api/deals/${id}`)
@@ -113,6 +116,7 @@ export default function DealPage() {
           return;
         }
         setData(d);
+        setLoadVersion((v) => v + 1);
       })
       .catch(() => setLoadError("Could not load this deal."));
   }, [id]);
@@ -139,7 +143,7 @@ export default function DealPage() {
     return () => {
       cancelled = true;
     };
-  }, [id, messageCount]);
+  }, [id, messageCount, loadVersion]);
 
   /**
    * Show the server's message (e.g. "the demo deal is read-only") on the
