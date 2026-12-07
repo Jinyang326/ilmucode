@@ -19,6 +19,32 @@ export type ParsedMessage = {
 // invisible marks WhatsApp puts at line starts (LRM/RLM/BOM/directionality)
 const LEADING_MARKS = /^[\u200E\u200F\uFEFF\u202A-\u202E]+/;
 
+// Chat times are wall-clock times in Malaysia (UTC+8) no matter where the app
+// runs — Vercel is UTC, so a 3:25 PM message must not become 11:25 PM. The
+// offset also reads a message's calendar date back in the chat's zone.
+export const CHAT_TZ_OFFSET_MINUTES = 480;
+
+// build the instant of a Malaysia wall-clock time, zone-independent
+const fromChatWallClock = (
+  year: number,
+  month: number,
+  day: number,
+  hour: number,
+  minute: number,
+  second = 0
+): Date =>
+  new Date(
+    Date.UTC(year, month - 1, day, hour, minute, second) -
+      CHAT_TZ_OFFSET_MINUTES * 60_000
+  );
+
+/** The calendar date of a chat message in the chat's zone (Malaysia), YYYY-MM-DD. */
+export function chatDate(d: Date): string {
+  return new Date(d.getTime() + CHAT_TZ_OFFSET_MINUTES * 60_000)
+    .toISOString()
+    .slice(0, 10);
+}
+
 // date and time at the start of the line, then an optional "-" separator;
 // the sender and body follow. Chinese time markers sit right before the hour,
 // AM/PM after it. Chinese-locale exports use 年/月/日 as separators
@@ -58,6 +84,23 @@ export function parseWhatsApp(
   const systemLines: string[] = [];
   const senders: string[] = [];
   let current: ParsedMessage | null = null;
+
+  // One day/month order for the whole chat: choosing per line lets a chat
+  // mix both orders and reorder its timeline (12/05 read as 12 May lands
+  // before 11/15). Any line whose first field is above 12 proves day-first,
+  // any line whose second field is above 12 proves month-first; no evidence
+  // defaults to day-first (Malaysian exports), evidence for both keeps the
+  // per-line rule. Year-first lines (4-digit first field) carry no evidence.
+  let dayFirstEvidence = false;
+  let monthFirstEvidence = false;
+  for (const rawLine of lines) {
+    const m = rawLine.replace(LEADING_MARKS, "").match(DATE_PREFIX);
+    if (!m || m[1].length === 4) continue;
+    if (parseInt(m[1], 10) > 12) dayFirstEvidence = true;
+    if (parseInt(m[2], 10) > 12) monthFirstEvidence = true;
+  }
+  const orderPerLine = dayFirstEvidence && monthFirstEvidence;
+  const chatIsDayFirst = !monthFirstEvidence;
 
   for (const rawLine of lines) {
     const line = rawLine.replace(LEADING_MARKS, "");
@@ -103,9 +146,10 @@ export function parseWhatsApp(
       day = parseInt(d3, 10);
     } else {
       // DD/MM/YY vs MM/DD/YY — Malaysian exports are DD/MM/YY
-      // but iOS exports MM/DD/YY; decide by which field can be a month
-      if (month > 12) {
-        // d2 was really the day (iOS exports MM/DD/YY)
+      // but iOS exports MM/DD/YY; one order for the whole chat, and only a
+      // chat with evidence for both falls back to deciding line by line
+      const lineIsDayFirst = orderPerLine ? !(month > 12) : chatIsDayFirst;
+      if (!lineIsDayFirst) {
         const tmp = day; day = month; month = tmp;
       }
       if (year < 100) year += 2000;
@@ -128,7 +172,7 @@ export function parseWhatsApp(
     } else if ((cn || ap) && hour === 12) {
       hour = 0;
     }
-    const sentAt = new Date(year, month - 1, day, hour, parseInt(mm, 10), ss ? parseInt(ss, 10) : 0);
+    const sentAt = fromChatWallClock(year, month, day, hour, parseInt(mm, 10), ss ? parseInt(ss, 10) : 0);
 
     const senderName = senderPart.trim();
     if (!senders.includes(senderName)) senders.push(senderName);
@@ -177,7 +221,14 @@ export function parseWeChatRecord(
   const timeOf = (line: string): Date => {
     const m = line.match(WECHAT_TIME)!;
     const year = m[1] ? parseInt(m[1], 10) : yearHint;
-    return new Date(year, parseInt(m[2], 10) - 1, parseInt(m[3], 10), parseInt(m[4], 10), parseInt(m[5], 10), m[6] ? parseInt(m[6], 10) : 0);
+    return fromChatWallClock(
+      year,
+      parseInt(m[2], 10),
+      parseInt(m[3], 10),
+      parseInt(m[4], 10),
+      parseInt(m[5], 10),
+      m[6] ? parseInt(m[6], 10) : 0
+    );
   };
 
   type Block = { name: string; at: Date; body: string; outer: string | null };
@@ -275,7 +326,8 @@ export function coverageSummary(
   messages: { sentAt: Date }[],
   app: string
 ): CoverageGroup {
-  const dates = [...new Set(messages.map((m) => m.sentAt.toISOString().slice(0, 10)))].sort();
+  // the chat's calendar date (Malaysia zone), not the server's UTC date
+  const dates = [...new Set(messages.map((m) => chatDate(m.sentAt)))].sort();
   return { app, dates, count: messages.length };
 }
 

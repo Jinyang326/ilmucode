@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { coverageGaps } from "@/lib/chatImport";
+import { coverageGaps, chatDate } from "@/lib/chatImport";
 import { loadDeal } from "@/lib/dealAccess";
 import { priceOfTerms } from "@/lib/dealPrice";
 import { alertsForRows } from "@/lib/alerts";
@@ -113,8 +113,9 @@ export async function GET(
                 : "Earlier messages",
     }));
 
+    // coverage dates in the chat's zone, not the server's UTC date
     const dates = [
-      ...new Set((messages.data ?? []).map((m) => m.sent_at.slice(0, 10))),
+      ...new Set((messages.data ?? []).map((m) => chatDate(new Date(m.sent_at)))),
     ].sort();
 
     return NextResponse.json({
