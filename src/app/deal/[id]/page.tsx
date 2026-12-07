@@ -834,9 +834,13 @@ export default function DealPage() {
             const agreed = data.terms.filter((t) => t.status === "agreed");
             const pending = data.terms.filter((t) => t.status === "proposed" || t.status === "unclear");
             const rejected = data.terms.filter((t) => t.status === "rejected");
-            const Group = ({ title, items, tone }: { title: string; items: Term[]; tone: string }) => (
+            // a plain function call, not a component: a component defined
+            // in here is a new type on every render, so React would remount
+            // every TermCard (and close an open Edit form) whenever the page
+            // re-renders, e.g. when the summary arrives
+            const group = (key: string, title: string, items: Term[], tone: string) =>
               items.length === 0 ? null : (
-                <div>
+                <div key={key}>
                   <h3 className={`text-[11px] font-bold uppercase tracking-wide ${tone}`}>
                     {title} · {items.length}
                   </h3>
@@ -844,13 +848,12 @@ export default function DealPage() {
                     {items.map((t) => <TermCard key={t.id} term={t} dealId={id} onSaved={load} demo={data.deal.is_demo} history={data.termHistory?.[t.id] ?? []} />)}
                   </div>
                 </div>
-              )
-            );
+              );
             return (
               <>
-                <Group title={t("Agreed")} items={agreed} tone="text-green-700" />
-                <Group title={t("Pending")} items={pending} tone="text-amber-700" />
-                <Group title={t("Declined")} items={rejected} tone="text-neutral-700" />
+                {group("agreed", t("Agreed"), agreed, "text-green-700")}
+                {group("pending", t("Pending"), pending, "text-amber-700")}
+                {group("declined", t("Declined"), rejected, "text-neutral-700")}
                 {data.terms.length === 0 && (
                   <p className="rounded-xl border border-dashed p-6 text-center text-sm text-neutral-600">
                     {t("No terms extracted yet.")}

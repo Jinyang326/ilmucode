@@ -119,9 +119,9 @@ test("g. Get started links to /import, which has a back link and the language sw
   await expect(page).toHaveURL(/\/import$/, { timeout: 30_000 });
   await expect(page.getByRole("heading", { name: "Import a chat" })).toBeVisible();
 
-  await page.getByRole("button", { name: "中文" }).click();
+  await page.getByRole("button", { name: "中文", exact: true }).click();
   await expect(page.getByRole("heading", { name: "导入聊天" })).toBeVisible();
-  await page.getByRole("button", { name: "EN" }).click();
+  await page.getByRole("button", { name: "EN", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Import a chat" })).toBeVisible();
 
   await page.getByRole("link", { name: "Back to campaigns" }).click();
