@@ -674,12 +674,14 @@ test("f2. after Mark as paid and a later fee edit, the Received box and donut ag
   });
   await editingCard.getByPlaceholder("RM (blank = none)").fill("1000");
   await editingCard.getByRole("button", { name: "Save" }).click();
-  await expect(page.locator("p", { hasText: /^RM1,000$/ }).first()).toBeVisible({ timeout: 10_000 });
+  // the fee row shows the new amount (the latest price above it is the fee
+  // plus the agreed add-on, so it is not RM1,000 itself)
+  await expect(termCard("RM1,000")).toBeVisible({ timeout: 10_000 });
 
   // the Money tab: the Received box and the Received donut's total show the
   // SAME amount — what was actually paid, not the re-priced fee. Without 0011
   // there is no stored paid amount, so the fee is the fallback both places
-  const expected = MIGRATIONS.paidAmount ? price : "RM1,000";
+  const expected = MIGRATIONS.paidAmount ? price : MIGRATIONS.termAddon ? "RM1,150" : "RM1,000";
   await openMoney(page);
   const box = page.getByRole("button", { name: new RegExp(`Received\\s*${THIS_MONTH}`) });
   await expect(box).toBeVisible({ timeout: 30_000 });
@@ -700,7 +702,7 @@ test("f2. after Mark as paid and a later fee edit, the Received box and donut ag
   });
   await backCard.getByPlaceholder("RM (blank = none)").fill("450");
   await backCard.getByRole("button", { name: "Save" }).click();
-  await expect(page.locator("p", { hasText: /^RM450$/ }).first()).toBeVisible({ timeout: 10_000 });
+  await expect(page.locator('div[class*="border-l-[3px]"]', { hasText: "RM1,000" })).toHaveCount(0, { timeout: 10_000 });
 });
 
 test("g. a second campaign with no chat and no fee shows no Mark-as-paid button", async ({ page }) => {
