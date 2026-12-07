@@ -33,7 +33,7 @@ test("a. #apps opens the Apps tab with the three connection cards; Campaigns kee
   await expect(page.getByRole("button", { name: "Connect", exact: true })).toHaveCount(2);
 
   // the Campaigns tab shows the inbox bar, not the connection cards
-  await page.getByRole("button", { name: "Campaigns" }).click();
+  await page.getByRole("button", { name: "Campaigns", exact: true }).click();
   await expect(page.getByText("Inbox — nothing waiting").or(page.getByText(/waiting in your inbox/))).toBeVisible({
     timeout: 30_000,
   });
