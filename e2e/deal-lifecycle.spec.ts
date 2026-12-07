@@ -443,8 +443,11 @@ test("c2. editing the fee: 'abc' is refused with no request; RM700 reads and sav
   await expect(page).toHaveURL(/\/deal\/.+/, { timeout: 30_000 });
 
   // open Edit on the agreed fee row; every patch to a term is a PATCH, so
-  // refusing "abc" means none may leave the browser
-  const feeCard = page.locator("div.rounded-lg", { hasText: "RM450 fee" }).first();
+  // refusing "abc" means none may leave the browser. A term card has the
+  // coloured left border; the latest-price block above it also reads
+  // "RM450 fee" but has no Edit button
+  const termCard = (text: string) => page.locator('div[class*="border-l-[3px]"]', { hasText: text }).first();
+  const feeCard = termCard("RM450 fee");
   await expect(feeCard).toBeVisible({ timeout: 30_000 });
   await feeCard.getByRole("button", { name: "Edit" }).click();
   const editingCard = page.locator("div.rounded-lg.border").filter({
@@ -465,16 +468,17 @@ test("c2. editing the fee: 'abc' is refused with no request; RM700 reads and sav
   // "RM450 fee", and the latest-price block shows both too)
   await editingCard.getByPlaceholder("RM (blank = none)").fill("RM700");
   await editingCard.getByRole("button", { name: "Save" }).click();
-  await expect(page.locator("p", { hasText: /^RM700$/ }).first()).toBeVisible({ timeout: 10_000 });
+  await expect(termCard("RM700")).toBeVisible({ timeout: 10_000 });
 
   // put the story's price back, so the later tests keep their figures
-  const back = page.locator("div.rounded-lg.border", { hasText: "RM700" }).first();
+  const back = termCard("RM700");
   await back.getByRole("button", { name: "Edit" }).click();
   const backCard = page.locator("div.rounded-lg.border").filter({
     has: page.getByRole("button", { name: "Save" }),
   });
   await backCard.getByPlaceholder("RM (blank = none)").fill("450");
   await backCard.getByRole("button", { name: "Save" }).click();
+  await expect(page.locator('div[class*="border-l-[3px]"]', { hasText: "RM700" })).toHaveCount(0, { timeout: 10_000 });
   await expect(page.locator("p", { hasText: /^RM450$/ }).first()).toBeVisible({ timeout: 10_000 });
 });
 
