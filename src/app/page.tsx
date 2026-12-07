@@ -8,6 +8,8 @@ import Tutorial, { markTourSeen, shouldAutoOpenTour } from "./components/Tutoria
 import MoneyDonut, { type DonutSlice } from "./components/MoneyDonut";
 import {
   moneyTotals,
+  donutAmounts,
+  formatRM,
   parseMoneyHash,
   rangeOf,
   MONEY_PRESETS,
@@ -61,10 +63,6 @@ const asMoneyCard = (c: Card): MoneyCard => c;
 
 /** The term kinds a complete deal covers; what is absent is what costs creators. */
 const EXPECTED_KINDS = ["deliverable", "fee", "deadline", "revisions", "usage_rights", "payment_date"];
-
-function rm(n: number) {
-  return "RM" + (Number.isInteger(n) ? n.toFixed(0) : n.toFixed(2));
-}
 
 function shortDate(iso: string) {
   return new Date(iso).toLocaleDateString(undefined, { day: "numeric", month: "short" });
@@ -367,13 +365,20 @@ export default function Home() {
       .slice(0, SERIES.length)
       .map((c, i) => [c.id, SERIES[i]])
   );
-  const toSlices = (list: MoneyCard[], note?: (c: MoneyCard) => string | undefined): DonutSlice[] => {
+  // the donut slices come from donutAmounts, the same maths as the metric
+  // boxes — a paid campaign's slice follows the stored paid amount
+  const toSlices = (
+    list: MoneyCard[],
+    metric: "received" | "agreed" | "expected",
+    note?: (c: MoneyCard) => string | undefined
+  ): DonutSlice[] => {
+    const amounts = new Map(donutAmounts(list, metric).map((x) => [x.id, x.amount]));
     const own = list.filter((c) => colourOf.has(c.id));
     const rest = list.filter((c) => !colourOf.has(c.id));
     const slices: DonutSlice[] = own.map((c) => ({
       key: c.id,
       label: c.client_name,
-      amount: c.fee ?? 0,
+      amount: amounts.get(c.id) ?? 0,
       colour: colourOf.get(c.id) as string,
       note: note?.(c),
     }));
@@ -381,7 +386,7 @@ export default function Home() {
       slices.push({
         key: "other",
         label: t("Other ({n})", { n: rest.length }),
-        amount: rest.reduce((s, c) => s + (c.fee ?? 0), 0),
+        amount: donutAmounts(rest, metric).reduce((s, x) => s + x.amount, 0),
         colour: "#a3a3a3",
       });
     }
@@ -391,7 +396,7 @@ export default function Home() {
     metric === "received"
       ? {
           title: t("Received · {range} · by campaign", { range: rangeLabel }),
-          slices: toSlices(totals.receivedCards, (c) =>
+          slices: toSlices(totals.receivedCards, "received", (c) =>
             t("Paid {date}", { date: shortDate((c.paidAt ?? c.created_at) as string) })
           ),
           empty: t("Nothing marked as paid in this range. Open a campaign and tap “Mark as paid” when the brand pays."),
@@ -399,12 +404,12 @@ export default function Home() {
       : metric === "agreed"
         ? {
             title: t("Agreed · {range} · by campaign", { range: rangeLabel }),
-            slices: toSlices(totals.agreedCards),
+            slices: toSlices(totals.agreedCards, "agreed"),
             empty: t("Nothing agreed in this range."),
           }
         : {
             title: t("Expected later · by campaign"),
-            slices: toSlices(totals.expectedLaterCards, (c) =>
+            slices: toSlices(totals.expectedLaterCards, "expected", (c) =>
               c.feeAgreed ? t("Agreed — not paid yet") : t("Still negotiating")
             ),
             empty: t("No fee is waiting to come in. A campaign shows here once its chat names a fee."),
@@ -528,9 +533,9 @@ export default function Home() {
           <section className="mt-3 grid grid-cols-3 gap-1.5">
             {(
               [
-                { key: "received", label: [t("Received"), rangeLabel], value: canShowReceived ? rm(received) : "—" },
-                { key: "agreed", label: [t("Agreed"), rangeLabel], value: rm(agreed) },
-                { key: "expected", label: [t("Expected"), t("later")], value: rm(expectedLater) },
+                { key: "received", label: [t("Received"), rangeLabel], value: canShowReceived ? formatRM(received) : "—" },
+                { key: "agreed", label: [t("Agreed"), rangeLabel], value: formatRM(agreed) },
+                { key: "expected", label: [t("Expected"), t("later")], value: formatRM(expectedLater) },
               ] as const
             ).map((m) => (
               <button
@@ -572,11 +577,11 @@ export default function Home() {
             <div className="mt-2 grid grid-cols-2 gap-1.5">
               <div className="rounded-xl border border-neutral-200 bg-white px-3 py-2">
                 <p className="text-[10px] font-semibold uppercase tracking-wide text-neutral-700">{t("Agreed, not paid")}</p>
-                <p className="mt-0.5 text-[15px] font-bold tabular-nums text-neutral-900">{rm(expectedSure)}</p>
+                <p className="mt-0.5 text-[15px] font-bold tabular-nums text-neutral-900">{formatRM(expectedSure)}</p>
               </div>
               <div className="rounded-xl border border-amber-300 bg-amber-50 px-3 py-2">
                 <p className="text-[10px] font-semibold uppercase tracking-wide text-amber-800">{t("Still negotiating")}</p>
-                <p className="mt-0.5 text-[15px] font-bold tabular-nums text-amber-900">{rm(expectedMaybe)}</p>
+                <p className="mt-0.5 text-[15px] font-bold tabular-nums text-amber-900">{formatRM(expectedMaybe)}</p>
               </div>
             </div>
           )}
@@ -800,11 +805,11 @@ export default function Home() {
               <div className="flex items-baseline gap-2">
                 <span className="min-w-0 flex-grow truncate text-[14px] font-semibold">{c.client_name}</span>
                 {c.fee != null && (
-                  <span className="shrink-0 text-[14px] font-bold tabular-nums">{rm(c.fee)}</span>
+                  <span className="shrink-0 text-[14px] font-bold tabular-nums">{formatRM(c.fee)}</span>
                 )}
                 {c.paidAt != null ? (
                   <span className="shrink-0 rounded bg-green-100 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wide text-green-800">
-                    {t("Paid {amount}", { amount: rm(c.paidAmount ?? c.fee ?? 0) })}
+                    {t("Paid {amount}", { amount: formatRM(c.paidAmount ?? c.fee ?? 0) })}
                   </span>
                 ) : (
                   <span

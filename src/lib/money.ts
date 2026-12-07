@@ -71,6 +71,22 @@ export function formatRM(n: number): string {
 }
 
 /**
+ * One donut's slice amounts, the same maths as its box: received follows the
+ * stored paid amount (a fee edited after payment must not change what came
+ * in), agreed and expected follow the fee. Pure, so the donut total always
+ * equals moneyTotals' figure for the same cards.
+ */
+export function donutAmounts(
+  cards: MoneyCard[],
+  metric: "received" | "agreed" | "expected"
+): { id: string; amount: number }[] {
+  return cards.map((c) => ({
+    id: c.id,
+    amount: metric === "received" ? (c.paidAmount ?? c.fee ?? 0) : (c.fee ?? 0),
+  }));
+}
+
+/**
  * Read the amount box on a term card: an optional RM in any case, optional
  * spaces, thousands commas, at most 2 decimals. Blank means no amount (null);
  * anything a Malaysian creator would not mean as a price ("abc", "-50",

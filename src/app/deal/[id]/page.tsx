@@ -90,10 +90,6 @@ const STATUS_STYLE: Record<string, string> = {
   unclear: "bg-neutral-200 text-neutral-700",
 };
 
-function rm(n: number) {
-  return "RM" + (Number.isInteger(n) ? n.toFixed(0) : n.toFixed(2));
-}
-
 export default function DealPage() {
   const { t } = useLang();
   /** "Instagram chat with Glow" from the API, in the chosen language */
@@ -419,12 +415,12 @@ export default function DealPage() {
               <li key={a.termId} className="text-[11px] leading-snug text-red-900">
                 <span className="font-semibold">
                   {a.description}
-                  {a.amount != null ? `, ${rm(a.amount)} unpaid` : ""}
+                  {a.amount != null ? `, ${formatRM(a.amount)} unpaid` : ""}
                 </span>
                 {a.previous && (
                   <span className="block text-red-700">
                     (current: {a.previous.description}
-                    {a.previous.amount != null ? ` ${rm(a.previous.amount)}` : ""})
+                    {a.previous.amount != null ? ` ${formatRM(a.previous.amount)}` : ""})
                   </span>
                 )}
                 <div className="mt-1 flex flex-wrap gap-1.5">
@@ -455,7 +451,7 @@ export default function DealPage() {
             <div className="mt-1 flex items-center gap-2">
               {/* with add-ons the big number is the total (main fee + agreed add-ons) */}
               <p className="text-[28px] font-bold leading-none tracking-tight">
-                {price.total != null ? rm(price.total) : price.amount != null ? rm(price.amount) : t("No amount")}
+                {price.total != null ? formatRM(price.total) : price.amount != null ? formatRM(price.amount) : t("No amount")}
               </p>
               {priceStatus.label && (
                 <span className={`rounded px-2 py-0.5 text-[11px] font-bold uppercase tracking-wide ${priceStatus.cls}`}>
@@ -467,7 +463,7 @@ export default function DealPage() {
               <ul className="mt-1 space-y-0.5">
                 {priceAddons.map((a) => (
                   <li key={a.termId} className="text-[12px] leading-snug text-neutral-700">
-                    + {a.amount != null ? rm(a.amount) : t("No amount")} {a.description} ·{" "}
+                    + {a.amount != null ? formatRM(a.amount) : t("No amount")} {a.description} ·{" "}
                     {t(a.status === "agreed" ? "Agreed" : "Pending")}
                   </li>
                 ))}
@@ -486,8 +482,8 @@ export default function DealPage() {
             )}
             {price.earlier.length > 0 && (
               <p className="mt-1 text-[11px] text-neutral-700">
-                {t("Earlier:")} {price.earlier.map((e) => (e.amount != null ? rm(e.amount) : e.description)).join(" → ")} →{" "}
-                <span className="font-semibold text-neutral-900">{price.amount != null ? rm(price.amount) : price.description}</span>
+                {t("Earlier:")} {price.earlier.map((e) => (e.amount != null ? formatRM(e.amount) : e.description)).join(" → ")} →{" "}
+                <span className="font-semibold text-neutral-900">{price.amount != null ? formatRM(price.amount) : price.description}</span>
               </p>
             )}
             {priceStatus.label === "Pending" && (
@@ -863,7 +859,7 @@ function TermCard({
         )}
         <span className="flex-grow" />
         {term.amount != null && !editing && (
-          <span className="text-sm font-bold tabular-nums">{rm(Number(term.amount))}</span>
+          <span className="text-sm font-bold tabular-nums">{formatRM(Number(term.amount))}</span>
         )}
         {!demo && !editing && (
           <button onClick={() => setEditing(true)} className="text-[11px] font-medium text-neutral-700 underline">{t("Edit")}</button>
@@ -875,7 +871,7 @@ function TermCard({
           {history.length > 0 && (
             <details className="mt-1">
               <summary className="cursor-pointer text-[11px] text-neutral-600">
-                {t("earlier:")} {history.map((h) => (h.amount != null ? rm(Number(h.amount)) : h.description)).join(" → ")}
+                {t("earlier:")} {history.map((h) => (h.amount != null ? formatRM(Number(h.amount)) : h.description)).join(" → ")}
               </summary>
               <ol className="mt-1 space-y-0.5 pl-4 text-[11px] text-neutral-600">
                 {history.map((h) => (

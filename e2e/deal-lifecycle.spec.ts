@@ -654,6 +654,55 @@ test("f. Mark as paid names the amount; Expected later drops by it and nobody is
   ).toBeVisible({ timeout: 30_000 });
 });
 
+test("f2. after Mark as paid and a later fee edit, the Received box and donut agree", async ({ page }) => {
+  await signIn(page);
+  const dealId = await lifecycleDealId(page);
+  const { price } = figures();
+  await page.goto(`/deal/${dealId}`);
+
+  // she later re-prices the work (an RM1000 edit): the payment already made
+  // is what it is — the donut must follow the stored paid amount, like its box
+  // the ledger's term card (the left status bar marks it): once the campaign is
+  // paid, the first "RM450 fee" box on the page is the latest-price block,
+  // which has no Edit button
+  const termCard = (text: string) => page.locator('div[class*="border-l-[3px]"]', { hasText: text }).first();
+  const feeCard = termCard("RM450 fee");
+  await expect(feeCard).toBeVisible({ timeout: 30_000 });
+  await feeCard.getByRole("button", { name: "Edit" }).click();
+  const editingCard = page.locator("div.rounded-lg.border").filter({
+    has: page.getByRole("button", { name: "Save" }),
+  });
+  await editingCard.getByPlaceholder("RM (blank = none)").fill("1000");
+  await editingCard.getByRole("button", { name: "Save" }).click();
+  await expect(page.locator("p", { hasText: /^RM1,000$/ }).first()).toBeVisible({ timeout: 10_000 });
+
+  // the Money tab: the Received box and the Received donut's total show the
+  // SAME amount — what was actually paid, not the re-priced fee. Without 0011
+  // there is no stored paid amount, so the fee is the fallback both places
+  const expected = MIGRATIONS.paidAmount ? price : "RM1,000";
+  await openMoney(page);
+  const box = page.getByRole("button", { name: new RegExp(`Received\\s*${THIS_MONTH}`) });
+  await expect(box).toBeVisible({ timeout: 30_000 });
+  await expect(box.locator("span").last()).toHaveText(expected, { timeout: 30_000 });
+  await box.click();
+  // the donut: Total in the middle, the campaign's slice amount in the legend
+  const donut = page.locator("div.rounded-xl", { has: page.getByText(`Received · ${THIS_MONTH} · by campaign`) });
+  await expect(donut.getByText("Total")).toBeVisible({ timeout: 30_000 });
+  await expect(donut.locator("span", { hasText: /^RM/ }).first()).toHaveText(expected);
+  await expect(donut.getByText(expected).last()).toBeVisible();
+
+  // put the ledger back the way the story left it, for the tests after this
+  await page.goto(`/deal/${dealId}`);
+  const back = termCard("RM1,000");
+  await back.getByRole("button", { name: "Edit" }).click();
+  const backCard = page.locator("div.rounded-lg.border").filter({
+    has: page.getByRole("button", { name: "Save" }),
+  });
+  await backCard.getByPlaceholder("RM (blank = none)").fill("450");
+  await backCard.getByRole("button", { name: "Save" }).click();
+  await expect(page.locator("p", { hasText: /^RM450$/ }).first()).toBeVisible({ timeout: 10_000 });
+});
+
 test("g. a second campaign with no chat and no fee shows no Mark-as-paid button", async ({ page }) => {
   await signIn(page);
   await page.goto("/");
