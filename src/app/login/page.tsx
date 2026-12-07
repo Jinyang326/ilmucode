@@ -98,6 +98,9 @@ export default function LoginPage() {
           {t("Continue with Instagram")}
         </button>
       </div>
+      <p className="mt-3 text-[12px] leading-snug text-neutral-600">
+        {t("Instagram sign-in works only for invited accounts for now. Use Google to try BriefCheck.")}
+      </p>
 
       {error && <p className="mt-4 rounded-lg bg-red-50 p-3 text-sm text-red-700">{t(error)}</p>}
 

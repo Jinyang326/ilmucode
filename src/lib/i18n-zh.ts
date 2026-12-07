@@ -301,6 +301,20 @@ export const ZH: Record<string, string> = {
   "{n} followers": "{n} 粉丝",
   "{n} gaps": "{n} 项缺漏",
   "{from} → {to} ({n} days with no messages)": "{from} → {to}（{n} 天没有信息）",
+  // sample campaigns and the invited-accounts notice on Get started
+  "Try it with sample campaigns": "用示范合作试试看",
+  "Adds 3 made-up campaigns, labelled (sample), to your account: a price that changed, a deal to mark as paid, and a chat with gaps. Edit or delete them like your own.":
+    "在你的账号里加入 3 个虚构的合作（标着 sample）：一个改过价钱的、一个可以标记已收款的、一个聊天有空档的。可以像自己的合作一样修改或删除。",
+  "The sample campaigns are in your account.": "示范合作已经在你的账号里。",
+  "Add sample campaigns": "加入示范合作",
+  "Adding…": "加入中…",
+  "Adding sample campaign {n} of {total}…": "正在加入第 {n} 个示范合作（共 {total} 个）…",
+  "{n} sample campaigns added. Open them from the Campaigns tab.": "已加入 {n} 个示范合作，可以在合作页打开。",
+  "Couldn't add the sample campaigns. Try again.": "无法加入示范合作，请再试一次。",
+  "Right now, Instagram and WhatsApp Business connect only for invited accounts. Anyone can paste a chat, upload a WhatsApp export or add chat screenshots to a campaign.":
+    "目前 Instagram 和 WhatsApp Business 只开放给受邀账号连接。任何人都可以贴上聊天、上传 WhatsApp 导出文件，或在合作里加入聊天截图。",
+  "Instagram sign-in works only for invited accounts for now. Use Google to try BriefCheck.":
+    "目前 Instagram 登录只开放给受邀账号，请用 Google 登录试用 BriefCheck。",
   // labels for screen readers on the deal page (message picker, edit form)
   "Select all messages": "选择全部信息",
   "Select message from {sender}, {time}": "选择{sender}的信息，{time}",

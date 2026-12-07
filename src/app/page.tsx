@@ -18,6 +18,7 @@ import {
   type MoneyQuery,
 } from "@/lib/money";
 import { LangToggle, useLang } from "@/lib/i18n";
+import { SAMPLE_CREATOR, samplesToAdd } from "@/lib/sampleCampaigns";
 import {
   activeFilterCount,
   filterCampaigns,
@@ -72,6 +73,8 @@ export default function Home() {
   const [cards, setCards] = useState<Card[]>([]);
   // the campaigns list has loaded (also when she has none) — the tour waits for it
   const [dealsLoaded, setDealsLoaded] = useState(false);
+  const [samplesBusy, setSamplesBusy] = useState(false);
+  const [samplesNote, setSamplesNote] = useState<{ ok: boolean; text: string } | null>(null);
   // "How BriefCheck works": opens once for a new account, and from Get started
   const [tourOpen, setTourOpen] = useState(false);
   const [userId, setUserId] = useState<string | null>(null);
@@ -162,6 +165,39 @@ export default function Home() {
     window.addEventListener("hashchange", onHashChange);
     return () => window.removeEventListener("hashchange", onHashChange);
   }, []);
+
+  // Sample campaigns for anyone trying BriefCheck (judges included): each
+  // made-up chat goes through the normal import route, so the AI reads it and
+  // every feature has content. Only the ones the account lacks are added.
+  async function addSamples() {
+    const todo = samplesToAdd(cards.map((c) => c.client_name));
+    if (todo.length === 0) return;
+    setSamplesBusy(true);
+    setSamplesNote(null);
+    let added = 0;
+    try {
+      for (const s of todo) {
+        setSamplesNote({ ok: true, text: t("Adding sample campaign {n} of {total}…", { n: added + 1, total: todo.length }) });
+        const res = await fetch("/api/import", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ clientName: s.name, appSource: "whatsapp", creatorName: SAMPLE_CREATOR, chatText: s.chat }),
+        });
+        if (!res.ok) {
+          const d = await res.json().catch(() => ({}));
+          setSamplesNote({ ok: false, text: d.error ? t(d.error) : t("Request failed ({n})", { n: res.status }) });
+          return;
+        }
+        added += 1;
+      }
+      setSamplesNote({ ok: true, text: t("{n} sample campaigns added. Open them from the Campaigns tab.", { n: added }) });
+    } catch {
+      setSamplesNote({ ok: false, text: t("Couldn't add the sample campaigns. Try again.") });
+    } finally {
+      setSamplesBusy(false);
+      if (added > 0) setReloadKey((k) => k + 1);
+    }
+  }
 
   function go(next: "campaigns" | "apps" | "money") {
     setView(next);
@@ -488,6 +524,31 @@ export default function Home() {
                 </span>
                 <span className="shrink-0 text-[12px] font-semibold underline">{t("Start the tour")}</span>
               </button>
+              <div className="mt-3 rounded-xl border border-neutral-200 bg-white px-3 py-3">
+                <p className="text-[14px] font-semibold">{t("Try it with sample campaigns")}</p>
+                <p className="mt-0.5 text-[12px] leading-snug text-neutral-600">
+                  {t("Adds 3 made-up campaigns, labelled (sample), to your account: a price that changed, a deal to mark as paid, and a chat with gaps. Edit or delete them like your own.")}
+                </p>
+                {dealsLoaded && samplesToAdd(cards.map((c) => c.client_name)).length === 0 ? (
+                  <p className="mt-2 text-[12px] font-medium text-green-700">{t("The sample campaigns are in your account.")}</p>
+                ) : (
+                  <button
+                    onClick={addSamples}
+                    disabled={samplesBusy || !dealsLoaded}
+                    className="mt-2 inline-flex min-h-11 items-center rounded-lg bg-neutral-900 px-3 text-[12px] font-semibold text-white disabled:opacity-50"
+                  >
+                    {samplesBusy ? t("Adding…") : t("Add sample campaigns")}
+                  </button>
+                )}
+                {samplesNote && (
+                  <p role="status" className={`mt-2 text-[12px] leading-snug ${samplesNote.ok ? "text-neutral-700" : "text-red-700"}`}>
+                    {samplesNote.text}
+                  </p>
+                )}
+              </div>
+              <p className="mt-3 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2.5 text-[12px] leading-snug text-amber-900">
+                {t("Right now, Instagram and WhatsApp Business connect only for invited accounts. Anyone can paste a chat, upload a WhatsApp export or add chat screenshots to a campaign.")}
+              </p>
               <Inbox signedIn={signedIn === true} view="apps" onConnections={(n) => setConnectedCount(n)} />
               <p className="mt-4 text-center text-[12px] text-neutral-600">
                 <Link href="/import" className="font-semibold text-neutral-900 underline">

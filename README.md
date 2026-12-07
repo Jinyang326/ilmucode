@@ -24,7 +24,8 @@ Status on 7 Dec: **Built** = in the code on `main`. **Tested live** = used on th
 9. **Coverage check** — Built: gaps of more than 14 days between messages are flagged.
 10. **Demo deal** — Built: labelled sample data, read-only, opens without login by direct link (`/deal/<id>`); the app no longer links to it.
 11. **English / 中文** — Built: a switch on every page; the whole interface in Chinese (campaign and deal are 合作). AI-written text (summary, term descriptions) stays in English for now.
-12. **Onboarding tour** — Built: "How BriefCheck works", 5 steps; opens once for a new account (no campaigns, nothing connected) and any time from Get started.
+12. **Sample campaigns** — Built: **Add sample campaigns** on the Get started tab loads 3 made-up campaigns, labelled "(sample)", into the signed-in account through the normal import (a price that changed, a deal to mark as paid, a chat with gaps), so anyone trying BriefCheck sees every feature with content. Only the ones the account lacks are added.
+13. **Onboarding tour** — Built: "How BriefCheck works", 5 steps; opens once for a new account (no campaigns, nothing connected) and any time from Get started.
 
 Removed on 3–4 Dec: the rate card editor, the before-you-reply check, the smart reply draft, the confirmation message and the "RM protected" total. Rate card rows saved before still price the open-ask alerts.
 
@@ -46,6 +47,7 @@ BriefCheck only reads chats the creator gives it and never sends anything; she a
 
 - **One account, one BriefCheck user.** A social account linked to one BriefCheck user cannot be connected by another, even after the first user disconnects it (freeing it would need a schema change).
 - **One account per app.** Instagram, WhatsApp Business and WeChat each hold one connected account per BriefCheck user. To use a different account, disconnect first, then connect again.
+- **Invited accounts only.** Right now Instagram and WhatsApp Business connect only for invited accounts; the Get started tab and the sign-in page say so. Anyone can paste a chat, upload a WhatsApp export or add screenshots, and can add the sample campaigns.
 - **Instagram testers.** See the notice above: only people with a role on the Meta app until App Review.
 - **Sign-in.** Google or Instagram only (no email or password). Instagram sign-in is untested for people without a role on the Meta app; pilot users should use Google.
 - **WhatsApp Business.** No groups. 14-day keep-alive. One number per account.
