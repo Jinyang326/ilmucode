@@ -19,6 +19,8 @@ export async function GET(req: NextRequest) {
   if (!url || !anonKey) {
     return NextResponse.redirect(`${origin}/login?auth_error=not_configured`);
   }
+  // magic links redirect with the tokens in the URL fragment (#access_token=...),
+  // which never reaches the server; a code param means a real OAuth flow
   if (code) {
     const store = await cookies();
     const supabase = createServerClient(url, anonKey, {
