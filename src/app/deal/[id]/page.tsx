@@ -3,7 +3,7 @@
 import SummaryBox, { type SummaryMentions } from "../../components/SummaryBox";
 import TermHint, { TERM_MEANING } from "../../components/TermHint";
 import { LangToggle, useLang } from "@/lib/i18n";
-import { formatRM } from "@/lib/money";
+import { formatRM, parseAmountInput } from "@/lib/money";
 import { MAX_SCREENSHOTS, MAX_TOTAL_BASE64 } from "@/lib/screenshot";
 import { shrinkImage } from "@/lib/shrinkImage";
 import { useCallback, useEffect, useState } from "react";
@@ -209,6 +209,12 @@ export default function DealPage() {
     if (!files || files.length === 0) return;
     setScanNote(null);
     const list = Array.from(files).filter((f) => f.type.startsWith("image/"));
+    // files were chosen but none is an image (a PDF or a .zip): no request,
+    // a plain sentence instead of the validator's array wording
+    if (list.length === 0) {
+      setScanNote({ ok: false, text: t("Choose image files (PNG or JPG).") });
+      return;
+    }
     if (list.length > MAX_SCREENSHOTS) {
       setScanNote({ ok: false, text: t("Add at most {n} screenshots at a time.", { n: MAX_SCREENSHOTS }) });
       return;
@@ -816,10 +822,17 @@ function TermCard({
   const [err, setErr] = useState<string | null>(null);
 
   async function save() {
-    setSaving(true);
     setErr(null);
     const patch: Record<string, unknown> = { kind, status, description };
-    patch.amount = amount === "" ? null : Number(amount);
+    // "RM700" and "1,200" read; text like "abc" is refused here instead of
+    // turning into NaN, which JSON would silently store as no amount
+    const amountParsed = parseAmountInput(amount);
+    if (!amountParsed.ok) {
+      setErr(t("Enter the amount in numbers, e.g. 700"));
+      return;
+    }
+    patch.amount = amountParsed.amount;
+    setSaving(true);
     try {
       const res = await fetch(`/api/deals/${dealId}/terms/${term.id}`, {
         method: "PATCH",

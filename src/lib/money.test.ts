@@ -6,9 +6,45 @@ import {
   moneyTotals,
   rangeOf,
   parseMoneyHash,
+  parseAmountInput,
   DEFAULT_MONEY_QUERY,
   type MoneyCard,
 } from "./money";
+
+describe("parseAmountInput", () => {
+  it.each([
+    ["700", 700],
+    ["700.5", 700.5],
+    ["700.50", 700.5],
+    ["RM700", 700],
+    ["rm 700", 700],
+    ["RM 1,200", 1200],
+    ["1,200.50", 1200.5],
+    ["0", 0],
+    [" 700 ", 700],
+  ] as const)("accepts %j", (text, amount) => {
+    expect(parseAmountInput(text)).toEqual({ ok: true, amount });
+  });
+
+  it.each([
+    ["abc"],
+    ["RM"],
+    ["7 00"],
+    ["1.2.3"],
+    ["-50"],
+    ["700 MYR"],
+    ["1e3"],
+    ["1,2"],
+    ["700.123"],
+  ] as const)("refuses %j", (text) => {
+    expect(parseAmountInput(text)).toEqual({ ok: false });
+  });
+
+  it("empty (or spaces only) means no amount", () => {
+    expect(parseAmountInput("")).toEqual({ ok: true, amount: null });
+    expect(parseAmountInput("   ")).toEqual({ ok: true, amount: null });
+  });
+});
 
 const card = [
   { item: "XHS video", amount: 500 },

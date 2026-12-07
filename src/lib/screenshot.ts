@@ -23,7 +23,7 @@ export const ScreenshotBodySchema = z
           })
           .strict()
       )
-      .min(1)
+      .min(1, { message: "Choose image files (PNG or JPG)." })
       .max(MAX_SCREENSHOTS),
   })
   .strict()

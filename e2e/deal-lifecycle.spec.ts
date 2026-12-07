@@ -436,6 +436,48 @@ test("c. WeChat: the 'ok can RM450, post by 15 Dec' note -> the SAME campaign, t
   expect(pair3.stillNegotiating).toBe("RM0");
 });
 
+test("c2. editing the fee: 'abc' is refused with no request; RM700 reads and saves", async ({ page }) => {
+  await signIn(page);
+  await page.goto("/");
+  await page.getByRole("link", { name: /Lifecycle Brand/ }).first().click();
+  await expect(page).toHaveURL(/\/deal\/.+/, { timeout: 30_000 });
+
+  // open Edit on the agreed fee row; every patch to a term is a PATCH, so
+  // refusing "abc" means none may leave the browser
+  const feeCard = page.locator("div.rounded-lg", { hasText: "RM450 fee" }).first();
+  await expect(feeCard).toBeVisible({ timeout: 30_000 });
+  await feeCard.getByRole("button", { name: "Edit" }).click();
+  const editingCard = page.locator("div.rounded-lg.border").filter({
+    has: page.getByRole("button", { name: "Save" }),
+  });
+  let patched = false;
+  page.on("request", (r) => {
+    if (r.method() === "PATCH" && /\/api\/deals\/.+\/terms\//.test(r.url())) patched = true;
+  });
+
+  // text in the amount box: the inline error, and no PATCH left the page
+  await editingCard.getByPlaceholder("RM (blank = none)").fill("abc");
+  await editingCard.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByText("Enter the amount in numbers, e.g. 700")).toBeVisible();
+  expect(patched).toBe(false);
+
+  // RM700 reads: the card's amount is RM700 (its description still reads
+  // "RM450 fee", and the latest-price block shows both too)
+  await editingCard.getByPlaceholder("RM (blank = none)").fill("RM700");
+  await editingCard.getByRole("button", { name: "Save" }).click();
+  await expect(page.locator("p", { hasText: /^RM700$/ }).first()).toBeVisible({ timeout: 10_000 });
+
+  // put the story's price back, so the later tests keep their figures
+  const back = page.locator("div.rounded-lg.border", { hasText: "RM700" }).first();
+  await back.getByRole("button", { name: "Edit" }).click();
+  const backCard = page.locator("div.rounded-lg.border").filter({
+    has: page.getByRole("button", { name: "Save" }),
+  });
+  await backCard.getByPlaceholder("RM (blank = none)").fill("450");
+  await backCard.getByRole("button", { name: "Save" }).click();
+  await expect(page.locator("p", { hasText: /^RM450$/ }).first()).toBeVisible({ timeout: 10_000 });
+});
+
 test("d. Instagram: the extra story at RM150 -> the SAME campaign, the RM150 fee in the ledger", async ({ page }) => {
   // step 4 puts the third mock conversation into the Graph list; the IG
   // connection is seeded like the instagram-inbox spec does
