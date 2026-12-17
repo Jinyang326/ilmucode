@@ -66,7 +66,7 @@ ilmucode/
 |---|---|
 | AI, prompts, video and pitch | Eugene |
 | Backend and deployment | Jin Yang |
-| Frontend, users and data | Xiao You |
+| Frontend, users and data, AI content assistant, and campaign calendar | Xiaoyou |
 
 ## Stack
 
