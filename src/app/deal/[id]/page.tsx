@@ -1,5 +1,6 @@
 "use client";
 
+import CampaignStudio from "../../components/CampaignStudio";
 import SummaryBox, { type SummaryMentions } from "../../components/SummaryBox";
 import TermHint, { TERM_MEANING } from "../../components/TermHint";
 import { LangToggle, useLang } from "@/lib/i18n";
@@ -38,6 +39,8 @@ type DealPayload = {
     client_name: string;
     app_source: string;
     is_demo: boolean;
+    shoot_date?: string | null;
+    submission_deadline?: string | null;
     paid_at?: string | null;
     /** how much was actually paid (migration 0011); null = none recorded */
     paid_amount?: number | string | null;
@@ -962,6 +965,11 @@ export default function DealPage() {
             );
           })()}
       </section>
+      {!data.deal.is_demo && (
+        <CampaignStudio key={id} id={id} shootDate={data.deal.shoot_date}
+          deadline={data.deal.submission_deadline}
+          terms={data.terms.filter((term) => term.kind === "deadline" && term.status !== "rejected")} />
+      )}
     </main>
   );
 }
